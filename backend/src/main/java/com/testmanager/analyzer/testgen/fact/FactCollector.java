@@ -1,0 +1,488 @@
+package com.testmanager.analyzer.testgen.fact;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import org.springframework.stereotype.Component;
+
+import com.testmanager.analyzer.common.AnalyzerException;
+import com.testmanager.analyzer.common.ErrorCode;
+import com.testmanager.analyzer.common.JsonUtil;
+import com.testmanager.analyzer.testgen.persist.TestGenFactMapper;
+import com.testmanager.analyzer.userflow.model.UfHeader;
+import com.testmanager.analyzer.userflow.persist.UserFlowMapper;
+
+/**
+ * G0: reads the confirmed snapshot and the analysis facts it was built from (step4 5.1). Read only.
+ * When the base RUN is gone only the snapshot itself is used and the result says so (W6).
+ */
+@Component
+public class FactCollector {
+
+    static final int MAX_TYPE_DEPTH = 4;
+    private final UserFlowMapper uf;
+    private final TestGenFactMapper facts;
+    private final ColumnMetaLoader columnMeta;
+    private final MessageLabels labels;
+    private final com.testmanager.analyzer.userflow.MenuTitles menuTitles;
+
+    public FactCollector(UserFlowMapper uf, TestGenFactMapper facts) {
+        this(uf, facts, null, null, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public FactCollector(UserFlowMapper uf, TestGenFactMapper facts, ColumnMetaLoader columnMeta, MessageLabels labels,
+                         com.testmanager.analyzer.userflow.MenuTitles menuTitles) {
+        this.uf = uf;
+        this.facts = facts;
+        this.columnMeta = columnMeta;
+        this.labels = labels;
+        this.menuTitles = menuTitles;
+    }
+
+    public TestGenFacts collect(long uflowId) {
+        UfHeader h = uf.findHeader(uflowId);
+        if (h == null || "DRAFT".equals(h.getStatus())) {
+            throw new AnalyzerException(ErrorCode.TGEN_002, "확정 흐름 없음: " + uflowId);
+        }
+        TestGenFacts f = new TestGenFacts();
+        f.setHeader(h);
+        f.setEntryType(h.getEntryType());
+        f.setHttpMethod(h.getHttpMethod());
+        f.setUrlPath(h.getUrlPath());
+        for (Map<String, Object> s : uf.selectSteps(uflowId)) {
+            Map<String, Object> origin = JsonUtil.toMap((String) s.get("originJson"));
+            List<String> tables = new ArrayList<>();
+            for (Object t : JsonUtil.toList((String) s.get("tablesJson"))) {
+                tables.add(String.valueOf(t).toUpperCase(Locale.ROOT));
+            }
+            String desc = (String) s.get("userDesc");
+            f.getSteps().add(new TestGenFacts.Step(i(s.get("stepSeq")), i(s.get("originSeq")), (String) s.get("stepPathHash"),
+                    s.get("parentStepSeq") == null ? null : i(s.get("parentStepSeq")), i(s.get("callDepth")),
+                    s.get("methodId") == null ? null : l(s.get("methodId")), (String) s.get("className"),
+                    (String) s.get("methodName"), (String) s.get("stepType"), (String) s.get("callKind"),
+                    (String) s.get("sqlKey"), (String) s.get("sqlType"), tables, (String) s.get("userBizTerm"),
+                    desc == null || desc.isBlank() ? null : desc, "Y".equals(s.get("isVerifyPoint")),
+                    (String) s.get("verifyNote"), s.get("phaseNo") == null ? null : i(s.get("phaseNo")),
+                    origin.get("stepName") == null ? null : String.valueOf(origin.get("stepName"))));
+        }
+        for (Map<String, Object> p : uf.selectPhases(uflowId)) {
+            f.getPhases().add(new TestGenFacts.Phase(i(p.get("phaseNo")), (String) p.get("phaseName"), (String) p.get("phaseDesc"),
+                    i(p.get("fromSeq")), i(p.get("toSeq"))));
+        }
+
+        long runId = h.getBaseRunId();
+        Map<String, Object> flow = facts.findAnalysisFlow(h.getBaseFlowId());
+        if (flow == null) {
+            f.getWarnings().add("W6:기준 RUN의 분석 흐름이 없음 — 스냅샷 정보만으로 생성(파라미터·SQL 구조 LOW)");
+            return f;
+        }
+        Long entry = flow.get("entryMethodId") == null ? null : l(flow.get("entryMethodId"));
+        f.setEntryMethodId(entry);
+        if (entry != null) {
+            Map<String, Object> m = facts.findMethod(entry);
+            if (m != null) {
+                f.setEntryClassFqn((String) m.get("classFqn"));
+                f.setEntryMethodName((String) m.get("methodName"));
+                f.setReturnType((String) m.get("returnType"));
+                if (f.getHttpMethod() == null) {
+                    f.setHttpMethod((String) m.get("httpMethod"));
+                }
+                if (f.getUrlPath() == null) {
+                    f.setUrlPath((String) m.get("urlPath"));
+                }
+            }
+            for (Map<String, Object> p : facts.selectParams(entry)) {
+                f.getParams().add(new TestGenFacts.Param(i(p.get("paramSeq")), (String) p.get("paramName"),
+                        (String) p.get("paramType"), (String) p.get("paramTypeFqn"), (String) p.get("inputSource"),
+                        (String) p.get("sourceName"), "Y".equals(p.get("requiredYn")), annotations((String) p.get("annotationsJson"))));
+            }
+            resolveTypeVariables(f, runId, m == null ? null : (String) m.get("filePath"));
+        }
+        loadTypeFields(f, runId);
+
+        Set<String> keys = new LinkedHashSet<>();
+        Set<Long> methodIds = new LinkedHashSet<>();
+        if (entry != null) {
+            methodIds.add(entry);
+        }
+        Set<String> tables = new LinkedHashSet<>();
+        for (TestGenFacts.Step s : f.getSteps()) {
+            if (s.sqlKey() != null) {
+                keys.add(s.sqlKey());
+            }
+            if (s.methodId() != null && methodIds.size() < 40) {
+                methodIds.add(s.methodId());
+            }
+            tables.addAll(s.tables());
+        }
+        if (!keys.isEmpty()) {
+            for (Map<String, Object> q : facts.selectSqls(runId, keys)) {
+                f.getSqls().put((String) q.get("sqlKey"), new TestGenFacts.Sql((String) q.get("sqlKey"), (String) q.get("stmtType"),
+                        (String) q.get("staticSql"), "Y".equals(q.get("dynamicYn")), "Y".equals(q.get("hasDollarYn")),
+                        (String) q.get("dynamicTagsJson")));
+            }
+        }
+        if (!methodIds.isEmpty()) {
+            for (Map<String, Object> m : facts.selectMethodSnippets(methodIds)) {
+                if (m.get("codeSnippet") != null) {
+                    f.getSnippets().put(l(m.get("methodId")), (String) m.get("codeSnippet"));
+                }
+            }
+        }
+        if (entry != null) {
+            loadUi(f, runId, entry, h.getProjectCode());
+        }
+        if (!tables.isEmpty()) {
+            Set<String> upper = new LinkedHashSet<>(tables);
+            tables.stream().filter(java.util.Objects::nonNull).forEach(t -> upper.add(t.toUpperCase(Locale.ROOT)));
+            if (columnMeta != null) {
+                String w = columnMeta.ensure(h.getProjectCode(), upper);
+                if (w != null) {
+                    f.getWarnings().add(w);
+                }
+            }
+            for (Map<String, Object> c : facts.selectColumnMeta(h.getProjectCode(), upper)) {
+                String t = (String) c.get("tableName");
+                f.getColumnMeta().computeIfAbsent(t, k -> new ArrayList<>()).add(new TestGenFacts.ColumnMeta(t,
+                        (String) c.get("columnName"), (String) c.get("dataType"),
+                        c.get("dataLength") == null ? null : i(c.get("dataLength")), !"N".equals(c.get("nullable")),
+                        c.get("pkPosition") == null ? null : i(c.get("pkPosition")), (String) c.get("comments")));
+            }
+        }
+        return f;
+    }
+
+    /**
+     * Inherited entry methods of a generic base controller ({@code delete(@ModelAttribute T entity)}): the type variable
+     * is replaced by the type argument of the concrete controller's extends clause, read from the sources of the RUN.
+     */
+    private void resolveTypeVariables(TestGenFacts f, long runId, String methodFile) {
+        String cls = f.getEntryClassFqn();
+        if (cls == null || methodFile == null
+                || f.getParams().stream().noneMatch(p -> GenericTypes.isTypeVariable(p.typeFqn() != null ? p.typeFqn() : p.type()))) {
+            return;
+        }
+        String simple = cls.substring(cls.lastIndexOf('.') + 1);
+        String classFile = facts.findClassFile(runId, cls, simple);
+        String root = facts.findRunSourcePath(runId);
+        if (classFile == null || root == null || classFile.equals(methodFile)) {
+            return; // not inherited, or the concrete class has no file of its own
+        }
+        String sub = readSource(root, classFile);
+        String base = readSource(root, methodFile);
+        for (int k = 0; k < f.getParams().size(); k++) {
+            TestGenFacts.Param p = f.getParams().get(k);
+            String var = p.typeFqn() != null ? p.typeFqn() : p.type();
+            if (!GenericTypes.isTypeVariable(var)) {
+                continue;
+            }
+            String fqn = GenericTypes.resolve(sub, base, var);
+            if (fqn == null) {
+                f.getWarnings().add("W6:제네릭 파라미터 " + p.name() + "(" + var + ")의 실제 타입을 소스에서 찾지 못함 — 입력 파라미터 없음");
+                continue;
+            }
+            String simpleType = fqn.substring(fqn.lastIndexOf('.') + 1);
+            f.getParams().set(k, new TestGenFacts.Param(p.seq(), p.name(), simpleType, fqn, p.inputSource(), p.sourceName(), p.required(),
+                    p.annotations()));
+            f.getWarnings().add("W6:상속 메서드의 제네릭 파라미터 " + p.name() + "(" + var + ") → " + simpleType + " (" + simple + " 선언에서 해석)");
+        }
+    }
+
+    private static String readSource(String root, String file) {
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(root).resolve(file);
+            return java.nio.file.Files.isRegularFile(p) ? java.nio.file.Files.readString(p, java.nio.charset.StandardCharsets.UTF_8) : null;
+        } catch (java.io.IOException | RuntimeException e) {
+            try {
+                return java.nio.file.Files.readString(java.nio.file.Path.of(root).resolve(file), java.nio.charset.Charset.forName("MS949"));
+            } catch (java.io.IOException | RuntimeException e2) {
+                return null;
+            }
+        }
+    }
+
+    /** DTO fields reachable from the entry parameters, depth ≤ 4 (5.2.1). */
+    private void loadTypeFields(TestGenFacts f, long runId) {
+        Set<String> pending = new LinkedHashSet<>();
+        for (TestGenFacts.Param p : f.getParams()) {
+            if (p.typeFqn() != null && p.typeFqn().contains(".") && !p.typeFqn().startsWith("java.")) {
+                pending.add(p.typeFqn());
+            }
+        }
+        boolean any = false;
+        Map<String, String> superOf = new java.util.HashMap<>();
+        for (int depth = 0; depth < MAX_TYPE_DEPTH && !pending.isEmpty(); depth++) {
+            List<Map<String, Object>> rows = facts.selectTypeFields(runId, pending);
+            Set<String> next = new LinkedHashSet<>();
+            for (Map<String, Object> r : rows) {
+                any = true;
+                String t = (String) r.get("typeFqn");
+                TestGenFacts.Field fld = new TestGenFacts.Field(t, i(r.get("fieldSeq")), (String) r.get("fieldName"),
+                        (String) r.get("jsonName"), (String) r.get("fieldType"), (String) r.get("fieldTypeFqn"),
+                        "Y".equals(r.get("collectionYn")), (String) r.get("elementTypeFqn"),
+                        annotations((String) r.get("annotationsJson")), (String) r.get("commentText"));
+                f.getTypeFields().computeIfAbsent(t, k -> new ArrayList<>()).add(fld);
+                if (r.get("superFqn") instanceof String sup && !sup.isBlank()) {
+                    superOf.putIfAbsent(t, sup);
+                }
+                for (String cand : new String[] {fld.typeFqn2(), fld.elementTypeFqn(), (String) r.get("superFqn")}) {
+                    if (cand != null && cand.contains(".") && !cand.startsWith("java.") && !f.getTypeFields().containsKey(cand)) {
+                        next.add(cand);
+                    }
+                }
+            }
+            pending.forEach(p -> f.getTypeFields().putIfAbsent(p, new ArrayList<>()));
+            next.removeAll(f.getTypeFields().keySet());
+            pending = next;
+        }
+        mergeInherited(f.getTypeFields(), superOf);
+        f.setTypeFieldFacts(any);
+    }
+
+    /**
+     * Inherited fields: Spring binds request parameters to superclass setters too (cpms VO extends
+     * CommonVO: sortSn, useAt, ...), so each type gets its superclasses' fields after its own (still
+     * carrying the declaring type), a field name the subclass declares again is kept once.
+     */
+    public static void mergeInherited(Map<String, List<TestGenFacts.Field>> typeFields, Map<String, String> superOf) {
+        for (String t : new ArrayList<>(superOf.keySet())) {
+            List<TestGenFacts.Field> own = typeFields.get(t);
+            if (own == null) {
+                continue;
+            }
+            Set<String> names = new java.util.HashSet<>();
+            own.forEach(x -> names.add(x.name()));
+            Set<String> seen = new java.util.HashSet<>(Set.of(t));
+            for (String s = superOf.get(t); s != null && seen.add(s); s = superOf.get(s)) {
+                for (TestGenFacts.Field x : typeFields.getOrDefault(s, List.of())) {
+                    if (names.add(x.name())) {
+                        own.add(x); // keeps the declaring type: ParamSchemaBuilder treats it as inherited
+                    }
+                }
+            }
+        }
+    }
+
+    private void loadUi(TestGenFacts f, long runId, long entry, String projectCode) {
+        Map<String, Object> link = null;
+        if (com.testmanager.analyzer.system.runset.AnalysisProfile.hasScreens(facts.findSystemType(projectCode))) {
+            link = facts.findScreenLink(runId, entry, projectCode);
+            f.setScreenLink(link == null ? null : (String) link.get("status"));
+        } else {
+            f.setScreenLink("NO_SCREEN");
+        }
+        List<Long> runIds = new ArrayList<>();
+        runIds.add(runId);
+        Long fe = facts.findLinkedFrontendRun(runId);
+        if (fe != null) {
+            runIds.add(fe);
+        }
+        if (link != null && "LINKED".equals(link.get("status"))) {
+            try {
+                f.setScreenEvidence(evidence(link, runId, fe, projectCode, f.getUrlPath()));
+            } catch (RuntimeException e) {
+                f.getWarnings().add("W3:화면 연결 근거 읽기 실패 — " + e.getMessage());
+            }
+        }
+        List<Map<String, Object>> programs = facts.selectMenuPrograms(runIds, entry);
+        Set<String> confirmed = new LinkedHashSet<>(facts.selectActiveMappings(projectCode, "MENU_PROGRAM"));
+        Map<String, Map<String, Object>> byMenu = new LinkedHashMap<>();
+        for (Map<String, Object> p : programs) {
+            byMenu.putIfAbsent((String) p.get("menuId"), p);
+        }
+        Map<String, String> entryScreen = new LinkedHashMap<>();
+        if (!byMenu.isEmpty()) {
+            for (Map<String, Object> s : facts.selectMenuEntryScreens(runIds, byMenu.keySet())) {
+                entryScreen.putIfAbsent((String) s.get("menuId"), (String) s.get("screenKey"));
+            }
+        }
+        List<TestGenFacts.Menu> menus = new ArrayList<>();
+        for (Map<String, Object> p : byMenu.values()) {
+            String id = (String) p.get("menuId");
+            menus.add(new TestGenFacts.Menu(id, menuPath(p), (String) p.get("roleType"), entryScreen.get(id),
+                    confirmed.stream().anyMatch(k -> k.contains(id))));
+        }
+        menus.sort((a, b) -> Boolean.compare(b.confirmed(), a.confirmed()));
+        f.setMenus(menus);
+
+        List<Map<String, Object>> calls = facts.selectApiCalls(runIds, entry);
+        if (calls.isEmpty()) {
+            return;
+        }
+        List<Long> callIds = calls.stream().map(c -> l(c.get("callId"))).toList();
+        Map<Long, Map<String, TestGenFacts.Binding>> bindings = new LinkedHashMap<>();
+        for (Map<String, Object> b : facts.selectCallBindings(callIds)) {
+            String name = (String) b.get("paramName");
+            if (name == null || "UNKNOWN".equals(b.get("valueSource")) && b.get("elementId") == null) {
+                continue;
+            }
+            bindings.computeIfAbsent(l(b.get("callId")), k -> new LinkedHashMap<>()).putIfAbsent(name,
+                    new TestGenFacts.Binding(name, (String) b.get("valueSource"), (String) b.get("constValue"),
+                            (String) b.get("backendParamPath"), b.get("elementId") == null ? null : l(b.get("elementId")),
+                            (String) b.get("elementKey"), (String) b.get("elementType"), (String) b.get("inputType"),
+                            (String) b.get("labelText"), "Y".equals(b.get("requiredYn")),
+                            b.get("maxLength") == null ? null : i(b.get("maxLength")), (String) b.get("locator"),
+                            strings((String) b.get("candidatesJson")), (String) b.get("screenKey")));
+        }
+        for (Map<String, Object> c : calls) {
+            long id = l(c.get("callId"));
+            f.getUiCalls().add(new TestGenFacts.UiCall(id, l(c.get("screenId")), (String) c.get("screenKey"),
+                    (String) c.get("screenName"), (String) c.get("httpMethod"), (String) c.get("urlNorm"),
+                    (String) c.get("triggerLocator"), strings((String) c.get("candidatesJson")), (String) c.get("triggerText"),
+                    (String) c.get("triggerKey"), bindings.getOrDefault(id, Map.of())));
+        }
+    }
+
+    /** Screen evidence of a LINKED entry: the trigger evidence, its screen, its button text and the menu. */
+    private TestGenFacts.ScreenEvidence evidence(Map<String, Object> link, long runId, Long linkedFe, String projectCode, String urlPath) {
+        Long fe = link.get("feRunId") == null ? linkedFe : l(link.get("feRunId"));
+        List<String> roots = new ArrayList<>();
+        for (Long r : new Long[] {link.get("beRunId") == null ? runId : l(link.get("beRunId")), fe}) {
+            if (r != null) {
+                String p = facts.findRunSourcePath(r);
+                if (p != null && !roots.contains(p)) {
+                    roots.add(p);
+                }
+            }
+        }
+        com.testmanager.analyzer.userflow.MenuTitles.Menu urlMenu = null;
+        if (menuTitles != null) {
+            urlMenu = menuTitles.menuForUrl(menuTitles.menuRunId(runId, projectCode), urlPath);
+        }
+        List<Map<String, Object>> ev = new ArrayList<>();
+        for (Object o : JsonUtil.toList((String) link.get("evidenceJson"))) {
+            if (o instanceof Map<?, ?> m) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> mm = (Map<String, Object>) m;
+                ev.add(mm);
+            }
+        }
+        Long feRun = fe;
+        return screenEvidence(fe, (String) link.get("trigger"), (String) link.get("screenFile"), ev,
+                urlMenu == null ? null : urlMenu.menuId(), urlMenu == null ? null : urlMenu.path(),
+                file -> feRun == null || file == null ? null : facts.findScreenByFile(feRun, file),
+                code -> labels == null ? null : labels.text(roots, code));
+    }
+
+    private static final java.util.regex.Pattern LABEL = java.util.regex.Pattern.compile("\\[([^\\]]+)]");
+    private static final java.util.regex.Pattern TAG = java.util.regex.Pattern.compile("<([A-Za-z][\\w:-]*)>");
+    private static final java.util.regex.Pattern MSG_CODE = java.util.regex.Pattern.compile("[A-Za-z][\\w-]*(\\.[\\w-]+)+");
+
+    /**
+     * Builds the evidence from the stored judgment. The trigger evidence is the first one in a screen file (a button
+     * of a screen), else the menu one; a "메뉴: a > b" evidence marks that opening the menu calls the entry.
+     */
+    public static TestGenFacts.ScreenEvidence screenEvidence(Long feRunId, String trigger, String screenFile, List<Map<String, Object>> evidence,
+                                                            String urlMenuId, String urlMenu, java.util.function.Function<String, Map<String, Object>> screenOf,
+                                                            java.util.function.Function<String, String> message) {
+        String menuPath = null;
+        Map<String, Object> pick = null;
+        for (Map<String, Object> e : evidence) {
+            if (!"LINKED".equals(e.get("status"))) {
+                continue;
+            }
+            String t = e.get("trigger") == null ? null : String.valueOf(e.get("trigger"));
+            if (e.get("file") == null && t != null && t.startsWith("메뉴:")) {
+                if (menuPath == null) {
+                    menuPath = t.substring(3).strip();
+                }
+            } else if (pick == null && e.get("file") != null) {
+                pick = e;
+            }
+        }
+        boolean menuTrigger = menuPath != null;
+        String file = pick != null ? String.valueOf(pick.get("file")) : menuTrigger ? null : screenFile;
+        String trig = pick != null ? (pick.get("chain") != null ? String.valueOf(pick.get("chain"))
+                : pick.get("trigger") == null ? null : String.valueOf(pick.get("trigger"))) : trigger;
+        Integer line = pick != null && pick.get("line") instanceof Number n && n.intValue() > 0 ? n.intValue() : null;
+        String chain = pick != null && pick.get("chain") != null ? String.valueOf(pick.get("chain"))
+                : pick == null && trigger != null && trigger.contains(" → ") ? trigger : null;
+
+        String code = null;
+        String label = null;
+        String element = null;
+        String head = trig == null ? null : trig.split(" → ")[0];
+        if (head != null && !head.startsWith("메뉴:")) {
+            java.util.regex.Matcher lm = LABEL.matcher(head);
+            if (lm.find()) {
+                String raw = lm.group(1).strip();
+                if (MSG_CODE.matcher(raw).matches()) {
+                    code = raw;
+                    String text = message.apply(raw);
+                    label = text != null ? text : raw;
+                } else {
+                    label = raw;
+                }
+            } else {
+                java.util.regex.Matcher tm = TAG.matcher(head);
+                element = tm.find() ? tm.group(1).toLowerCase(Locale.ROOT) : null;
+            }
+        }
+        if (chain != null && code != null && label != null && !label.equals(code)) {
+            chain = chain.replace("[" + code + "]", "[" + label + "]");
+        }
+        String screenKey = null;
+        String screenName = null;
+        if (file != null) {
+            Map<String, Object> s = screenOf.apply(file);
+            if (s != null) {
+                screenKey = (String) s.get("screenKey");
+                screenName = (String) s.get("screenName");
+            }
+        }
+        return new TestGenFacts.ScreenEvidence(feRunId, trig, file, line, screenKey, screenName, label, code, element, chain,
+                urlMenuId, menuPath != null ? menuPath : urlMenu, menuTrigger);
+    }
+
+    static String menuPath(Map<String, Object> p) {
+        List<String> parts = new ArrayList<>();
+        for (String k : new String[] {"menuGroupName", "midMenuName", "menuName"}) {
+            Object v = p.get(k);
+            if (v != null && !String.valueOf(v).isBlank() && (parts.isEmpty() || !parts.get(parts.size() - 1).equals(v))) {
+                parts.add(String.valueOf(v).strip());
+            }
+        }
+        return parts.isEmpty() ? (String) p.get("menuId") : String.join(" > ", parts);
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<Map<String, Object>> annotations(String json) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object o : JsonUtil.toList(json)) {
+            if (o instanceof Map<?, ?> m) {
+                out.add((Map<String, Object>) m);
+            }
+        }
+        return out;
+    }
+
+    static List<String> strings(String json) {
+        List<String> out = new ArrayList<>();
+        Object v = JsonUtil.parse(json);
+        if (v instanceof Collection<?> c) {
+            for (Object o : c) {
+                if (o instanceof Map<?, ?> m && m.get("locator") != null) {
+                    out.add(String.valueOf(m.get("locator")));
+                } else if (o != null && !(o instanceof Map)) {
+                    out.add(String.valueOf(o));
+                }
+            }
+        }
+        return out;
+    }
+
+    static int i(Object o) {
+        return ((Number) o).intValue();
+    }
+
+    static long l(Object o) {
+        return ((Number) o).longValue();
+    }
+}

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.vacct.mapper.VirtualAccountMapper">
+
+    <sql id="baseColumns">ACCT_NO, COURT_CODE, AMOUNT, STAT_CD</sql>
+
+    <insert id="insertAccount" parameterType="com.example.vacct.dto.IssueReq">
+        INSERT INTO TB_VACCT (<include refid="baseColumns"/>)
+        VALUES (#{acctNo}, #{courtCode}, #{amount}, '01')
+    </insert>
+
+    <update id="updateStatus">
+        UPDATE TB_VACCT
+        <set>
+            STAT_CD = #{status},
+            <if test="status == 'CLOSED'">CLOSED_AT = SYSDATE,</if>
+        </set>
+        WHERE ACCT_NO = #{acctNo}
+    </update>
+
+    <select id="selectByCourt" resultType="string">
+        SELECT <include refid="baseColumns"/>
+          FROM TB_VACCT
+        <where>
+            <if test="courtCode != null">AND COURT_CODE = #{courtCode}</if>
+            <choose>
+                <when test="stat != null">AND STAT_CD = #{stat}</when>
+                <otherwise>AND STAT_CD = '01'</otherwise>
+            </choose>
+            <if test="ids != null">
+                AND ACCT_NO IN
+                <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
+        </where>
+        ORDER BY ${orderColumn}
+    </select>
+
+    <delete id="deleteOld">
+        DELETE FROM TB_VACCT WHERE <include refid="missingFragment"/>
+    </delete>
+</mapper>

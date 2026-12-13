@@ -1,0 +1,12 @@
+{
+  "version": "p4-20261208-1",
+  "description": "4단계 테스트 생성 에이전트 프롬프트 v1 (T1 TC 정제, T2 입력값, T3 검증 SQL 보조)",
+  "temperature": 0,
+  "retryTemperature": 0.2,
+  "files": ["system.md", "case.user.md", "case.schema.json", "data.user.md", "data.schema.json", "sql.user.md", "sql.schema.json"],
+  "fewshot": {
+    "case": ["fewshot/case-1.json"],
+    "data": ["fewshot/data-1.json"],
+    "sql": ["fewshot/sql-1.json"]
+  }
+}

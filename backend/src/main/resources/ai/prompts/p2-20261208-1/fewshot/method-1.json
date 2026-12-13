@@ -1,0 +1,29 @@
+{
+  "input": {
+    "method": { "id": "M1", "key": "com.example.order.service.impl.OrderServiceImpl#cancelOrder(OrderVO)",
+      "class": "OrderServiceImpl", "name": "cancelOrder", "signature": "public void cancelOrder(OrderVO vo)",
+      "returnType": "void", "stereotype": "SERVICE", "entry": null },
+    "annotations": [ { "name": "Transactional" } ],
+    "javadoc": "주문을 취소한다.",
+    "params": [ { "id": "P1", "name": "vo", "type": "OrderVO" } ],
+    "calls": [
+      { "id": "C1", "callee": "OrderMapper#selectOrder", "kind": "MAPPER", "resolve": "RESOLVED" },
+      { "id": "C2", "callee": "OrderMapper#updateOrderStatus", "kind": "MAPPER", "resolve": "RESOLVED" } ],
+    "sqls": [
+      { "id": "S1", "sqlKey": "OrderMapper.selectOrder", "stmtType": "SELECT", "tables": ["T1"], "via": "C1" },
+      { "id": "S2", "sqlKey": "OrderMapper.updateOrderStatus", "stmtType": "UPDATE", "tables": ["T1"], "via": "C2" } ],
+    "tables": [ { "id": "T1", "name": "TB_ORDER" } ],
+    "ruleVerify": { "id": "R1", "isVerifyPoint": true, "reasons": ["DML_UPDATE"] },
+    "snippet": "OrderVO order = orderMapper.selectOrder(vo);\nif (order == null) throw new BizException(\"E001\");\norderMapper.updateOrderStatus(vo);",
+    "snippetTrimmed": false
+  },
+  "output": {
+    "ai_desc": "취소할 주문이 있는지 확인한 뒤 주문 상태를 취소로 변경한다.",
+    "biz_term": "주문 취소",
+    "verify_point": "Y",
+    "verify_reason": "DB_WRITE",
+    "verify_note": "TB_ORDER의 주문 상태를 UPDATE한다.",
+    "evidence": ["S2", "T1", "R1"],
+    "confidence": "HIGH"
+  }
+}

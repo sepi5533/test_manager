@@ -1,0 +1,148 @@
+/* Step-3 process editor (step3_human_loop_design_plan 6장). Extends common.css. */
+
+.app-main.wide { max-width: none; padding: 1rem 1.25rem; }
+
+.btn-sec { background: #fff; color: var(--primary); }
+.btn-sm { padding: 0.25rem 0.6rem; font-size: 0.85rem; }
+.btn-danger { border-color: var(--fail); background: var(--fail); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.hidden { display: none !important; }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.4rem 0; }
+.toolbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 0.3rem; }
+.toolbar label { font-size: 0.85rem; color: var(--muted); display: inline-flex; gap: 0.25rem; align-items: center; }
+.toolbar select, .toolbar input[type=text], .toolbar input[type=search] {
+  font: inherit; font-size: 0.85rem; padding: 0.25rem 0.4rem; border: 1px solid var(--border); border-radius: 4px; }
+
+/* badges (never colour alone: every badge has text) */
+.badge { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+  border: 1px solid transparent; white-space: nowrap; }
+.b-none { background: #f3f4f6; color: #4b5563; border-color: #d1d5db; }
+.b-draft { background: #fef9c3; color: #854d0e; border-color: #fde047; }
+.b-confirmed { background: #dcfce7; color: #166534; border-color: #86efac; }
+.b-stale { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+.b-ai { background: #ede9fe; color: #5b21b6; border-color: #c4b5fd; }
+.b-new { background: #dbeafe; color: #1e40af; border-color: #93c5fd; }
+.b-lock { background: #fff7ed; color: #9a3412; border-color: #fdba74; }
+.b-err { background: #fee2e2; color: #991b1b; }
+.b-warn { background: #fff7ed; color: #9a3412; }
+
+/* flows list */
+.filters { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 0.75rem; }
+.filters label { font-size: 0.85rem; color: var(--muted); display: inline-flex; gap: 0.3rem; align-items: center; }
+.filters select, .filters input { font: inherit; font-size: 0.9rem; padding: 0.3rem 0.45rem; border: 1px solid var(--border); border-radius: 4px; }
+#uf-flows-grid { border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+
+/* editor */
+.uf-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.uf-head h2 { margin: 0; font-size: 1.05rem; }
+.uf-head .entry { font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; color: var(--muted); }
+.uf-head .spacer { flex: 1; }
+.uf-summary { color: var(--muted); font-size: 0.88rem; margin: 0.3rem 0; max-height: 3.2em; overflow: hidden; }
+.uf-status { font-size: 0.85rem; color: var(--muted); margin-left: auto; }
+.uf-status b.err { color: var(--fail); }
+.uf-status b.warn { color: #b45309; }
+
+.uf-banner { padding: 0.45rem 0.75rem; border-radius: 6px; font-size: 0.88rem; margin: 0.35rem 0; display: flex; gap: 0.6rem; align-items: center; }
+.uf-banner.info { background: #eff6ff; border: 1px solid #bfdbfe; }
+.uf-banner.warn { background: #fff7ed; border: 1px solid #fdba74; }
+.uf-banner.err { background: #fef2f2; border: 1px solid #fca5a5; }
+
+.uf-split { display: flex; height: calc(100vh - 330px); min-height: 360px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.uf-pane { overflow: hidden; display: flex; flex-direction: column; min-width: 200px; }
+.uf-pane-grid { flex: 0 0 55%; }
+.uf-gutter { flex: 0 0 6px; cursor: col-resize; background: var(--border); }
+.uf-gutter:hover, .uf-gutter-h:hover { background: #c7d2fe; }
+.uf-pane-diagram { flex: 1; }
+.uf-diagram-bar { display: flex; gap: 0.35rem; align-items: center; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.uf-diagram-bar .tabs button { padding: 0.15rem 0.5rem; font-size: 0.8rem; background: #fff; color: var(--text); border-color: var(--border); }
+.uf-diagram-bar .tabs button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+.uf-diagram-error { background: #fef2f2; color: #991b1b; padding: 0.3rem 0.6rem; font-size: 0.82rem; border-bottom: 1px solid #fca5a5; }
+.uf-diagram-view { flex: 1; overflow: auto; position: relative; background: #fcfcfd; }
+.uf-diagram-view svg { transform-origin: 0 0; }
+.uf-diagram-view .messageText { cursor: pointer; }
+.uf-diagram-view .messageText:hover { text-decoration: underline; }
+
+#uf-grid { flex: 1; }
+.uf-gutter-h { height: 6px; cursor: row-resize; background: var(--border); }
+.uf-detail { background: #fff; border: 1px solid var(--border); border-radius: 6px; height: 190px; display: flex; flex-direction: column; margin-top: 0.35rem; }
+.uf-detail .tabs { display: flex; gap: 0.2rem; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); align-items: center; }
+.uf-detail .tabs button { padding: 0.15rem 0.6rem; font-size: 0.82rem; background: #fff; color: var(--text); border-color: var(--border); }
+.uf-detail .tabs button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+.uf-detail .body { flex: 1; overflow: auto; padding: 0.5rem 0.75rem; font-size: 0.87rem; }
+.uf-detail dl { display: grid; grid-template-columns: 130px 1fr; gap: 0.25rem 0.75rem; margin: 0; }
+.uf-detail dt { color: var(--muted); }
+.uf-detail dd { margin: 0; word-break: break-all; }
+.uf-detail textarea { width: 100%; font: inherit; font-size: 0.87rem; min-height: 3.2em; }
+.uf-detail pre, .uf-code { margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; white-space: pre; overflow: auto; }
+.uf-code .ln { color: #9ca3af; user-select: none; display: inline-block; width: 3.5em; text-align: right; margin-right: 0.75em; }
+
+/* grid cells */
+.tabulator .tabulator-row.uf-excluded { color: #9ca3af; background: #f9fafb !important; }
+.tabulator .tabulator-row.uf-excluded .tabulator-cell { text-decoration: line-through; }
+.tabulator .tabulator-row.uf-excluded .tabulator-cell[tabulator-field=excludeReason] { text-decoration: none; }
+.tabulator .tabulator-row.uf-review { box-shadow: inset 4px 0 0 #f59e0b; }
+.tabulator .tabulator-row.uf-selected { background: #fef9c3 !important; }
+.tabulator .tabulator-row.uf-phase-a .tabulator-cell[tabulator-field=phaseNo] { background: rgb(238,243,251); }
+.tabulator .tabulator-row.uf-phase-b .tabulator-cell[tabulator-field=phaseNo] { background: rgb(255,244,229); }
+.tabulator.uf-readonly .tabulator-cell { background: #f9fafb; }
+.uf-mod { position: relative; }
+.uf-mod::before { content: '●'; color: #2563eb; font-size: 0.55rem; position: absolute; left: -0.55rem; top: 0.05rem; }
+.uf-cell-term { padding-left: calc(var(--d, 0) * 0.9rem); display: block; overflow: hidden; text-overflow: ellipsis; }
+.uf-cell-term .ph { color: #9ca3af; font-style: italic; }
+.uf-cell-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+.uf-seq-orig { color: #9ca3af; font-size: 0.72rem; margin-left: 0.25rem; }
+.uf-verify-bad input { outline: 2px solid var(--fail); }
+.uf-icon { cursor: pointer; font-weight: 700; }
+.uf-icon.review { color: #d97706; }
+.uf-icon.done { color: #6b7280; }
+.uf-icon.ai { color: #7c3aed; }
+.uf-flag { font-size: 0.72rem; }
+
+/* dialogs */
+dialog.uf-dialog { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; min-width: 420px; max-width: 760px; }
+dialog.uf-dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
+dialog.uf-dialog h3 { margin: 0 0 0.6rem; font-size: 1rem; }
+dialog.uf-dialog .actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.8rem; }
+dialog.uf-dialog textarea, dialog.uf-dialog input[type=text], dialog.uf-dialog select { width: 100%; font: inherit; font-size: 0.9rem; padding: 0.3rem; }
+dialog.uf-dialog .list { max-height: 260px; overflow: auto; font-size: 0.86rem; border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem 0.6rem; }
+dialog.uf-dialog .list li { margin: 0.15rem 0; }
+dialog.uf-dialog .list a { color: var(--primary); cursor: pointer; }
+.uf-validation { font-size: 0.86rem; }
+.uf-validation li a { color: var(--primary); cursor: pointer; }
+
+/* versions */
+.uf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.uf-two .uf-diagram-view { height: 420px; border: 1px solid var(--border); border-radius: 6px; }
+table.uf-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; background: #fff; }
+table.uf-table th, table.uf-table td { border-bottom: 1px solid var(--border); padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
+table.uf-table th { background: #f9fafb; color: var(--muted); font-weight: 600; }
+table.uf-table tr.sel { background: #eff6ff; }
+.ch-added { color: var(--ok); font-weight: 600; }
+.ch-removed { color: var(--fail); font-weight: 600; }
+.ch-changed { color: #b45309; font-weight: 600; }
+
+/* flow list grouped by menu (flows.html) */
+#uf-flows-grid .tabulator-row.uf-menu-first { border-top: 2px solid #cbd5e1; }
+#uf-flows-grid .tabulator-row:not(.uf-menu-first) .tabulator-cell:first-child { background: #f8fafc; }
+#uf-flows-grid .tabulator-row.uf-menu-first .tabulator-cell:first-child { background: #f8fafc; font-weight: 600; }
+.uf-fno { color: var(--primary); font-variant-numeric: tabular-nums; margin-right: 0.2rem; }
+.uf-furl { font-size: 0.78rem; margin-left: 0.3rem; }
+a.uf-menu-cell { color: inherit; text-decoration: none; cursor: pointer; }
+a.uf-menu-cell:hover { color: var(--primary); text-decoration: underline; }
+.uf-menu-dlg dl { display: grid; grid-template-columns: 6rem 1fr; gap: 0.25rem 0.8rem; margin: 0 0 0.8rem; }
+.uf-menu-dlg dt { color: var(--muted); }
+.uf-menu-dlg dd { margin: 0; word-break: break-all; }
+.uf-menu-open { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.uf-menu-open a.btn { text-decoration: none; }
+.uf-menu-open p { flex-basis: 100%; margin: 0.3rem 0 0; font-size: 0.82rem; }
+.uf-menu-prog { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; }
+.uf-menu-open a.btn { display: inline-block; padding: 0.35rem 0.8rem; border: 1px solid var(--primary); border-radius: 6px;
+  background: var(--primary); color: #fff; font-size: 0.85rem; }
+.uf-menu-open a.btn:hover { opacity: 0.9; }
+.uf-menu-open a.btn.btn-sec { background: #fff; color: var(--primary); }
+
+/* process flow kinds: screen flows / backend-only flows */
+.uf-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.4rem; }
+.uf-tabs button:disabled { opacity: 1; cursor: default; }
+.uf-view-note { margin: 0 0 0.6rem; font-size: 0.85rem; }

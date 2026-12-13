@@ -1,0 +1,130 @@
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --text: #1f2933;
+  --muted: #6b7280;
+  --primary: #1d4ed8;
+  --border: #e5e7eb;
+  --ok: #15803d;
+  --fail: #b91c1c;
+  font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+
+a { color: inherit; text-decoration: none; }
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 0 1.5rem;
+  height: 56px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.app-title { font-size: 1.15rem; margin: 0; }
+.app-nav { display: flex; gap: 1.25rem; }
+.app-nav a { color: var(--muted); padding: 0.25rem 0; border-bottom: 2px solid transparent; }
+.app-nav a:hover,
+.app-nav a.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+.app-main { flex: 1; padding: 1.5rem; max-width: 1200px; width: 100%; margin: 0 auto; }
+.app-footer { padding: 1rem 1.5rem; color: var(--muted); font-size: 0.85rem; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1.25rem 1.5rem;
+}
+.card h2 { margin-top: 0; font-size: 1.1rem; }
+.muted { color: var(--muted); }
+
+.status-list { display: grid; grid-template-columns: 120px 1fr; gap: 0.5rem 1rem; }
+.status-list dt { color: var(--muted); }
+.status-list dd { margin: 0; }
+.status-up { color: var(--ok); font-weight: 600; }
+.status-down { color: var(--fail); font-weight: 600; }
+
+button {
+  font: inherit;
+  padding: 0.45rem 1rem;
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  background: var(--primary);
+  color: #fff;
+  cursor: pointer;
+}
+button:hover { opacity: 0.9; }
+
+/* Test Manager home: settings (test-generation AI, target DB) */
+.settings-card { margin-top: 1.25rem; }
+.settings-card .btn-sec { background: #fff; color: var(--primary); }
+.settings-card .btn-link { background: none; border-color: transparent; color: var(--muted); }
+.settings-card input:not([type=radio]):not([type=checkbox]), .settings-card select {
+  font: inherit; font-size: 0.92rem; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; width: 100%; max-width: 32rem;
+}
+.set-choice { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.75rem 0 1rem; }
+.set-option { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.6rem 0.8rem; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.set-option:has(input:checked) { border-color: var(--primary); background: #eff6ff; }
+.set-group { border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem 1rem 0.9rem; margin: 0 0 1rem; }
+.set-group legend { font-weight: 600; padding: 0 0.3rem; }
+.set-group[disabled] { opacity: 0.5; }
+.set-grid { display: grid; grid-template-columns: 9rem 1fr; gap: 0.6rem 1rem; align-items: start; }
+.set-grid > label { padding-top: 0.4rem; color: var(--muted); font-size: 0.92rem; }
+.set-hint { display: block; color: var(--muted); font-size: 0.8rem; margin-top: 0.2rem; }
+.set-inline { display: inline-flex; gap: 0.35rem; align-items: center; font-size: 0.85rem; margin-top: 0.3rem; color: var(--text); }
+.set-warn { margin-top: 0.8rem; padding: 0.6rem 0.8rem; border-radius: 6px; background: #fff7ed; border: 1px solid #fdba74; font-size: 0.88rem; }
+.set-warn .set-inline { display: flex; font-weight: 600; }
+.set-actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
+.set-result { margin-top: 0.75rem; font-size: 0.9rem; white-space: pre-wrap; }
+.set-result.ok { color: var(--ok); }
+.set-result.fail { color: var(--fail); }
+.set-result .models { color: var(--muted); font-size: 0.8rem; }
+.set-hint.set-good { color: var(--ok); }
+.set-hint.set-bad { color: var(--fail); }
+.settings-card .set-fix { margin-top: 0.4rem; padding: 0.25rem 0.7rem; font-size: 0.82rem; }
+.settings-card textarea { font: inherit; font-size: 0.88rem; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; width: 100%; max-width: 32rem; }
+.set-row { display: flex; gap: 0.5rem; align-items: center; }
+.set-row select { max-width: 20rem; }
+.set-row button { white-space: nowrap; }
+.env-list { margin-top: 0.9rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.env-item { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; padding: 0.55rem 0.8rem; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; background: #fff; text-align: left; color: var(--text); font-size: 0.9rem; }
+.env-item:hover, .env-item.on { border-color: var(--primary); background: #eff6ff; }
+.env-item .env-sub-line { grid-column: 1 / -1; color: var(--muted); font-size: 0.8rem; }
+.env-tag { display: inline-block; padding: 0 0.4rem; border-radius: 3px; font-size: 0.75rem; background: #e5e7eb; color: #374151; margin-right: 0.3rem; }
+.env-tag.ok { background: #dcfce7; color: #166534; }
+.env-tag.fail { background: #fee2e2; color: #991b1b; }
+.env-form { margin-top: 1rem; padding-top: 0.8rem; border-top: 1px solid var(--border); }
+.env-form h3 { margin: 0 0 0.75rem; font-size: 1rem; }
+.env-sub { border: 1px dashed var(--border); border-radius: 6px; padding: 0.5rem 0.9rem 0.7rem; margin: 0.6rem 0; }
+.env-sub legend { font-size: 0.85rem; color: var(--muted); padding: 0 0.3rem; }
+.env-sub[hidden] { display: none; }
+.settings-card .env-del { margin-left: auto; color: var(--fail); }
+.env-steps { margin: 0.4rem 0 0; padding-left: 1.2rem; color: var(--text); }
+.env-steps .OK { color: var(--ok); } .env-steps .FAIL { color: var(--fail); } .env-steps .WARN { color: #b45309; } .env-steps .SKIP { color: var(--muted); }
+
+/* Tabulator pager: the global button style (white text) made First/Prev/Next/Last and page numbers invisible */
+.tabulator .tabulator-footer .tabulator-page {
+  padding: 0.15rem 0.55rem;
+  margin: 0 1px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: #fff;
+  color: #374151;
+  font-size: 0.85rem;
+  opacity: 1;
+}
+.tabulator .tabulator-footer .tabulator-page:not(:disabled):hover { background: #eef2ff; color: var(--primary); border-color: var(--primary); }
+.tabulator .tabulator-footer .tabulator-page.active { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
+.tabulator .tabulator-footer .tabulator-page:disabled { color: #b0b7c3; background: #f9fafb; cursor: default; }

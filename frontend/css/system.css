@@ -1,0 +1,67 @@
+/* system management screen (pages/system.html, system_info_manager 4.5) */
+.sy { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0.9rem; align-items: start; }
+.sy-side { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem; position: sticky; top: 0.5rem; }
+.sy-side-head { display: flex; gap: 0.4rem; }
+.sy-side-head input { flex: 1; min-width: 0; font: inherit; font-size: 0.88rem; padding: 0.3rem 0.4rem; border: 1px solid var(--border); border-radius: 4px; }
+.sy-list { list-style: none; margin: 0.6rem 0; padding: 0; max-height: calc(100vh - 230px); overflow: auto; }
+.sy-list li { padding: 0.4rem 0.5rem; border-radius: 6px; cursor: pointer; font-size: 0.86rem; line-height: 1.35; }
+.sy-list li:hover { background: #eff6ff; }
+.sy-list li.on { background: var(--primary); color: #fff; }
+.sy-list li.on .muted { color: #dbeafe; }
+.sy-list li.off { opacity: 0.55; }
+.sy-list li b { display: block; }
+.sy-unused { font-size: 0.82rem; color: var(--muted); display: flex; gap: 0.3rem; align-items: center; }
+.sy-user { font-size: 0.8rem; margin: 0.6rem 0 0; }
+.sy-main { min-width: 0; display: flex; flex-direction: column; gap: 0.8rem; }
+.sy-card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; }
+.sy-card h2 { margin: 0 0 0.2rem; font-size: 1.1rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.sy-card h3 { margin: 0.9rem 0 0.5rem; font-size: 0.98rem; }
+.sy-tabs { display: flex; gap: 0.2rem; border-bottom: 1px solid var(--border); margin: 0.6rem 0 0.8rem; flex-wrap: wrap; }
+.sy-tabs button { background: #f1f5f9; color: var(--text); border: 1px solid var(--border); border-bottom: none; border-radius: 6px 6px 0 0;
+  padding: 0.35rem 0.8rem; font-size: 0.88rem; cursor: pointer; }
+.sy-tabs button.on { background: #fff; color: var(--primary); font-weight: 700; position: relative; top: 1px; }
+.sy-tabs button:disabled { color: #9ca3af; cursor: not-allowed; }
+.sy-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem 0.9rem; }
+.sy-form .full { grid-column: 1 / -1; }
+.sy-form .tg-field input[readonly] { background: #f3f4f6; }
+.sy-form [hidden] { display: none !important; }
+.sy-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.sy-msg { font-size: 0.86rem; margin: 0.5rem 0; }
+.sy-msg.ok { color: #15803d; font-weight: 600; }
+.sy-msg.warn { color: #b45309; font-weight: 600; }
+.sy-msg.err { color: #b91c1c; font-weight: 600; }
+.sy-chip { display: inline-block; background: #e0e7ff; color: #3730a3; border-radius: 999px; padding: 0 0.55rem; font-size: 0.8rem; margin: 0 0.25rem 0.2rem 0; }
+.sy-star { color: #d97706; font-weight: 700; }
+table.sy-grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+table.sy-grid th, table.sy-grid td { border-bottom: 1px solid var(--border); padding: 0.35rem 0.45rem; text-align: left; vertical-align: top; }
+table.sy-grid th { background: #f9fafb; color: var(--muted); font-weight: 600; }
+table.sy-grid td.path { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; word-break: break-all; }
+table.sy-grid td.acts { white-space: nowrap; }
+table.sy-grid tr.off td { color: #9ca3af; }
+table.sy-grid input[type=text] { font: inherit; font-size: 0.84rem; width: 100%; padding: 0.15rem 0.3rem; border: 1px solid var(--border); border-radius: 3px; }
+.sy-dlg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem 0.9rem; }
+.sy-dlg .full { grid-column: 1 / -1; }
+.sy-inspect { font-size: 0.84rem; background: #f8fafc; border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.6rem; }
+.sy-inspect:empty { display: none; }
+.sy-empty { padding: 2rem; text-align: center; color: var(--muted); }
+/* link styled as a button (분석 실행, 테스트 환경 관리 열기) and quiet text buttons (삭제) */
+.sy a.btn { display: inline-block; padding: 0.45rem 1rem; border: 1px solid var(--primary); border-radius: 6px; background: var(--primary);
+  color: #fff; text-decoration: none; }
+.sy a.btn.btn-sm { padding: 0.25rem 0.6rem; font-size: 0.85rem; }
+.sy a.btn.btn-sec { background: #fff; color: var(--primary); }
+.sy a.btn:hover { opacity: 0.9; }
+.sy button.btn-link { background: none; border-color: transparent; color: var(--muted); }
+.sy button.btn-link:hover { color: var(--fail); }
+table.sy-grid td.nw, table.sy-grid th { white-space: nowrap; }
+/* phase 3: analysis wizard checkboxes, document text */
+.sy-check { display: block; margin: 0.15rem 0; font-size: 0.88rem; }
+.sy-pre { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; background: #f9fafb; border: 1px solid var(--border); padding: 0.5rem; }
+#sy-main td.sy-msg { margin: 0; }
+
+/* analysis rule writing guide */
+.sy-guide { max-height: 70vh; overflow: auto; font-size: 0.88rem; line-height: 1.5; }
+.sy-guide h3 { margin: 1rem 0 0.3rem; }
+.sy-guide h4 { margin: 0.8rem 0 0.3rem; color: var(--muted); }
+.sy-guide ul { margin: 0.2rem 0 0.4rem 1.2rem; padding: 0; }
+.sy-guide table.sy-grid { margin-bottom: 0.4rem; }
+.sy-help { background: #f9fafb; border-left: 3px solid var(--border); padding: 0.4rem 0.6rem; }

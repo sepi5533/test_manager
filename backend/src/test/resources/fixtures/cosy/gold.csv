@@ -1,0 +1,10 @@
+No,메뉴ID,중메뉴 > 화면메뉴,진입 URL,화면(JSP),구분,Controller
+1,COM_010301,휴일관리 > 휴일관리,/cosy/restde/list.do,"cosy/restde/ RestdeList[L], RestdeRegist[R], RestdeView[V]",진입,RestdeController
+2,COM_010501,로그 > 시스템로그,/cosy/log/list.do,(  /  ),-,해당 URL 처리 Controller 없음 (미구현)
+3,COM_020101,공통코드 > 코드관리,/cosy/codegroup/listAll.do,cosy/code/ CodeList[L],진입,CodeGroupController
+,,,,,화면,CodeController
+4,COM_020201,메뉴권한 > 권한그룹관리,/cosy/auth/list.do,"cosy/auth/ AuthList[L], AuthRegist[R], AuthView[V]
+cocm/find/ FindDeptPopup[P], FindUserPopup[P], IncDeptTree[-]",진입,AuthController
+,,,,,화면,FindController
+5,COM_020202,메뉴권한 > 권한그룹메뉴관리,/cosy/authmenu/listAll.do,cosy/authmenu/ AuthMenuList[L],진입,AuthMenuController
+,,,,,호출,AuthMenuRscController

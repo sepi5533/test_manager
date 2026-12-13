@@ -1,0 +1,33 @@
+# Oracle Database Free (FREEPDB1) for Test Manager.
+#   docker compose up -d        # first start creates the DB (~5-10 min) and the app user
+#   docker compose logs -f oracle
+# Values come from .env (copy .env.example -> .env).
+name: test-manager
+
+services:
+  oracle:
+    image: container-registry.oracle.com/database/free:latest
+    container_name: ${ORACLE_CONTAINER:-testmanager-oracle}
+    ports:
+      - "${ORACLE_PORT:-1521}:1521"
+    environment:
+      ORACLE_PWD: ${ORACLE_PWD:?set ORACLE_PWD in .env}
+      ORACLE_CHARACTERSET: AL32UTF8
+      APP_USER: ${APP_USER:-TESTMGR}
+      APP_USER_PASSWORD: ${APP_USER_PASSWORD:?set APP_USER_PASSWORD in .env}
+      TZ: Asia/Seoul
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      # *.sh / *.sql here run once, right after the database is created
+      - ./docker/oracle/setup:/opt/oracle/scripts/setup:ro
+    healthcheck:
+      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 5m
+    restart: unless-stopped
+
+volumes:
+  oracle-data:
+    name: testmanager-oracle-data

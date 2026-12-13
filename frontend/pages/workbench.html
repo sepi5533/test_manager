@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>작업 지시 - Test Manager</title>
+  <link rel="stylesheet" href="../css/common.css">
+  <link rel="stylesheet" href="../css/flow-editor.css">
+  <link rel="stylesheet" href="../css/testgen.css">
+  <link rel="stylesheet" href="../css/workbench.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title"><a href="../index.html">Test Manager</a></h1>
+    <nav class="app-nav" aria-label="주 메뉴">
+      <a href="system.html">시스템 관리</a>
+      <a href="workbench.html">작업 지시</a>
+      <a href="flows.html">프로세스 편집</a>
+      <a href="scenario.html">시나리오 관리</a>
+      <a href="result.html">테스트 실행·결과</a>
+      <a href="defect.html">결함 관리</a>
+      <a href="testdata.html">테스트 데이터 관리</a>
+    </nav>
+  </header>
+
+  <main class="app-main wide" data-page="workbench">
+    <div class="wb">
+      <aside class="wb-nav" data-testid="wb-nav">
+        <label class="tg-field"><span>시스템</span>
+          <select id="wb-project" data-testid="wb-project"></select>
+        </label>
+        <p class="muted wb-sys-line" id="wb-sys-line" data-testid="wb-sys-line"></p>
+        <p class="wb-sys-link"><a id="wb-sys-link" href="system.html" class="btn btn-sm btn-sec" data-testid="wb-sys-link">시스템 관리</a></p>
+        <ol class="wb-steps" id="wb-steps"></ol>
+        <p class="muted wb-user" id="wb-user"></p>
+      </aside>
+      <section class="wb-main" id="wb-main" data-testid="wb-main"></section>
+    </div>
+  </main>
+
+  <script src="../js/api.js"></script>
+  <script src="../js/app.js"></script>
+  <script src="../js/testgen-common.js"></script>
+  <script src="../js/testgen-run.js"></script>
+  <script src="../js/source-explorer.js"></script>
+  <script src="../js/workbench.js"></script>
+</body>
+</html>

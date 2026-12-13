@@ -1,0 +1,17 @@
+# Local development (Windows or WSL2 Ubuntu, Oracle in Docker on localhost:1521)
+spring:
+  web:
+    resources:
+      # Serve ../frontend directly so HTML/CSS/JS edits show up without rebuilding.
+      static-locations: file:../frontend/,classpath:/static/
+  devtools:
+    restart:
+      additional-exclude: "**/*.html,**/*.css,**/*.js"
+
+logging:
+  level:
+    com.testmanager: DEBUG
+    com.testmanager.analyzer.persist: INFO   # no source/SQL text in logs (design 10.2)
+
+analyzer:
+  workspace-dir: ${ANALYZER_WORKSPACE:${user.home}/.tm-analyzer/work}

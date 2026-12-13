@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>버전 이력 - 프로세스 편집기</title>
+  <link rel="stylesheet" href="../css/common.css">
+  <link rel="stylesheet" href="../css/flow-editor.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title"><a href="../index.html">Test Manager</a></h1>
+    <nav class="app-nav" aria-label="주 메뉴">
+      <a href="system.html">시스템 관리</a>
+      <a href="workbench.html">작업 지시</a>
+      <a href="flows.html" class="active">프로세스 편집</a>
+      <a href="scenario.html">시나리오 관리</a>
+      <a href="result.html">테스트 실행·결과</a>
+      <a href="defect.html">결함 관리</a>
+      <a href="testdata.html">테스트 데이터 관리</a>
+    </nav>
+  </header>
+
+  <main class="app-main wide" data-page="flow-versions">
+    <div class="uf-head">
+      <a id="v-back" href="flows.html" class="muted" data-testid="uf-versions-back">← 편집기</a>
+      <h2 id="v-title" data-testid="uf-versions-title">버전 이력</h2>
+    </div>
+    <section class="card" style="margin-top:0.6rem">
+      <p class="muted" style="margin-top:0">두 버전을 골라(이전 · 이후) 단계 단위 차이와 구조도를 비교합니다.</p>
+      <table class="uf-table" id="v-list" data-testid="uf-versions-list"></table>
+      <div class="toolbar">
+        <button type="button" id="v-compare" class="btn-sm" data-testid="uf-versions-compare">선택한 두 버전 비교</button>
+      </div>
+    </section>
+    <section class="card hidden" id="v-diff-card" style="margin-top:0.6rem">
+      <h2 id="v-diff-title">차이</h2>
+      <div id="v-diff-summary" class="muted"></div>
+      <table class="uf-table" id="v-diff" data-testid="uf-versions-diff"></table>
+      <div class="uf-two" style="margin-top:0.75rem">
+        <div><div class="muted" id="v-a-label">이전</div><div class="uf-diagram-view" id="v-a" data-testid="uf-versions-diagram-a"></div></div>
+        <div><div class="muted" id="v-b-label">이후</div><div class="uf-diagram-view" id="v-b" data-testid="uf-versions-diagram-b"></div></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="../vendor/mermaid/mermaid.min.js"></script>
+  <script src="../js/api.js"></script>
+  <script src="../js/mermaid-render.js"></script>
+  <script src="../js/flow-diagram.js"></script>
+  <script src="../js/flow-versions.js"></script>
+</body>
+</html>

@@ -1,0 +1,406 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  3단계 사용자 보정 루프 (step3_human_loop_design_plan 10장).
+  RAW_METHOD_MATRIX / TB_AI_* 에 대한 INSERT·UPDATE·DELETE 문은 이 파일에 없다(RawImmutabilityTest가 검사).
+  TB_USER_FLOW의 CONFIRMED 행은 supersede(STATUS 전환) 외에 갱신하지 않고, 하위 행 삭제는 DRAFT에만 적용된다.
+-->
+<mapper namespace="com.testmanager.analyzer.userflow.persist.UserFlowMapper">
+
+    <!-- ============================================================ RUN side -->
+
+    <select id="findFlowHead" resultType="com.testmanager.analyzer.userflow.model.FlowHead">
+        SELECT f.FLOW_ID AS "flowId", f.RUN_ID AS "runId", r.PROJECT_CODE AS "projectCode", r.STATUS AS "runStatus",
+               f.FLOW_KEY AS "flowKey", f.FLOW_KEY_HASH AS "flowKeyHash", f.ENTRY_METHOD_ID AS "entryMethodId",
+               f.ENTRY_TYPE AS "entryType", f.HTTP_METHOD AS "httpMethod", f.URL_PATH AS "urlPath",
+               f.STEP_COUNT AS "stepCount", f.VERIFY_POINT_COUNT AS "verifyPointCount", f.AI_STATUS AS "aiStatus",
+               f.RAW_STRUCT_FP AS "rawStructFp", f.RAW_AI_FP AS "rawAiFp"
+          FROM TB_ANALYSIS_FLOW f
+          JOIN TB_ANALYSIS_RUN r ON r.RUN_ID = f.RUN_ID
+         WHERE f.FLOW_ID = #{flowId}
+    </select>
+
+    <update id="updateFingerprints">
+        UPDATE TB_ANALYSIS_FLOW SET RAW_STRUCT_FP = #{structFp}, RAW_AI_FP = #{aiFp} WHERE FLOW_ID = #{flowId}
+    </update>
+
+    <!-- flows whose key has a CONFIRMED snapshot but whose fingerprint is not computed yet -->
+    <select id="selectFlowsNeedingFingerprint" resultType="long">
+        SELECT f.FLOW_ID
+          FROM TB_ANALYSIS_FLOW f
+          JOIN TB_ANALYSIS_RUN r ON r.RUN_ID = f.RUN_ID
+         WHERE f.RUN_ID = #{runId}
+           AND (f.RAW_STRUCT_FP IS NULL OR f.RAW_AI_FP IS NULL)
+           AND EXISTS (SELECT 1 FROM TB_USER_FLOW u
+                        WHERE u.PROJECT_CODE = r.PROJECT_CODE AND u.FLOW_KEY_HASH = f.FLOW_KEY_HASH
+                          AND u.STATUS = 'CONFIRMED')
+    </select>
+
+    <sql id="flowListBase">
+        SELECT f.FLOW_ID AS "flowId", f.ENTRY_TYPE AS "entryType", f.HTTP_METHOD AS "httpMethod",
+               f.URL_PATH AS "urlPath", f.FLOW_KEY AS "flowKey", f.STEP_COUNT AS "stepCount",
+               f.VERIFY_POINT_COUNT AS "verifyCount", f.AI_STATUS AS "aiStatus",
+               s.FLOW_TITLE AS "title",
+               JSON_VALUE(s.UI_CONTEXT_JSON, '$[0].menuPath') AS "menuPath",
+               <choose>
+                   <when test="menuRunId != null">um.MENU_ID AS "urlMenuId", um.MENU_NAME AS "urlMenuName",</when>
+                   <otherwise>CAST(NULL AS VARCHAR2(50)) AS "urlMenuId", CAST(NULL AS VARCHAR2(200)) AS "urlMenuName",</otherwise>
+               </choose>
+               JSON_VALUE(s.UI_CONTEXT_JSON, '$.size()' RETURNING NUMBER) AS "menuCount",
+               c.UFLOW_ID AS "confirmedUflowId", c.VERSION_NO AS "versionNo", c.CONFIRMED_BY AS "confirmedBy",
+               TO_CHAR(c.CONFIRMED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "confirmedAt", d.UFLOW_ID AS "draftUflowId", d.MOD_ID AS "draftBy",
+               lk.LOCKED_BY AS "lockedBy",
+               <choose>
+                   <when test="linkRunId != null">NVL(el.LINK_STATUS, 'UNLINKED') AS "screenLink", el.TRIGGER_TEXT AS "screenTrigger",</when>
+                   <otherwise>CAST(NULL AS VARCHAR2(12)) AS "screenLink", CAST(NULL AS VARCHAR2(500)) AS "screenTrigger",</otherwise>
+               </choose>
+               CASE WHEN em.FILE_PATH IS NOT NULL AND REPLACE(em.FILE_PATH, CHR(92), '/') NOT LIKE '%/' || REGEXP_SUBSTR(em.CLASS_FQN, '[^.$]+$') || '.java'
+                         AND REPLACE(em.FILE_PATH, CHR(92), '/') &lt;&gt; REGEXP_SUBSTR(em.CLASS_FQN, '[^.$]+$') || '.java'
+                    THEN 'Y' ELSE 'N' END AS "inheritedEntry",
+               CASE WHEN d.UFLOW_ID IS NOT NULL THEN 'DRAFT'
+                    WHEN c.UFLOW_ID IS NULL THEN 'NONE'
+                    WHEN f.RAW_STRUCT_FP IS NULL OR c.RAW_STRUCT_FP &lt;&gt; f.RAW_STRUCT_FP THEN 'STALE'
+                    WHEN NVL(c.RAW_AI_FP, '-') &lt;&gt; NVL(f.RAW_AI_FP, '-') THEN 'AI_UPDATED'
+                    ELSE 'CONFIRMED' END AS "confirmState"
+          FROM TB_ANALYSIS_FLOW f
+          LEFT JOIN TB_AI_FLOW_SUMMARY s ON s.FLOW_ID = f.FLOW_ID
+          LEFT JOIN TB_USER_FLOW c ON c.PROJECT_CODE = #{projectCode} AND c.FLOW_KEY_HASH = f.FLOW_KEY_HASH
+                                  AND c.STATUS = 'CONFIRMED'
+          LEFT JOIN TB_USER_FLOW d ON d.PROJECT_CODE = #{projectCode} AND d.FLOW_KEY_HASH = f.FLOW_KEY_HASH
+                                  AND d.STATUS = 'DRAFT'
+          LEFT JOIN TB_USER_FLOW_LOCK lk ON lk.PROJECT_CODE = #{projectCode} AND lk.FLOW_KEY_HASH = f.FLOW_KEY_HASH
+                                        AND lk.EXPIRES_AT &gt; CAST(SYSTIMESTAMP AS TIMESTAMP)
+          LEFT JOIN TB_SRC_METHOD em ON em.METHOD_ID = f.ENTRY_METHOD_ID
+          <if test="linkRunId != null">
+          LEFT JOIN TB_FE_ENDPOINT_LINK el ON el.FE_RUN_ID = #{linkRunId} AND el.METHOD_ID = f.ENTRY_METHOD_ID
+          </if>
+          <if test="menuRunId != null">
+          OUTER APPLY (<include refid="menuByUrl"><property name="url" value="f.URL_PATH"/></include>) um
+          </if>
+         WHERE f.RUN_ID = #{runId} AND f.STEP_COUNT &gt; 0
+    </sql>
+
+    <!-- menu whose entry URL is the flow URL, else whose module path (/a/b/) prefixes it; longest prefix wins -->
+    <sql id="menuByUrl">
+        SELECT m.MENU_ID, m.MENU_NAME
+          FROM TB_FE_MENU m
+         WHERE m.RUN_ID = #{menuRunId} AND m.USE_YN = 'Y' AND m.ENTRY_URL_NORM LIKE '/%/%/%'
+           AND (${url} = m.ENTRY_URL_NORM
+                OR ${url} LIKE SUBSTR(m.ENTRY_URL_NORM, 1, INSTR(m.ENTRY_URL_NORM, '/', -1)) || '%')
+         ORDER BY CASE WHEN ${url} = m.ENTRY_URL_NORM THEN 0 ELSE 1 END,
+                  INSTR(m.ENTRY_URL_NORM, '/', -1) DESC, m.SORT_ORDER, m.MENU_ID
+         FETCH FIRST 1 ROW ONLY
+    </sql>
+
+    <select id="findMenuRunId" resultType="long">
+        SELECT r.RUN_ID FROM TB_ANALYSIS_RUN r
+         WHERE r.PROJECT_CODE = #{projectCode} AND r.STATUS = 'COMPLETED'
+           AND EXISTS (SELECT 1 FROM TB_FE_MENU m WHERE m.RUN_ID = r.RUN_ID AND m.ENTRY_URL_NORM IS NOT NULL)
+         ORDER BY CASE WHEN r.LINKED_RUN_ID = #{runId} THEN 0 ELSE 1 END, r.RUN_ID DESC
+         FETCH FIRST 1 ROW ONLY
+    </select>
+
+    <select id="selectMenuTree" resultType="map">
+        SELECT MENU_ID AS "menuId", PARENT_MENU_ID AS "parentMenuId", MENU_NAME AS "menuName"
+          FROM TB_FE_MENU WHERE RUN_ID = #{menuRunId}
+    </select>
+
+    <select id="findMenuByUrl" resultType="map">
+        SELECT x.MENU_ID AS "menuId", x.MENU_NAME AS "menuName"
+          FROM (<include refid="menuByUrl"><property name="url" value="#{urlPath}"/></include>) x
+    </select>
+
+    <sql id="flowListFilter">
+        <where>
+            <if test="q != null and q != ''">
+                (UPPER(x."urlPath") LIKE '%' || UPPER(#{q}) || '%' OR UPPER(x."flowKey") LIKE '%' || UPPER(#{q}) || '%'
+                 OR UPPER(x."title") LIKE '%' || UPPER(#{q}) || '%' OR TO_CHAR(x."flowId") = #{q}
+                 OR UPPER(x."menuPath") LIKE '%' || UPPER(#{q}) || '%' OR UPPER(x."urlMenuName") LIKE '%' || UPPER(#{q}) || '%')
+            </if>
+            <if test="entryType != null and entryType != ''">AND x."entryType" = #{entryType}</if>
+            <if test="aiStatus != null and aiStatus != ''">AND x."aiStatus" = #{aiStatus}</if>
+            <if test="confirm == 'ANY_CONFIRMED'">AND x."confirmedUflowId" IS NOT NULL</if>
+            <if test="confirm != null and confirm != '' and confirm != 'ANY_CONFIRMED'">AND x."confirmState" = #{confirm}</if>
+            <if test="menuOnly">AND (x."menuPath" IS NOT NULL OR x."urlMenuId" IS NOT NULL)</if>
+            <if test="verifyOnly">AND x."verifyCount" &gt; 0</if>
+            <if test="view == 'SCREEN'">AND x."screenLink" = 'LINKED'</if>
+            <if test="view == 'BACKEND'">AND NVL(x."screenLink", 'UNLINKED') &lt;&gt; 'LINKED'</if>
+            <if test="flowIdChunks != null">AND (<foreach collection="flowIdChunks" item="ch" separator=" OR ">x."flowId" IN <foreach collection="ch" item="id" open="(" separator="," close=")">#{id}</foreach></foreach>)</if>
+            <if test="excludeChunks != null"><foreach collection="excludeChunks" item="ch">AND x."flowId" NOT IN <foreach collection="ch" item="id" open="(" separator="," close=")">#{id}</foreach></foreach></if>
+        </where>
+    </sql>
+
+    <select id="selectFlows" resultType="map">
+        SELECT * FROM (<include refid="flowListBase"/>) x
+        <include refid="flowListFilter"/>
+         <choose>
+             <when test="sort == 'URL'">
+         ORDER BY x."urlPath", x."flowId"
+             </when>
+             <when test="sort == 'MENU'">
+         ORDER BY CASE WHEN x."menuPath" IS NOT NULL OR x."urlMenuId" IS NOT NULL THEN 0 ELSE 1 END,
+                  NVL(x."urlMenuId", x."menuPath"), x."title", x."urlPath", x."flowId"
+             </when>
+             <otherwise>
+         ORDER BY CASE WHEN x."menuPath" IS NOT NULL THEN 0 WHEN x."urlMenuId" IS NOT NULL THEN 1 ELSE 2 END,
+                  x."verifyCount" DESC, x."flowId"
+             </otherwise>
+         </choose>
+         OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <select id="findSystemType" resultType="string">
+        SELECT SYSTEM_TYPE FROM TB_SYS_SYSTEM WHERE SYSTEM_CODE = #{projectCode}
+    </select>
+
+    <select id="countFlows" resultType="long">
+        SELECT COUNT(*) FROM (<include refid="flowListBase"/>) x
+        <include refid="flowListFilter"/>
+    </select>
+
+    <resultMap id="methodSource" type="java.util.LinkedHashMap">
+        <result column="snippet" property="snippet" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="findMethodSource" resultMap="methodSource">
+        SELECT METHOD_ID AS "methodId", METHOD_KEY AS "methodKey", CLASS_FQN AS "classFqn", METHOD_NAME AS "methodName",
+               SIGNATURE AS "signature", FILE_PATH AS "filePath", BEGIN_LINE AS "beginLine", END_LINE AS "endLine",
+               CODE_SNIPPET AS "snippet"
+          FROM TB_SRC_METHOD WHERE METHOD_ID = #{methodId}
+    </select>
+
+    <!-- ============================================================ header -->
+
+    <sql id="headerColumns">
+        UFLOW_ID AS "uflowId", PROJECT_CODE AS "projectCode", FLOW_KEY_HASH AS "flowKeyHash", FLOW_KEY AS "flowKey",
+        VERSION_NO AS "versionNo", STATUS AS "status", ORIGIN_KIND AS "originKind", PARENT_UFLOW_ID AS "parentUflowId",
+        BASE_RUN_ID AS "baseRunId", BASE_FLOW_ID AS "baseFlowId", RAW_STRUCT_FP AS "rawStructFp", RAW_AI_FP AS "rawAiFp",
+        AI_MODEL AS "aiModel", AI_PROMPT_VER AS "aiPromptVer", ENTRY_TYPE AS "entryType", HTTP_METHOD AS "httpMethod",
+        URL_PATH AS "urlPath", JSON_SERIALIZE(UI_CONTEXT_JSON RETURNING CLOB) AS "uiContextJson",
+        FLOW_TITLE AS "flowTitle", FLOW_SUMMARY AS "flowSummary", MERMAID_TEXT AS "mermaidText",
+        JSON_SERIALIZE(STATS_JSON RETURNING CLOB) AS "statsJson",
+        JSON_SERIALIZE(REBASE_REPORT_JSON RETURNING CLOB) AS "rebaseReportJson", CONFIRM_MEMO AS "confirmMemo",
+        LOCK_VERSION AS "lockVersion", CREATED_BY AS "createdBy", CREATED_AT AS "createdAt", MOD_ID AS "modId",
+        MOD_DT AS "modDt", CONFIRMED_BY AS "confirmedBy", CONFIRMED_AT AS "confirmedAt"
+    </sql>
+
+    <select id="findHeader" resultType="com.testmanager.analyzer.userflow.model.UfHeader">
+        SELECT <include refid="headerColumns"/> FROM TB_USER_FLOW WHERE UFLOW_ID = #{uflowId}
+    </select>
+
+    <select id="findByStatus" resultType="com.testmanager.analyzer.userflow.model.UfHeader">
+        SELECT <include refid="headerColumns"/> FROM TB_USER_FLOW
+         WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash} AND STATUS = #{status}
+    </select>
+
+    <select id="lockConfirmed" resultType="com.testmanager.analyzer.userflow.model.UfHeader">
+        SELECT UFLOW_ID AS "uflowId", VERSION_NO AS "versionNo", STATUS AS "status" FROM TB_USER_FLOW
+         WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash} AND STATUS = 'CONFIRMED'
+           FOR UPDATE
+    </select>
+
+    <select id="maxVersion" resultType="java.lang.Integer">
+        SELECT MAX(VERSION_NO) FROM TB_USER_FLOW WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash}
+    </select>
+
+    <select id="selectVersions" resultType="com.testmanager.analyzer.userflow.model.UfHeader">
+        SELECT <include refid="headerColumns"/> FROM TB_USER_FLOW
+         WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash}
+         ORDER BY CASE STATUS WHEN 'DRAFT' THEN 0 ELSE 1 END, VERSION_NO DESC
+    </select>
+
+    <insert id="insertHeader" useGeneratedKeys="true" keyProperty="h.uflowId" keyColumn="UFLOW_ID">
+        INSERT INTO TB_USER_FLOW (PROJECT_CODE, FLOW_KEY_HASH, FLOW_KEY, VERSION_NO, STATUS, ORIGIN_KIND, PARENT_UFLOW_ID,
+                                  BASE_RUN_ID, BASE_FLOW_ID, RAW_STRUCT_FP, RAW_AI_FP, AI_MODEL, AI_PROMPT_VER, ENTRY_TYPE,
+                                  HTTP_METHOD, URL_PATH, UI_CONTEXT_JSON, FLOW_TITLE, FLOW_SUMMARY, REBASE_REPORT_JSON,
+                                  LOCK_VERSION, CREATED_BY, MOD_ID)
+        VALUES (#{h.projectCode}, #{h.flowKeyHash}, #{h.flowKey}, NULL, 'DRAFT', #{h.originKind}, #{h.parentUflowId},
+                #{h.baseRunId}, #{h.baseFlowId}, #{h.rawStructFp}, #{h.rawAiFp}, #{h.aiModel}, #{h.aiPromptVer},
+                #{h.entryType}, #{h.httpMethod}, #{h.urlPath}, #{h.uiContextJson,jdbcType=CLOB}, #{h.flowTitle},
+                #{h.flowSummary,jdbcType=CLOB}, #{h.rebaseReportJson,jdbcType=CLOB}, 0, #{h.createdBy}, #{h.modId})
+    </insert>
+
+    <update id="updateDraftHeader">
+        UPDATE TB_USER_FLOW
+           SET ORIGIN_KIND = #{h.originKind}, PARENT_UFLOW_ID = #{h.parentUflowId}, BASE_RUN_ID = #{h.baseRunId},
+               BASE_FLOW_ID = #{h.baseFlowId}, RAW_STRUCT_FP = #{h.rawStructFp}, RAW_AI_FP = #{h.rawAiFp},
+               AI_MODEL = #{h.aiModel}, AI_PROMPT_VER = #{h.aiPromptVer}, ENTRY_TYPE = #{h.entryType},
+               HTTP_METHOD = #{h.httpMethod}, URL_PATH = #{h.urlPath}, UI_CONTEXT_JSON = #{h.uiContextJson,jdbcType=CLOB},
+               FLOW_TITLE = #{h.flowTitle}, FLOW_SUMMARY = #{h.flowSummary,jdbcType=CLOB},
+               REBASE_REPORT_JSON = #{h.rebaseReportJson,jdbcType=CLOB},
+               LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{h.modId}, MOD_DT = SYSTIMESTAMP
+         WHERE UFLOW_ID = #{h.uflowId} AND STATUS = 'DRAFT' AND LOCK_VERSION = #{expectedLockVersion}
+    </update>
+
+    <update id="confirmDraft">
+        UPDATE TB_USER_FLOW
+           SET STATUS = 'CONFIRMED', VERSION_NO = #{h.versionNo}, MERMAID_TEXT = #{h.mermaidText,jdbcType=CLOB},
+               STATS_JSON = #{h.statsJson,jdbcType=CLOB}, CONFIRM_MEMO = #{h.confirmMemo},
+               CONFIRMED_BY = #{h.confirmedBy}, CONFIRMED_AT = SYSTIMESTAMP, MOD_ID = #{h.confirmedBy},
+               MOD_DT = SYSTIMESTAMP, LOCK_VERSION = LOCK_VERSION + 1
+         WHERE UFLOW_ID = #{h.uflowId} AND STATUS = 'DRAFT' AND LOCK_VERSION = #{h.lockVersion}
+    </update>
+
+    <!-- the only update a CONFIRMED snapshot ever gets (10.1) -->
+    <update id="supersede">
+        UPDATE TB_USER_FLOW SET STATUS = 'SUPERSEDED' WHERE UFLOW_ID = #{uflowId} AND STATUS = 'CONFIRMED'
+    </update>
+
+    <delete id="deleteDraft">
+        DELETE FROM TB_USER_FLOW WHERE UFLOW_ID = #{uflowId} AND STATUS = 'DRAFT'
+    </delete>
+
+    <sql id="projectConfirmedWhere">
+        WHERE PROJECT_CODE = #{projectCode} AND STATUS = 'CONFIRMED'
+        <if test="updatedSince != null">AND CONFIRMED_AT &gt;= #{updatedSince}</if>
+    </sql>
+
+    <select id="selectConfirmedForProject" resultType="com.testmanager.analyzer.userflow.model.UfHeader">
+        SELECT <include refid="headerColumns"/> FROM TB_USER_FLOW
+        <include refid="projectConfirmedWhere"/>
+         ORDER BY CONFIRMED_AT DESC, UFLOW_ID DESC
+         OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <select id="countConfirmedForProject" resultType="long">
+        SELECT COUNT(*) FROM TB_USER_FLOW <include refid="projectConfirmedWhere"/>
+    </select>
+
+    <!-- ============================================================ children -->
+
+    <insert id="insertStep">
+        INSERT INTO USER_PROCESS_FLOW (UFLOW_ID, STEP_SEQ, FLOW_ID, ORIGIN_SEQ, STEP_PATH_HASH, STEP_KEY, PARENT_STEP_SEQ,
+                                       CALL_DEPTH, METHOD_ID, CLASS_NAME, METHOD_NAME, STEP_TYPE, CALL_KIND, SQL_KEY,
+                                       SQL_TYPE, TABLES_JSON, USER_BIZ_TERM, USER_DESC, IS_VERIFY_POINT, VERIFY_NOTE,
+                                       REVIEWED_YN, PHASE_NO, ORIGIN_JSON, EDIT_FLAGS, MOD_ID)
+        VALUES (#{uflowId}, #{s.stepSeq}, #{s.flowId}, #{s.originSeq}, #{s.stepPathHash}, #{s.stepKey}, #{s.parentStepSeq},
+                #{s.callDepth}, #{s.methodId}, #{s.className}, #{s.methodName}, #{s.stepType}, #{s.callKind}, #{s.sqlKey},
+                #{s.sqlType}, #{s.tablesJson,jdbcType=CLOB}, #{s.userBizTerm}, #{s.userDesc}, #{s.isVerifyPoint},
+                #{s.verifyNote}, #{s.reviewedYn}, #{s.phaseNo}, #{s.originJson,jdbcType=CLOB}, #{s.editFlags}, #{s.modId})
+    </insert>
+
+    <insert id="insertExcluded">
+        INSERT INTO TB_USER_FLOW_EXCLUDED (UFLOW_ID, ORIGIN_SEQ, STEP_PATH_HASH, STEP_KEY, STEP_NAME, STEP_TYPE,
+                                           RULE_VERIFY_YN, REASON_CODE, REASON_TEXT, ROW_JSON)
+        VALUES (#{uflowId}, #{x.originSeq}, #{x.stepPathHash}, #{x.stepKey}, #{x.stepName}, #{x.stepType},
+                #{x.ruleVerifyYn}, #{x.reasonCode}, #{x.reasonText}, #{x.rowJson,jdbcType=CLOB})
+    </insert>
+
+    <insert id="insertPhase">
+        INSERT INTO TB_USER_FLOW_PHASE (UFLOW_ID, PHASE_NO, PHASE_NAME, PHASE_DESC, FROM_SEQ, TO_SEQ, SOURCE)
+        VALUES (#{uflowId}, #{p.phaseNo}, #{p.phaseName}, #{p.phaseDesc}, #{p.fromSeq}, #{p.toSeq}, #{p.source})
+    </insert>
+
+    <insert id="insertEditLog">
+        INSERT INTO TB_USER_FLOW_EDIT_LOG (UFLOW_ID, LOG_SEQ, ORIGIN_SEQ, FIELD, BEFORE_VAL, AFTER_VAL, SOURCE_KIND)
+        VALUES (#{uflowId}, #{l.logSeq}, #{l.originSeq}, #{l.field}, #{l.beforeVal}, #{l.afterVal}, #{l.sourceKind})
+    </insert>
+
+    <delete id="deleteDraftSteps">
+        DELETE FROM USER_PROCESS_FLOW WHERE UFLOW_ID = #{uflowId}
+           AND EXISTS (SELECT 1 FROM TB_USER_FLOW u WHERE u.UFLOW_ID = #{uflowId} AND u.STATUS = 'DRAFT')
+    </delete>
+
+    <delete id="deleteDraftExcluded">
+        DELETE FROM TB_USER_FLOW_EXCLUDED WHERE UFLOW_ID = #{uflowId}
+           AND EXISTS (SELECT 1 FROM TB_USER_FLOW u WHERE u.UFLOW_ID = #{uflowId} AND u.STATUS = 'DRAFT')
+    </delete>
+
+    <delete id="deleteDraftPhases">
+        DELETE FROM TB_USER_FLOW_PHASE WHERE UFLOW_ID = #{uflowId}
+           AND EXISTS (SELECT 1 FROM TB_USER_FLOW u WHERE u.UFLOW_ID = #{uflowId} AND u.STATUS = 'DRAFT')
+    </delete>
+
+    <resultMap id="stepRow" type="java.util.LinkedHashMap">
+        <result column="tablesJson" property="tablesJson" javaType="string" jdbcType="CLOB"/>
+        <result column="originJson" property="originJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectSteps" resultMap="stepRow">
+        SELECT STEP_SEQ AS "stepSeq", FLOW_ID AS "flowId", ORIGIN_SEQ AS "originSeq", STEP_PATH_HASH AS "stepPathHash",
+               STEP_KEY AS "stepKey", PARENT_STEP_SEQ AS "parentStepSeq", CALL_DEPTH AS "callDepth",
+               METHOD_ID AS "methodId", CLASS_NAME AS "className", METHOD_NAME AS "methodName", STEP_TYPE AS "stepType",
+               CALL_KIND AS "callKind", SQL_KEY AS "sqlKey", SQL_TYPE AS "sqlType",
+               JSON_SERIALIZE(TABLES_JSON RETURNING CLOB) AS "tablesJson", USER_BIZ_TERM AS "userBizTerm",
+               USER_DESC AS "userDesc", IS_VERIFY_POINT AS "isVerifyPoint", VERIFY_NOTE AS "verifyNote",
+               REVIEWED_YN AS "reviewedYn", PHASE_NO AS "phaseNo",
+               JSON_SERIALIZE(ORIGIN_JSON RETURNING CLOB) AS "originJson", EDIT_FLAGS AS "editFlags",
+               MOD_ID AS "modId", TO_CHAR(MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt"
+          FROM USER_PROCESS_FLOW WHERE UFLOW_ID = #{uflowId}
+         ORDER BY STEP_SEQ
+    </select>
+
+    <resultMap id="excludedRow" type="java.util.LinkedHashMap">
+        <result column="rowJson" property="rowJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectExcluded" resultMap="excludedRow">
+        SELECT ORIGIN_SEQ AS "originSeq", STEP_PATH_HASH AS "stepPathHash", STEP_KEY AS "stepKey", STEP_NAME AS "stepName",
+               STEP_TYPE AS "stepType", RULE_VERIFY_YN AS "ruleVerifyYn", REASON_CODE AS "reasonCode",
+               REASON_TEXT AS "reasonText", JSON_SERIALIZE(ROW_JSON RETURNING CLOB) AS "rowJson"
+          FROM TB_USER_FLOW_EXCLUDED WHERE UFLOW_ID = #{uflowId}
+         ORDER BY ORIGIN_SEQ
+    </select>
+
+    <select id="selectPhases" resultType="map">
+        SELECT PHASE_NO AS "phaseNo", PHASE_NAME AS "phaseName", PHASE_DESC AS "phaseDesc", FROM_SEQ AS "fromSeq",
+               TO_SEQ AS "toSeq", SOURCE AS "source"
+          FROM TB_USER_FLOW_PHASE WHERE UFLOW_ID = #{uflowId}
+         ORDER BY PHASE_NO
+    </select>
+
+    <select id="selectEditLog" resultType="map">
+        SELECT LOG_SEQ AS "logSeq", ORIGIN_SEQ AS "originSeq", FIELD AS "field", BEFORE_VAL AS "beforeVal",
+               AFTER_VAL AS "afterVal", SOURCE_KIND AS "sourceKind"
+          FROM TB_USER_FLOW_EDIT_LOG WHERE UFLOW_ID = #{uflowId}
+         ORDER BY LOG_SEQ
+    </select>
+
+    <select id="selectFeedback" resultType="map">
+        SELECT l.UFLOW_ID AS "uflowId", l.ORIGIN_SEQ AS "originSeq", l.FIELD AS "field", s.STEP_KEY AS "methodKey",
+               l.BEFORE_VAL AS "aiValue", l.AFTER_VAL AS "userValue", u.AI_PROMPT_VER AS "aiPromptVer",
+               u.AI_MODEL AS "aiModel", TO_CHAR(u.CONFIRMED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "confirmedAt"
+          FROM TB_USER_FLOW_EDIT_LOG l
+          JOIN TB_USER_FLOW u ON u.UFLOW_ID = l.UFLOW_ID
+          LEFT JOIN USER_PROCESS_FLOW s ON s.UFLOW_ID = l.UFLOW_ID AND s.ORIGIN_SEQ = l.ORIGIN_SEQ
+         WHERE u.PROJECT_CODE = #{projectCode} AND u.STATUS IN ('CONFIRMED', 'SUPERSEDED')
+           AND l.SOURCE_KIND = 'AI' AND l.FIELD IN ('TERM', 'DESC')
+        <if test="field != null and field != ''">AND l.FIELD = #{field}</if>
+        <if test="since != null">AND u.CONFIRMED_AT &gt;= #{since}</if>
+         ORDER BY u.CONFIRMED_AT DESC, l.UFLOW_ID DESC, l.LOG_SEQ
+         OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <!-- ============================================================ lock -->
+
+    <select id="findLock" resultType="map">
+        SELECT LOCKED_BY AS "lockedBy", CLIENT_ID AS "clientId", TO_CHAR(LOCKED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "lockedAt", TO_CHAR(EXPIRES_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "expiresAt"
+          FROM TB_USER_FLOW_LOCK
+         WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash} AND EXPIRES_AT &gt; CAST(SYSTIMESTAMP AS TIMESTAMP)
+    </select>
+
+    <insert id="insertLock">
+        INSERT INTO TB_USER_FLOW_LOCK (PROJECT_CODE, FLOW_KEY_HASH, LOCKED_BY, CLIENT_ID, LOCKED_AT, EXPIRES_AT)
+        VALUES (#{projectCode}, #{flowKeyHash}, #{user}, #{clientId}, SYSTIMESTAMP,
+                SYSTIMESTAMP + NUMTODSINTERVAL(#{ttlMinutes}, 'MINUTE'))
+    </insert>
+
+    <update id="refreshLock">
+        UPDATE TB_USER_FLOW_LOCK
+           SET LOCKED_BY = #{user}, CLIENT_ID = #{clientId},
+               LOCKED_AT = CASE WHEN LOCKED_BY = #{user} AND EXPIRES_AT &gt; CAST(SYSTIMESTAMP AS TIMESTAMP) THEN LOCKED_AT ELSE SYSTIMESTAMP END,
+               EXPIRES_AT = SYSTIMESTAMP + NUMTODSINTERVAL(#{ttlMinutes}, 'MINUTE')
+         WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash}
+           AND (LOCKED_BY = #{user} OR EXPIRES_AT &lt;= CAST(SYSTIMESTAMP AS TIMESTAMP))
+    </update>
+
+    <delete id="deleteLock">
+        DELETE FROM TB_USER_FLOW_LOCK WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash}
+           AND LOCKED_BY = #{user}
+    </delete>
+
+    <select id="dbNow" resultType="java.time.LocalDateTime">
+        SELECT CAST(SYSTIMESTAMP AS TIMESTAMP) FROM DUAL
+    </select>
+
+    <delete id="purgeExpiredLocks">
+        DELETE FROM TB_USER_FLOW_LOCK WHERE EXPIRES_AT &lt;= CAST(SYSTIMESTAMP AS TIMESTAMP)
+    </delete>
+</mapper>

@@ -1,0 +1,13 @@
+{
+  "name": "tm-runner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Test Manager UI runner (step5 Phase 4): runs UI steps of a TC in Chromium, driven line by line by the backend",
+  "main": "tm-runner.js",
+  "scripts": {
+    "selftest": "node tm-runner.js --selftest"
+  },
+  "dependencies": {
+    "playwright": "1.49.1"
+  }
+}

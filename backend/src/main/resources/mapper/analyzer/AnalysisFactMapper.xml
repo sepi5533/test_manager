@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.testmanager.analyzer.persist.AnalysisFactMapper">
+
+    <insert id="insertIssue">
+        INSERT INTO TB_ANALYSIS_ISSUE (RUN_ID, STAGE, SEVERITY, ISSUE_CODE, MESSAGE, FILE_PATH, LINE_NO, TARGET_KEY)
+        VALUES (#{runId}, #{f.stage}, #{f.severity}, #{f.issueCode}, #{f.message,jdbcType=VARCHAR},
+                #{f.filePath,jdbcType=VARCHAR}, #{f.lineNo,jdbcType=NUMERIC}, #{f.targetKey,jdbcType=VARCHAR})
+    </insert>
+
+    <insert id="insertMethod">
+        INSERT INTO TB_SRC_METHOD (
+            METHOD_ID, RUN_ID, METHOD_KEY, METHOD_KEY_HASH, CLASS_FQN, METHOD_NAME, PARAM_COUNT, SIGNATURE,
+            RETURN_TYPE, CLASS_KIND, STEREOTYPE, MODIFIERS, ABSTRACT_YN, FILE_PATH, BEGIN_LINE, END_LINE,
+            ENTRY_TYPE, HTTP_METHOD, URL_PATH, ENTRY_DETAIL, ANNOTATIONS_JSON, JAVADOC, BODY_HASH, CODE_SNIPPET
+        ) VALUES (
+            #{f.methodId}, #{runId}, #{f.methodKey}, #{f.methodKeyHash}, #{f.classFqn}, #{f.methodName},
+            #{f.paramCount}, #{f.signature,jdbcType=VARCHAR}, #{f.returnType,jdbcType=VARCHAR},
+            #{f.classKind,jdbcType=VARCHAR}, #{f.stereotype,jdbcType=VARCHAR}, #{f.modifiers,jdbcType=VARCHAR},
+            #{f.abstractMethod,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.filePath}, #{f.beginLine}, #{f.endLine},
+            #{f.entryType,jdbcType=VARCHAR}, #{f.httpMethod,jdbcType=VARCHAR}, #{f.urlPath,jdbcType=VARCHAR},
+            #{f.entryDetail,jdbcType=VARCHAR}, #{f.annotationsJson,jdbcType=CLOB}, #{f.javadoc,jdbcType=CLOB},
+            #{f.bodyHash,jdbcType=CHAR}, #{f.codeSnippet,jdbcType=CLOB}
+        )
+    </insert>
+
+    <insert id="insertParam">
+        INSERT INTO TB_METHOD_PARAM (
+            METHOD_ID, PARAM_SEQ, RUN_ID, PARAM_NAME, PARAM_TYPE, PARAM_TYPE_FQN, INPUT_SOURCE, SOURCE_NAME,
+            REQUIRED_YN, ANNOTATIONS_JSON
+        ) VALUES (
+            #{f.methodId}, #{f.paramSeq}, #{runId}, #{f.paramName}, #{f.paramType,jdbcType=VARCHAR},
+            #{f.paramTypeFqn,jdbcType=VARCHAR}, #{f.inputSource}, #{f.sourceName,jdbcType=VARCHAR},
+            #{f.required,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.annotationsJson,jdbcType=CLOB}
+        )
+    </insert>
+
+    <insert id="insertCall">
+        INSERT INTO TB_METHOD_CALL (
+            CALL_ID, RUN_ID, CALLER_METHOD_ID, CALL_SEQ, CALLEE_METHOD_ID, CALLEE_KEY, CALLEE_NAME, ARG_COUNT,
+            SCOPE_TEXT, SCOPE_TYPE, CALL_KIND, RESOLVE_STATUS, IMPL_RESOLVE, CANDIDATES_JSON, UNRESOLVED_REASON,
+            LINE_NO, IN_LOOP_YN, IN_CATCH_YN, IN_BRANCH_YN
+        ) VALUES (
+            #{f.callId}, #{runId}, #{f.callerMethodId}, #{f.callSeq}, #{f.calleeMethodId,jdbcType=NUMERIC},
+            #{f.calleeKey,jdbcType=VARCHAR}, #{f.calleeName}, #{f.argCount}, #{f.scopeText,jdbcType=VARCHAR},
+            #{f.scopeType,jdbcType=VARCHAR}, #{f.callKind}, #{f.resolveStatus}, #{f.implResolve,jdbcType=VARCHAR},
+            #{f.candidatesJson,jdbcType=CLOB}, #{f.unresolvedReason,jdbcType=VARCHAR}, #{f.lineNo},
+            #{f.inLoop,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.inCatch,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.inBranch,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}
+        )
+    </insert>
+
+    <insert id="insertSql">
+        INSERT INTO TB_SQL_STMT (
+            SQL_STMT_ID, RUN_ID, SQL_KEY, SQL_SOURCE, STMT_TYPE, NAMESPACE, STMT_ID, FILE_PATH, BEGIN_LINE,
+            END_LINE, PARAMETER_TYPE, RESULT_TYPE, RAW_SQL, STATIC_SQL, NORMALIZED_SQL, RAW_HASH, NORM_HASH,
+            DYNAMIC_YN, HAS_DOLLAR_YN, DYNAMIC_TAGS_JSON
+        ) VALUES (
+            #{f.sqlStmtId}, #{runId}, #{f.sqlKey}, #{f.sqlSource}, #{f.stmtType}, #{f.namespace,jdbcType=VARCHAR},
+            #{f.stmtId,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.beginLine}, #{f.endLine},
+            #{f.parameterType,jdbcType=VARCHAR}, #{f.resultType,jdbcType=VARCHAR}, #{f.rawSql,jdbcType=CLOB},
+            #{f.staticSql,jdbcType=CLOB}, #{f.normalizedSql,jdbcType=CLOB}, #{f.rawHash,jdbcType=CHAR},
+            #{f.normHash,jdbcType=CHAR}, #{f.dynamic,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.hasDollar,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.dynamicTagsJson,jdbcType=CLOB}
+        )
+    </insert>
+
+    <insert id="insertSqlMap">
+        INSERT INTO TB_METHOD_SQL_MAP (METHOD_ID, SQL_STMT_ID, RUN_ID, MAP_RULE, CONFIDENCE)
+        VALUES (#{f.methodId}, #{f.sqlStmtId}, #{runId}, #{f.mapRule}, #{f.confidence})
+    </insert>
+
+    <insert id="insertFlow">
+        INSERT INTO TB_ANALYSIS_FLOW (
+            FLOW_ID, RUN_ID, FLOW_KEY, FLOW_KEY_HASH, ENTRY_METHOD_ID, ENTRY_TYPE, HTTP_METHOD, URL_PATH,
+            ENTRY_DETAIL, STEP_COUNT, MAX_DEPTH, DB_STEP_COUNT, EXT_IF_COUNT, VERIFY_POINT_COUNT,
+            CYCLE_CUT_COUNT, UNRESOLVED_COUNT, TRUNCATED_YN
+        ) VALUES (
+            #{f.flowId}, #{runId}, #{f.flowKey}, #{f.flowKeyHash}, #{f.entryMethodId}, #{f.entryType},
+            #{f.httpMethod,jdbcType=VARCHAR}, #{f.urlPath,jdbcType=VARCHAR}, #{f.entryDetail,jdbcType=VARCHAR},
+            #{f.stepCount}, #{f.maxDepth}, #{f.dbStepCount}, #{f.extIfCount}, #{f.verifyPointCount},
+            #{f.cycleCutCount}, #{f.unresolvedCount}, #{f.truncated,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}
+        )
+    </insert>
+
+    <insert id="insertStep">
+        INSERT INTO RAW_METHOD_MATRIX (
+            FLOW_ID, STEP_SEQ, RUN_ID, PARENT_STEP_SEQ, CALL_DEPTH, METHOD_ID, CALL_ID, STEP_KEY, STEP_NAME,
+            STEP_TYPE, CALL_KIND, RESOLVE_STATUS, CUT_REASON, SQL_STMT_ID, SQL_KEY, HAS_DB_ACCESS, HAS_EXT_IF,
+            IS_VERIFY_POINT, VERIFY_REASON
+        ) VALUES (
+            #{f.flowId}, #{f.stepSeq}, #{runId}, #{f.parentStepSeq,jdbcType=NUMERIC}, #{f.callDepth},
+            #{f.methodId,jdbcType=NUMERIC}, #{f.callId,jdbcType=NUMERIC}, #{f.stepKey,jdbcType=VARCHAR},
+            #{f.stepName,jdbcType=VARCHAR}, #{f.stepType,jdbcType=VARCHAR}, #{f.callKind,jdbcType=VARCHAR},
+            #{f.resolveStatus,jdbcType=VARCHAR}, #{f.cutReason,jdbcType=VARCHAR}, #{f.sqlStmtId,jdbcType=NUMERIC},
+            #{f.sqlKey,jdbcType=VARCHAR}, #{f.dbAccess,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.extIf,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.verifyPoint,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler},
+            #{f.verifyReason,jdbcType=VARCHAR}
+        )
+    </insert>
+
+    <delete id="deleteIssues">DELETE FROM TB_ANALYSIS_ISSUE WHERE RUN_ID = #{runId} AND STAGE = #{stage}</delete>
+    <delete id="deleteMethods">DELETE FROM TB_SRC_METHOD WHERE RUN_ID = #{runId}</delete>
+    <insert id="insertTypeField">
+        INSERT INTO TB_TYPE_FIELD (
+            RUN_ID, TYPE_FQN, FIELD_SEQ, FIELD_NAME, JSON_NAME, FIELD_TYPE, FIELD_TYPE_FQN, COLLECTION_YN,
+            ELEMENT_TYPE_FQN, ANNOTATIONS_JSON, COMMENT_TEXT, SUPER_FQN, FILE_PATH, LINE_NO
+        ) VALUES (
+            #{runId}, #{f.typeFqn}, #{f.fieldSeq}, #{f.fieldName}, #{f.jsonName,jdbcType=VARCHAR},
+            #{f.fieldType,jdbcType=VARCHAR}, #{f.fieldTypeFqn,jdbcType=VARCHAR},
+            #{f.collection,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.elementTypeFqn,jdbcType=VARCHAR},
+            #{f.annotationsJson,jdbcType=CLOB}, #{f.commentText,jdbcType=VARCHAR}, #{f.superFqn,jdbcType=VARCHAR},
+            #{f.filePath,jdbcType=VARCHAR}, #{f.lineNo,jdbcType=INTEGER}
+        )
+    </insert>
+
+    <delete id="deleteTypeFields">DELETE FROM TB_TYPE_FIELD WHERE RUN_ID = #{runId}</delete>
+    <delete id="deleteParams">DELETE FROM TB_METHOD_PARAM WHERE RUN_ID = #{runId}</delete>
+    <delete id="deleteCalls">DELETE FROM TB_METHOD_CALL WHERE RUN_ID = #{runId}</delete>
+    <delete id="deleteSqls">DELETE FROM TB_SQL_STMT WHERE RUN_ID = #{runId}</delete>
+    <delete id="deleteSqlMaps">DELETE FROM TB_METHOD_SQL_MAP WHERE RUN_ID = #{runId}</delete>
+    <delete id="deleteFlows">DELETE FROM TB_ANALYSIS_FLOW WHERE RUN_ID = #{runId}</delete>
+    <delete id="deleteSteps">DELETE FROM RAW_METHOD_MATRIX WHERE RUN_ID = #{runId}</delete>
+</mapper>

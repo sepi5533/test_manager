@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  4단계 입력 사실 조회 (step4_gen_agent_design_plan 5.1). SELECT만 있다(TestGenImmutabilityTest가 검사).
+-->
+<mapper namespace="com.testmanager.analyzer.testgen.persist.TestGenFactMapper">
+
+    <select id="findAnalysisFlow" resultType="map">
+        SELECT FLOW_ID AS "flowId", RUN_ID AS "runId", ENTRY_METHOD_ID AS "entryMethodId", ENTRY_TYPE AS "entryType",
+               HTTP_METHOD AS "httpMethod", URL_PATH AS "urlPath"
+          FROM TB_ANALYSIS_FLOW WHERE FLOW_ID = #{flowId}
+    </select>
+
+    <resultMap id="methodRow" type="java.util.LinkedHashMap">
+        <result column="codeSnippet" property="codeSnippet" javaType="string" jdbcType="CLOB"/>
+        <result column="annotationsJson" property="annotationsJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="findMethod" resultMap="methodRow">
+        SELECT METHOD_ID AS "methodId", RUN_ID AS "runId", CLASS_FQN AS "classFqn", METHOD_NAME AS "methodName",
+               RETURN_TYPE AS "returnType", SIGNATURE AS "signature", STEREOTYPE AS "stereotype", ENTRY_TYPE AS "entryType",
+               HTTP_METHOD AS "httpMethod", URL_PATH AS "urlPath", ENTRY_DETAIL AS "entryDetail", JAVADOC AS "javadoc",
+               JSON_SERIALIZE(ANNOTATIONS_JSON RETURNING CLOB) AS "annotationsJson", CODE_SNIPPET AS "codeSnippet",
+               FILE_PATH AS "filePath"
+          FROM TB_SRC_METHOD WHERE METHOD_ID = #{methodId}
+    </select>
+
+    <resultMap id="paramRow" type="java.util.LinkedHashMap">
+        <result column="annotationsJson" property="annotationsJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectParams" resultMap="paramRow">
+        SELECT PARAM_SEQ AS "paramSeq", PARAM_NAME AS "paramName", PARAM_TYPE AS "paramType", PARAM_TYPE_FQN AS "paramTypeFqn",
+               INPUT_SOURCE AS "inputSource", SOURCE_NAME AS "sourceName", REQUIRED_YN AS "requiredYn",
+               JSON_SERIALIZE(ANNOTATIONS_JSON RETURNING CLOB) AS "annotationsJson"
+          FROM TB_METHOD_PARAM WHERE METHOD_ID = #{methodId}
+         ORDER BY PARAM_SEQ
+    </select>
+
+    <resultMap id="snippetRow" type="java.util.LinkedHashMap">
+        <result column="codeSnippet" property="codeSnippet" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectMethodSnippets" resultMap="snippetRow">
+        SELECT METHOD_ID AS "methodId", CLASS_FQN AS "classFqn", METHOD_NAME AS "methodName", CODE_SNIPPET AS "codeSnippet"
+          FROM TB_SRC_METHOD
+         WHERE METHOD_ID IN <foreach collection="methodIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <resultMap id="fieldRow" type="java.util.LinkedHashMap">
+        <result column="annotationsJson" property="annotationsJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectTypeFields" resultMap="fieldRow">
+        SELECT TYPE_FQN AS "typeFqn", FIELD_SEQ AS "fieldSeq", FIELD_NAME AS "fieldName", JSON_NAME AS "jsonName",
+               FIELD_TYPE AS "fieldType", FIELD_TYPE_FQN AS "fieldTypeFqn", COLLECTION_YN AS "collectionYn",
+               ELEMENT_TYPE_FQN AS "elementTypeFqn", JSON_SERIALIZE(ANNOTATIONS_JSON RETURNING CLOB) AS "annotationsJson",
+               COMMENT_TEXT AS "commentText", SUPER_FQN AS "superFqn"
+          FROM TB_TYPE_FIELD
+         WHERE RUN_ID = #{runId}
+           AND TYPE_FQN IN <foreach collection="typeFqns" item="t" open="(" separator="," close=")">#{t}</foreach>
+         ORDER BY TYPE_FQN, FIELD_SEQ
+    </select>
+
+    <resultMap id="sqlRow" type="java.util.LinkedHashMap">
+        <result column="staticSql" property="staticSql" javaType="string" jdbcType="CLOB"/>
+        <result column="rawSql" property="rawSql" javaType="string" jdbcType="CLOB"/>
+        <result column="dynamicTagsJson" property="dynamicTagsJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectSqls" resultMap="sqlRow">
+        SELECT SQL_KEY AS "sqlKey", STMT_TYPE AS "stmtType", PARAMETER_TYPE AS "parameterType", DYNAMIC_YN AS "dynamicYn",
+               HAS_DOLLAR_YN AS "hasDollarYn", STATIC_SQL AS "staticSql", RAW_SQL AS "rawSql",
+               JSON_SERIALIZE(DYNAMIC_TAGS_JSON RETURNING CLOB) AS "dynamicTagsJson", PARSE_STATUS AS "parseStatus"
+          FROM TB_SQL_STMT
+         WHERE RUN_ID = #{runId}
+           AND SQL_KEY IN <foreach collection="sqlKeys" item="k" open="(" separator="," close=")">#{k}</foreach>
+    </select>
+
+    <!-- judgment of the same method (METHOD_KEY_HASH) by the judging run of this backend RUN, else the latest one of the
+         project: a flow confirmed on an older RUN still gets the current judgment; null when the method is not there -->
+    <resultMap id="screenLinkRow" type="java.util.LinkedHashMap">
+        <result column="evidenceJson" property="evidenceJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="findScreenLink" resultMap="screenLinkRow">
+        SELECT CASE WHEN bm.METHOD_ID IS NULL THEN NULL ELSE NVL(l.LINK_STATUS, 'UNLINKED') END AS "status",
+               x.FE AS "feRunId", x.BE AS "beRunId", bm.METHOD_ID AS "beMethodId", l.TRIGGER_TEXT AS "trigger",
+               l.SCREEN_FILE AS "screenFile", JSON_SERIALIZE(l.EVIDENCE_JSON RETURNING CLOB) AS "evidenceJson"
+          FROM (SELECT FE, BE FROM (
+                    SELECT l.FE_RUN_ID AS FE, l.BE_RUN_ID AS BE
+                      FROM TB_FE_ENDPOINT_LINK l JOIN TB_ANALYSIS_RUN r ON r.RUN_ID = l.BE_RUN_ID
+                     WHERE r.PROJECT_CODE = #{projectCode}
+                     GROUP BY l.FE_RUN_ID, l.BE_RUN_ID
+                     ORDER BY CASE WHEN l.BE_RUN_ID = #{runId} THEN 0 ELSE 1 END, l.FE_RUN_ID DESC)
+                 FETCH FIRST 1 ROW ONLY) x
+          LEFT JOIN TB_SRC_METHOD bm ON bm.RUN_ID = x.BE
+                AND bm.METHOD_KEY_HASH = (SELECT m.METHOD_KEY_HASH FROM TB_SRC_METHOD m WHERE m.METHOD_ID = #{methodId})
+          LEFT JOIN TB_FE_ENDPOINT_LINK l ON l.FE_RUN_ID = x.FE AND l.METHOD_ID = bm.METHOD_ID
+    </select>
+
+    <select id="findScreenByFile" resultType="map">
+        SELECT SCREEN_ID AS "screenId", SCREEN_KEY AS "screenKey", SCREEN_NAME AS "screenName"
+          FROM TB_FE_SCREEN
+         WHERE RUN_ID = #{feRunId} AND FILE_PATH = #{filePath}
+         FETCH FIRST 1 ROW ONLY
+    </select>
+
+    <!-- source file of a class: the file of its own methods (an inherited method keeps the declaring class's file) -->
+    <select id="findClassFile" resultType="string">
+        SELECT MAX(FILE_PATH) FROM TB_SRC_METHOD
+         WHERE RUN_ID = #{runId} AND CLASS_FQN = #{classFqn}
+           AND (FILE_PATH LIKE '%/' || #{simpleName} || '.java' OR FILE_PATH = #{simpleName} || '.java')
+    </select>
+
+    <select id="findRunSourcePath" resultType="string">
+        SELECT SOURCE_PATH FROM TB_ANALYSIS_RUN WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="findSystemType" resultType="string">
+        SELECT SYSTEM_TYPE FROM TB_SYS_SYSTEM WHERE SYSTEM_CODE = #{projectCode}
+    </select>
+
+    <select id="findLinkedFrontendRun" resultType="long">
+        SELECT MAX(RUN_ID) FROM TB_ANALYSIS_RUN
+         WHERE LINKED_RUN_ID = #{runId} AND SOURCE_KIND = 'FRONTEND' AND STATUS = 'COMPLETED'
+    </select>
+
+    <select id="selectMenuPrograms" resultType="map">
+        SELECT p.RUN_ID AS "runId", p.MENU_ID AS "menuId", p.ROLE_TYPE AS "roleType", p.MAP_STATUS AS "mapStatus",
+               m.MENU_GROUP_NAME AS "menuGroupName", m.MID_MENU_NAME AS "midMenuName", m.MENU_NAME AS "menuName",
+               m.MENU_LEVEL AS "menuLevel", m.ENTRY_URL AS "entryUrl"
+          FROM TB_FE_MENU_PROGRAM p
+          LEFT JOIN TB_FE_MENU m ON m.RUN_ID = p.RUN_ID AND m.MENU_ID = p.MENU_ID
+         WHERE p.RUN_ID IN <foreach collection="runIds" item="r" open="(" separator="," close=")">#{r}</foreach>
+           AND p.METHOD_IDS_JSON IS NOT NULL
+           AND JSON_EXISTS(p.METHOD_IDS_JSON, '$[*]?(@ == $mid)' PASSING #{methodId} AS "mid")
+         ORDER BY CASE p.ROLE_TYPE WHEN 'ENTRY' THEN 0 WHEN 'CALL' THEN 1 WHEN 'SCREEN' THEN 2 ELSE 3 END, m.MENU_LEVEL DESC, p.MENU_ID
+    </select>
+
+    <select id="selectMenuEntryScreens" resultType="map">
+        SELECT ms.MENU_ID AS "menuId", ms.REACH_TYPE AS "reachType", ms.DEPTH AS "depth", s.SCREEN_ID AS "screenId",
+               s.SCREEN_KEY AS "screenKey", s.SCREEN_NAME AS "screenName"
+          FROM TB_FE_MENU_SCREEN ms
+          JOIN TB_FE_SCREEN s ON s.SCREEN_ID = ms.SCREEN_ID
+         WHERE ms.RUN_ID IN <foreach collection="runIds" item="r" open="(" separator="," close=")">#{r}</foreach>
+           AND ms.MENU_ID IN <foreach collection="menuIds" item="m" open="(" separator="," close=")">#{m}</foreach>
+         ORDER BY CASE ms.REACH_TYPE WHEN 'ENTRY' THEN 0 ELSE 1 END, ms.DEPTH, ms.DISPLAY_ORDER
+    </select>
+
+    <resultMap id="callRow" type="java.util.LinkedHashMap">
+        <result column="candidatesJson" property="candidatesJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectApiCalls" resultMap="callRow">
+        SELECT c.CALL_ID AS "callId", c.RUN_ID AS "runId", c.SCREEN_ID AS "screenId", s.SCREEN_KEY AS "screenKey",
+               s.SCREEN_NAME AS "screenName", c.EVENT_ID AS "eventId", c.CALL_TYPE AS "callType", c.PURPOSE AS "purpose",
+               c.HTTP_METHOD AS "httpMethod", c.URL_NORM AS "urlNorm", c.CONFIDENCE AS "confidence",
+               ev.EVENT_TYPE AS "eventType", el.ELEMENT_ID AS "triggerElementId", el.LOCATOR AS "triggerLocator",
+               JSON_SERIALIZE(el.LOCATOR_CANDIDATES_JSON RETURNING CLOB) AS "candidatesJson",
+               el.DISPLAY_TEXT AS "triggerText", el.ELEMENT_KEY AS "triggerKey"
+          FROM TB_FE_API_CALL c
+          JOIN TB_FE_SCREEN s ON s.SCREEN_ID = c.SCREEN_ID
+          LEFT JOIN TB_FE_EVENT ev ON ev.EVENT_ID = c.EVENT_ID
+          LEFT JOIN TB_FE_ELEMENT el ON el.ELEMENT_ID = ev.ELEMENT_ID
+         WHERE c.RUN_ID IN <foreach collection="runIds" item="r" open="(" separator="," close=")">#{r}</foreach>
+           AND c.TARGET_METHOD_ID = #{methodId} AND c.MATCH_STATUS = 'MATCHED'
+         ORDER BY CASE WHEN c.EVENT_ID IS NULL THEN 1 ELSE 0 END, c.CALL_ID
+    </select>
+
+    <resultMap id="bindingRow" type="java.util.LinkedHashMap">
+        <result column="candidatesJson" property="candidatesJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectCallBindings" resultMap="bindingRow">
+        SELECT b.CALL_ID AS "callId", b.PARAM_SEQ AS "paramSeq", b.PARAM_NAME AS "paramName", b.VALUE_SOURCE AS "valueSource",
+               b.CONST_VALUE AS "constValue", b.BACKEND_PARAM_PATH AS "backendParamPath", b.MATCH_STATUS AS "matchStatus",
+               e.ELEMENT_ID AS "elementId", e.ELEMENT_KEY AS "elementKey", e.ELEMENT_TYPE AS "elementType",
+               e.TAG_NAME AS "tagName", e.INPUT_TYPE AS "inputType", e.LABEL_TEXT AS "labelText", e.REQUIRED_YN AS "requiredYn",
+               e.MAX_LENGTH AS "maxLength", e.LOCATOR AS "locator", JSON_SERIALIZE(e.LOCATOR_CANDIDATES_JSON RETURNING CLOB) AS "candidatesJson",
+               s.SCREEN_KEY AS "screenKey"
+          FROM TB_FE_PARAM_BINDING b
+          LEFT JOIN TB_FE_ELEMENT e ON e.ELEMENT_ID = b.ELEMENT_ID
+          LEFT JOIN TB_FE_SCREEN s ON s.SCREEN_ID = e.SCREEN_ID
+         WHERE b.CALL_ID IN <foreach collection="callIds" item="c" open="(" separator="," close=")">#{c}</foreach>
+         ORDER BY b.CALL_ID, b.PARAM_SEQ
+    </select>
+
+    <select id="selectScreenInputs" resultType="map">
+        SELECT e.ELEMENT_ID AS "elementId", e.SCREEN_ID AS "screenId", e.ELEMENT_KEY AS "elementKey", e.ELEMENT_TYPE AS "elementType",
+               e.NAME_ATTR AS "nameAttr", e.HTML_ID AS "htmlId", e.INPUT_TYPE AS "inputType", e.LABEL_TEXT AS "labelText",
+               e.REQUIRED_YN AS "requiredYn", e.MAX_LENGTH AS "maxLength", e.LOCATOR AS "locator"
+          FROM TB_FE_ELEMENT e
+         WHERE e.SCREEN_ID IN <foreach collection="screenIds" item="s" open="(" separator="," close=")">#{s}</foreach>
+           AND e.ELEMENT_TYPE IN ('INPUT', 'SELECT', 'TEXTAREA')
+    </select>
+
+    <select id="selectColumnMeta" resultType="map">
+        SELECT TABLE_NAME AS "tableName", COLUMN_NAME AS "columnName", DATA_TYPE AS "dataType", DATA_LENGTH AS "dataLength",
+               NULLABLE AS "nullable", PK_POSITION AS "pkPosition", COMMENTS AS "comments"
+          FROM TB_DB_COLUMN_META
+         WHERE PROJECT_CODE = #{projectCode}
+           AND TABLE_NAME IN <foreach collection="tables" item="t" open="(" separator="," close=")">#{t}</foreach>
+         ORDER BY TABLE_NAME, COLUMN_ID
+    </select>
+
+    <select id="selectActiveMappings" resultType="string">
+        SELECT TARGET_KEY FROM USER_FE_MAPPING
+         WHERE PROJECT_CODE = #{projectCode} AND TARGET_KIND = #{kind} AND ACTIVE_YN = 'Y'
+    </select>
+</mapper>

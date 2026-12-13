@@ -1,0 +1,179 @@
+package com.testmanager.analyzer.frontend.service;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Types;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import javax.sql.DataSource;
+
+import org.springframework.jdbc.core.SqlParameterValue;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.testmanager.analyzer.common.AnalyzerException;
+import com.testmanager.analyzer.common.ErrorCode;
+import com.testmanager.analyzer.common.JsonUtil;
+import com.testmanager.analyzer.frontend.link.ScreenLinkAnalyzer;
+
+/**
+ * Screen link of the endpoints of a backend RUN, judged by a frontend RUN (TB_FE_ENDPOINT_LINK). Written at the end
+ * of FE_LINKED and on request for a finished frontend RUN; the backend RUN itself is not changed.
+ */
+@Service
+public class ScreenLinkService {
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public ScreenLinkService(DataSource dataSource) {
+        this.jdbc = new NamedParameterJdbcTemplate(dataSource);
+    }
+
+    /** Judges again from the sources of a finished FRONTEND / FULL RUN (SOURCE_PATH must still be readable). */
+    @Transactional
+    public Map<String, Object> rebuild(long feRunId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT SOURCE_KIND, SOURCE_PATH, LINKED_RUN_ID FROM TB_ANALYSIS_RUN WHERE RUN_ID = :r", new MapSqlParameterSource("r", feRunId));
+        if (rows.isEmpty()) {
+            throw new AnalyzerException(ErrorCode.API_001, "RUN " + feRunId + " 없음");
+        }
+        Map<String, Object> run = rows.get(0);
+        String kind = (String) run.get("SOURCE_KIND");
+        Long be = "FULL".equals(kind) ? Long.valueOf(feRunId) : run.get("LINKED_RUN_ID") == null ? null : ((Number) run.get("LINKED_RUN_ID")).longValue();
+        if (!"FULL".equals(kind) && !"FRONTEND".equals(kind)) {
+            throw new AnalyzerException(ErrorCode.API_001, "화면 분석 RUN(FRONTEND 또는 FULL)이 아님: " + kind);
+        }
+        if (be == null) {
+            throw new AnalyzerException(ErrorCode.API_001, "RUN " + feRunId + "에 연결된 백엔드 RUN이 없음");
+        }
+        String path = (String) run.get("SOURCE_PATH");
+        if (path == null || !Files.isDirectory(Path.of(path))) {
+            throw new AnalyzerException(ErrorCode.API_001, "화면 소스 경로를 읽을 수 없음: " + path);
+        }
+        return build(feRunId, be, Path.of(path));
+    }
+
+    /** Judges every endpoint (method with a URL) of beRunId against the screens under root and stores the result. */
+    @Transactional
+    public Map<String, Object> build(long feRunId, long beRunId, Path root) {
+        MapSqlParameterSource p = new MapSqlParameterSource("be", beRunId).addValue("fe", feRunId);
+        List<ScreenLinkAnalyzer.Endpoint> endpoints = new ArrayList<>();
+        jdbc.query("SELECT METHOD_ID, URL_PATH FROM TB_SRC_METHOD WHERE RUN_ID = :be AND URL_PATH IS NOT NULL", p,
+                rs -> {
+                    endpoints.add(new ScreenLinkAnalyzer.Endpoint(rs.getLong(1), rs.getString(2)));
+                });
+        Map<String, String> menus = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT ENTRY_URL_NORM, MENU_GROUP_NAME, MID_MENU_NAME, MENU_NAME FROM TB_FE_MENU
+                 WHERE RUN_ID = :fe AND ENTRY_URL_NORM IS NOT NULL AND NVL(USE_YN, 'Y') = 'Y'
+                 ORDER BY SORT_ORDER, MENU_ID""", p, rs -> {
+            StringBuilder path = new StringBuilder();
+            for (int i = 2; i <= 4; i++) {
+                String s = rs.getString(i);
+                if (s != null && !s.isBlank()) {
+                    path.append(path.isEmpty() ? "" : " > ").append(s.strip());
+                }
+            }
+            menus.putIfAbsent(rs.getString(1), path.toString());
+        });
+        List<ScreenLinkAnalyzer.Link> links;
+        try {
+            links = ScreenLinkAnalyzer.analyze(root, endpoints, menus);
+        } catch (IOException e) {
+            throw new AnalyzerException(ErrorCode.API_001, "화면 소스 읽기 실패: " + e.getMessage());
+        }
+        jdbc.update("DELETE FROM TB_FE_ENDPOINT_LINK WHERE FE_RUN_ID = :fe", p);
+        List<MapSqlParameterSource> batch = new ArrayList<>();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        counts.put(ScreenLinkAnalyzer.LINKED, 0);
+        counts.put(ScreenLinkAnalyzer.DEFINED_ONLY, 0);
+        counts.put(ScreenLinkAnalyzer.UNLINKED, 0);
+        for (ScreenLinkAnalyzer.Link l : links) {
+            counts.merge(l.status(), 1, Integer::sum);
+            batch.add(new MapSqlParameterSource("fe", feRunId).addValue("be", beRunId).addValue("m", l.methodId())
+                    .addValue("url", cut(l.urlPath(), 1000)).addValue("st", l.status()).addValue("lr", l.linkedRefs())
+                    .addValue("dr", l.definedRefs()).addValue("tr", cut(l.trigger(), 500)).addValue("sf", cut(l.screenFile(), 1000))
+                    .addValue("ev", new SqlParameterValue(Types.CLOB, l.evidence().isEmpty() ? null : JsonUtil.toJson(l.evidence()))));
+        }
+        if (!batch.isEmpty()) {
+            jdbc.batchUpdate("""
+                    INSERT INTO TB_FE_ENDPOINT_LINK (FE_RUN_ID, BE_RUN_ID, METHOD_ID, URL_PATH, LINK_STATUS, LINKED_REFS, DEFINED_REFS,
+                                                     TRIGGER_TEXT, SCREEN_FILE, EVIDENCE_JSON)
+                    VALUES (:fe, :be, :m, :url, :st, :lr, :dr, :tr, :sf, :ev)""", batch.toArray(MapSqlParameterSource[]::new));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("feRunId", feRunId);
+        out.put("beRunId", beRunId);
+        out.put("endpoints", links.size());
+        out.put("counts", counts);
+        return out;
+    }
+
+    /** Latest frontend RUN that judged the endpoints of a backend RUN, or null. */
+    public Long linkRunFor(long beRunId) {
+        List<Long> r = jdbc.queryForList("SELECT MAX(FE_RUN_ID) FROM TB_FE_ENDPOINT_LINK WHERE BE_RUN_ID = :be",
+                new MapSqlParameterSource("be", beRunId), Long.class);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    /** Counts per status of a backend RUN (latest judging frontend RUN). */
+    public Map<String, Object> summary(long beRunId) {
+        Long fe = linkRunFor(beRunId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("beRunId", beRunId);
+        out.put("feRunId", fe);
+        Map<String, Object> counts = new LinkedHashMap<>();
+        if (fe != null) {
+            jdbc.query("SELECT LINK_STATUS, COUNT(*) FROM TB_FE_ENDPOINT_LINK WHERE FE_RUN_ID = :fe AND BE_RUN_ID = :be GROUP BY LINK_STATUS",
+                    new MapSqlParameterSource("fe", fe).addValue("be", beRunId), rs -> {
+                        counts.put(rs.getString(1), rs.getLong(2));
+                    });
+        }
+        out.put("counts", counts);
+        return out;
+    }
+
+    /** Link of one entry method (status, trigger, evidence), or null when not judged. */
+    public Map<String, Object> linkOf(long beRunId, long methodId) {
+        Long fe = linkRunFor(beRunId);
+        if (fe == null) {
+            return null;
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT LINK_STATUS AS "status", TRIGGER_TEXT AS "trigger", SCREEN_FILE AS "screenFile",
+                       LINKED_REFS AS "linkedRefs", DEFINED_REFS AS "definedRefs",
+                       JSON_SERIALIZE(EVIDENCE_JSON RETURNING CLOB) AS "evidence"
+                  FROM TB_FE_ENDPOINT_LINK WHERE FE_RUN_ID = :fe AND METHOD_ID = :m""",
+                new MapSqlParameterSource("fe", fe).addValue("m", methodId));
+        if (rows.isEmpty()) {
+            Map<String, Object> none = new LinkedHashMap<>();
+            none.put("status", ScreenLinkAnalyzer.UNLINKED);
+            none.put("feRunId", fe);
+            return none;
+        }
+        Map<String, Object> m = new LinkedHashMap<>(rows.get(0));
+        Object ev = m.get("evidence");
+        String text = ev instanceof java.sql.Clob c ? clob(c) : (String) ev;
+        m.put("evidence", text == null ? List.of() : JsonUtil.toList(text));
+        m.put("feRunId", fe);
+        return m;
+    }
+
+    private static String clob(java.sql.Clob c) {
+        try {
+            return c.getSubString(1, (int) c.length());
+        } catch (java.sql.SQLException e) {
+            return null;
+        }
+    }
+
+    private static String cut(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+}

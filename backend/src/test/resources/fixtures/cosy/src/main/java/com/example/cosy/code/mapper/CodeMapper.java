@@ -1,0 +1,10 @@
+package com.example.cosy.code.mapper;
+
+import java.util.List;
+import java.util.Map;
+import org.apache.ibatis.annotations.Mapper;
+
+@Mapper
+public interface CodeMapper {
+    List<Map<String, Object>> selectCodeList(Map<String, Object> param);
+}

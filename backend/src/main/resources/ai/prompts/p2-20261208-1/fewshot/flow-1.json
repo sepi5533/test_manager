@@ -1,0 +1,21 @@
+{
+  "input": {
+    "flow": { "id": "F1", "entryType": "REST", "httpMethod": "POST", "url": "/order/cancel.do", "stepCount": 4, "truncated": false },
+    "ui": [ { "id": "U1", "menuId": "ORD_0102", "menuPath": "주문 > 주문취소", "role": "ENTRY" } ],
+    "steps": [
+      { "seq": 1, "parent": null, "depth": 0, "type": "CONTROLLER", "name": "OrderController#cancel", "desc": "주문 취소 요청을 받아 처리 결과를 돌려준다.", "verify": "N" },
+      { "seq": 2, "parent": 1, "depth": 1, "type": "SERVICE", "name": "OrderServiceImpl#cancelOrder", "desc": "취소할 주문이 있는지 확인한 뒤 주문 상태를 취소로 변경한다.", "verify": "N" },
+      { "seq": 3, "parent": 2, "depth": 2, "type": "MAPPER", "name": "OrderMapper#selectOrder", "desc": "SELECT TB_ORDER", "sql": "S1", "verify": "N" },
+      { "seq": 4, "parent": 2, "depth": 2, "type": "MAPPER", "name": "OrderMapper#updateOrderStatus", "desc": "UPDATE TB_ORDER", "sql": "S2", "verify": "Y", "rule": "R1" } ],
+    "chunk": { "index": 1, "total": 1, "fromSeq": 1, "toSeq": 4, "prevPhases": [] }
+  },
+  "output": {
+    "flow_title": "주문 취소",
+    "flow_summary": "주문취소 화면에서 요청한 주문이 있는지 확인하고 주문 상태를 취소로 변경한다.",
+    "phases": [
+      { "phase_no": 1, "name": "요청 접수·주문 확인", "from_seq": 1, "to_seq": 3, "desc": "취소 요청을 받고 대상 주문을 조회한다." },
+      { "phase_no": 2, "name": "주문 상태 변경", "from_seq": 4, "to_seq": 4, "desc": "TB_ORDER의 주문 상태를 취소로 변경한다." } ],
+    "step_notes": [],
+    "evidence": ["U1", "S2", "R1"]
+  }
+}

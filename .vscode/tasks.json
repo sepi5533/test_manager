@@ -1,0 +1,57 @@
+{
+  // Test Manager servers: Terminal > Run Task... (Windows: PowerShell scripts, Linux/macOS/WSL: bash scripts)
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "TM: start all",
+      "type": "shell",
+      "command": "bash ./scripts/start.sh all",
+      "windows": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\start.ps1 all" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "TM: start backend",
+      "type": "shell",
+      "command": "bash ./scripts/start.sh backend",
+      "windows": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\start.ps1 backend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "TM: start frontend",
+      "type": "shell",
+      "command": "bash ./scripts/start.sh frontend",
+      "windows": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\start.ps1 frontend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "TM: stop all",
+      "type": "shell",
+      "command": "bash ./scripts/stop.sh all",
+      "windows": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\stop.ps1 all" },
+      "problemMatcher": []
+    },
+    {
+      "label": "TM: stop backend",
+      "type": "shell",
+      "command": "bash ./scripts/stop.sh backend",
+      "windows": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\stop.ps1 backend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "TM: stop frontend",
+      "type": "shell",
+      "command": "bash ./scripts/stop.sh frontend",
+      "windows": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\stop.ps1 frontend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "TM: backend log",
+      "type": "shell",
+      "command": "tail -f logs/backend.log",
+      "windows": { "command": "Get-Content logs\\backend.log -Wait -Tail 50" },
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

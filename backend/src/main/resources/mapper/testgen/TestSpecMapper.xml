@@ -1,0 +1,545 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  4단계 명세·생성 작업 (step4_gen_agent_design_plan 11장).
+  쓰기 대상은 TEST_* / TB_TEST_* / TB_TESTGEN_* / TB_DB_COLUMN_META / TB_AI_CALL_LOG(호출 로그 INSERT)뿐이다.
+  TB_TESTGEN_ITEM · TB_TEST_SPEC_SNAPSHOT · TB_TEST_SPEC_EDIT_LOG 는 INSERT만 있다(TestGenImmutabilityTest).
+-->
+<mapper namespace="com.testmanager.analyzer.testgen.persist.TestSpecMapper">
+
+    <!-- ============================================================ scenario -->
+
+    <resultMap id="scenarioRow" type="java.util.LinkedHashMap">
+        <result column="bizDesc" property="bizDesc" javaType="string" jdbcType="CLOB"/>
+        <result column="procProcedure" property="procProcedure" javaType="string" jdbcType="CLOB"/>
+        <result column="callFlowText" property="callFlowText" javaType="string" jdbcType="CLOB"/>
+        <result column="originJson" property="originJson" javaType="string" jdbcType="CLOB"/>
+        <result column="validationJson" property="validationJson" javaType="string" jdbcType="CLOB"/>
+        <result column="headerJson" property="headerJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+
+    <sql id="scenarioColumns">
+        s.SCENARIO_ID AS "scenarioId", s.PROJECT_CODE AS "projectCode", s.BIZ_CODE AS "bizCode", s.SCENARIO_NO AS "scenarioNo",
+        s.SCENARIO_NAME AS "scenarioName", s.FLOW_KEY_HASH AS "flowKeyHash", s.FLOW_KEY AS "flowKey", s.FLOW_ID AS "flowId",
+        s.TEST_KIND AS "testKind", s.FLOW_VERSION_NO AS "flowVersionNo", s.BIZ_DESC AS "bizDesc", s.PROC_PROCEDURE AS "procProcedure",
+        s.CALL_FLOW_TEXT AS "callFlowText", s.OWNER_ID AS "ownerId", s.STATUS AS "status", s.STALE_YN AS "staleYn",
+        s.SPEC_VERSION AS "specVersion", s.GEN_RUN_ID AS "genRunId", s.PROMPT_VER AS "promptVer", s.AI_MODEL AS "aiModel",
+        s.SOURCE AS "source", JSON_SERIALIZE(s.ORIGIN_JSON RETURNING CLOB) AS "originJson",
+        JSON_SERIALIZE(s.VALIDATION_JSON RETURNING CLOB) AS "validationJson", s.LOCK_VERSION AS "lockVersion",
+        s.REG_ID AS "regId", TO_CHAR(s.REG_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "regDt", s.MOD_ID AS "modId",
+        TO_CHAR(s.MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt", s.CONFIRMED_BY AS "confirmedBy",
+        TO_CHAR(s.CONFIRMED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "confirmedAt",
+        JSON_SERIALIZE(s.HEADER_JSON RETURNING CLOB) AS "headerJson", s.REVIEW_STATUS AS "reviewStatus",
+        s.REVIEW_REQ_BY AS "reviewReqBy", TO_CHAR(s.REVIEW_REQ_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "reviewReqAt",
+        s.REVIEWER_ID AS "reviewerId", TO_CHAR(s.REVIEWED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "reviewedAt",
+        s.REVIEW_COMMENT AS "reviewComment"
+    </sql>
+
+    <select id="findScenario" resultMap="scenarioRow">
+        SELECT <include refid="scenarioColumns"/> FROM TEST_SCENARIO_MASTER s WHERE s.SCENARIO_ID = #{scenarioId}
+    </select>
+
+    <select id="findScenarioByFlowKey" resultMap="scenarioRow">
+        SELECT <include refid="scenarioColumns"/> FROM TEST_SCENARIO_MASTER s
+         WHERE s.PROJECT_CODE = #{projectCode} AND s.FLOW_KEY_HASH = #{flowKeyHash}
+    </select>
+
+    <select id="lockScenario" resultMap="scenarioRow">
+        SELECT <include refid="scenarioColumns"/> FROM TEST_SCENARIO_MASTER s WHERE s.SCENARIO_ID = #{scenarioId} FOR UPDATE
+    </select>
+
+    <sql id="scenarioFilter">
+        WHERE s.PROJECT_CODE = #{projectCode}
+        <if test="q != null and q != ''">
+            AND (UPPER(s.SCENARIO_NAME) LIKE '%' || UPPER(#{q}) || '%' OR s.SCENARIO_ID LIKE '%' || UPPER(#{q}) || '%')
+        </if>
+        <if test="bizCode != null and bizCode != ''">AND s.BIZ_CODE = #{bizCode}</if>
+        <if test="status != null and status != ''">AND s.STATUS = #{status}</if>
+        <if test="stale != null and stale">AND (s.STALE_YN = 'Y' OR EXISTS (SELECT 1 FROM TB_USER_FLOW u
+              WHERE u.PROJECT_CODE = s.PROJECT_CODE AND u.FLOW_KEY_HASH = s.FLOW_KEY_HASH AND u.STATUS = 'CONFIRMED'
+                AND u.UFLOW_ID &lt;&gt; s.FLOW_ID))</if>
+        <if test="hashChunks != null">AND (<foreach collection="hashChunks" item="ch" separator=" OR ">s.FLOW_KEY_HASH IN <foreach collection="ch" item="h" open="(" separator="," close=")">#{h}</foreach></foreach>)</if>
+        <if test="analysisRunId != null">AND <if test="otherRuns">NOT</if> EXISTS (SELECT 1 FROM TB_USER_FLOW ur
+              WHERE ur.UFLOW_ID = s.FLOW_ID AND ur.BASE_RUN_ID = #{analysisRunId})</if>
+    </sql>
+
+    <select id="selectScenarios" resultType="map">
+        SELECT s.SCENARIO_ID AS "scenarioId", s.SCENARIO_NAME AS "scenarioName", s.BIZ_CODE AS "bizCode", s.STATUS AS "status",
+               s.STALE_YN AS "staleYn", s.SPEC_VERSION AS "specVersion", s.FLOW_ID AS "flowId", s.FLOW_VERSION_NO AS "flowVersionNo",
+               s.LOCK_VERSION AS "lockVersion", s.OWNER_ID AS "ownerId", s.FLOW_KEY AS "flowKey", s.TEST_KIND AS "testKind",
+               TO_CHAR(s.MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt",
+               (SELECT ur.BASE_RUN_ID FROM TB_USER_FLOW ur WHERE ur.UFLOW_ID = s.FLOW_ID) AS "analysisRunId",
+               (SELECT u.UFLOW_ID FROM TB_USER_FLOW u WHERE u.PROJECT_CODE = s.PROJECT_CODE AND u.FLOW_KEY_HASH = s.FLOW_KEY_HASH
+                   AND u.STATUS = 'CONFIRMED') AS "latestUflowId",
+               (SELECT u.VERSION_NO FROM TB_USER_FLOW u WHERE u.PROJECT_CODE = s.PROJECT_CODE AND u.FLOW_KEY_HASH = s.FLOW_KEY_HASH
+                   AND u.STATUS = 'CONFIRMED') AS "latestVersionNo",
+               (SELECT COUNT(*) FROM TEST_CASE_SPEC c WHERE c.SCENARIO_ID = s.SCENARIO_ID AND c.STATUS &lt;&gt; 'RETIRED') AS "caseCount",
+               (SELECT COUNT(*) FROM TEST_DATA_AND_QUERY q JOIN TEST_CASE_SPEC c ON c.TC_ID = q.TC_ID
+                 WHERE c.SCENARIO_ID = s.SCENARIO_ID AND c.STATUS &lt;&gt; 'RETIRED') AS "queryCount",
+               JSON_VALUE(s.VALIDATION_JSON, '$.errorCount' RETURNING NUMBER) AS "errorCount",
+               JSON_VALUE(s.VALIDATION_JSON, '$.warningCount' RETURNING NUMBER) AS "warningCount"
+          FROM TEST_SCENARIO_MASTER s
+        <include refid="scenarioFilter"/>
+         ORDER BY s.BIZ_CODE, s.SCENARIO_NO
+         OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <select id="countScenarios" resultType="long">
+        SELECT COUNT(*) FROM TEST_SCENARIO_MASTER s <include refid="scenarioFilter"/>
+    </select>
+
+    <insert id="insertScenario">
+        INSERT INTO TEST_SCENARIO_MASTER (
+            SCENARIO_ID, PROJECT_CODE, BIZ_CODE, SCENARIO_NO, SCENARIO_NAME, FLOW_KEY_HASH, FLOW_KEY, FLOW_ID, FLOW_VERSION_NO,
+            BIZ_DESC, PROC_PROCEDURE, CALL_FLOW_TEXT, OWNER_ID, STATUS, STALE_YN, SPEC_VERSION, GEN_RUN_ID, PROMPT_VER, AI_MODEL,
+            SOURCE, ORIGIN_JSON, VALIDATION_JSON, LOCK_VERSION, REG_ID, MOD_ID, TEST_KIND, HEADER_JSON
+        ) VALUES (
+            #{s.scenarioId}, #{s.projectCode}, #{s.bizCode}, #{s.scenarioNo}, #{s.scenarioName}, #{s.flowKeyHash}, #{s.flowKey},
+            #{s.flowId}, #{s.flowVersionNo}, #{s.bizDesc,jdbcType=CLOB}, #{s.procProcedure,jdbcType=CLOB},
+            #{s.callFlowText,jdbcType=CLOB}, #{s.ownerId,jdbcType=VARCHAR}, #{s.status}, #{s.staleYn}, #{s.specVersion},
+            #{s.genRunId,jdbcType=NUMERIC}, #{s.promptVer,jdbcType=VARCHAR}, #{s.aiModel,jdbcType=VARCHAR}, #{s.source},
+            #{s.originJson,jdbcType=CLOB}, #{s.validationJson,jdbcType=CLOB}, 0, #{s.regId}, #{s.modId}, #{s.testKind,jdbcType=VARCHAR},
+            #{s.headerJson,jdbcType=CLOB}
+        )
+    </insert>
+
+    <update id="updateScenario">
+        UPDATE TEST_SCENARIO_MASTER SET
+            SCENARIO_NAME = #{s.scenarioName}, FLOW_ID = #{s.flowId}, FLOW_VERSION_NO = #{s.flowVersionNo},
+            BIZ_DESC = #{s.bizDesc,jdbcType=CLOB}, PROC_PROCEDURE = #{s.procProcedure,jdbcType=CLOB},
+            CALL_FLOW_TEXT = #{s.callFlowText,jdbcType=CLOB}, OWNER_ID = #{s.ownerId,jdbcType=VARCHAR}, STATUS = #{s.status},
+            STALE_YN = #{s.staleYn}, GEN_RUN_ID = #{s.genRunId,jdbcType=NUMERIC}, PROMPT_VER = #{s.promptVer,jdbcType=VARCHAR},
+            AI_MODEL = #{s.aiModel,jdbcType=VARCHAR}, SOURCE = #{s.source}, ORIGIN_JSON = #{s.originJson,jdbcType=CLOB},
+            VALIDATION_JSON = #{s.validationJson,jdbcType=CLOB}, LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{s.modId},
+            MOD_DT = SYSTIMESTAMP, TEST_KIND = #{s.testKind,jdbcType=VARCHAR}, HEADER_JSON = #{s.headerJson,jdbcType=CLOB},
+            REVIEW_STATUS = #{s.reviewStatus}
+         WHERE SCENARIO_ID = #{s.scenarioId} AND LOCK_VERSION = #{expectedLockVersion}
+    </update>
+
+    <update id="updateScenarioStatus">
+        UPDATE TEST_SCENARIO_MASTER SET STATUS = #{status}, LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{user}, MOD_DT = SYSTIMESTAMP
+         WHERE SCENARIO_ID = #{scenarioId}
+        <if test="expectedLockVersion != null">AND LOCK_VERSION = #{expectedLockVersion}</if>
+    </update>
+
+    <update id="confirmScenario">
+        UPDATE TEST_SCENARIO_MASTER SET STATUS = 'READY', SPEC_VERSION = #{specVersion}, CONFIRMED_BY = #{user},
+               CONFIRMED_AT = SYSTIMESTAMP, LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{user}, MOD_DT = SYSTIMESTAMP
+         WHERE SCENARIO_ID = #{scenarioId} AND STATUS = 'DRAFT' AND LOCK_VERSION = #{expectedLockVersion}
+    </update>
+
+    <update id="reviewScenario">
+        UPDATE TEST_SCENARIO_MASTER SET REVIEW_STATUS = #{status},
+        <choose>
+            <when test="status == 'REQUESTED'">
+               REVIEW_REQ_BY = #{user}, REVIEW_REQ_AT = SYSTIMESTAMP, REVIEWER_ID = NULL, REVIEWED_AT = NULL,
+               REVIEW_COMMENT = #{comment,jdbcType=VARCHAR},
+            </when>
+            <when test="status == 'NONE'">
+               REVIEWER_ID = NULL, REVIEWED_AT = NULL, REVIEW_COMMENT = NULL,
+            </when>
+            <otherwise>
+               REVIEWER_ID = #{user}, REVIEWED_AT = SYSTIMESTAMP, REVIEW_COMMENT = #{comment,jdbcType=VARCHAR},
+            </otherwise>
+        </choose>
+               LOCK_VERSION = LOCK_VERSION + 1
+         WHERE SCENARIO_ID = #{scenarioId}
+        <if test="expectedLockVersion != null">AND LOCK_VERSION = #{expectedLockVersion}</if>
+    </update>
+
+    <update id="touchEditedScenario">
+        UPDATE TEST_SCENARIO_MASTER SET LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{user}, MOD_DT = SYSTIMESTAMP,
+               VALIDATION_JSON = #{validationJson,jdbcType=CLOB},
+               REVIEW_STATUS = 'NONE', REVIEWER_ID = NULL, REVIEWED_AT = NULL
+         WHERE SCENARIO_ID = #{scenarioId}
+    </update>
+
+    <update id="touchScenario">
+        UPDATE TEST_SCENARIO_MASTER SET LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{user}, MOD_DT = SYSTIMESTAMP
+        <if test="validationJson != null">, VALIDATION_JSON = #{validationJson,jdbcType=CLOB}</if>
+         WHERE SCENARIO_ID = #{scenarioId}
+    </update>
+
+    <update id="markStale">
+        UPDATE TEST_SCENARIO_MASTER SET STALE_YN = 'Y'
+         WHERE PROJECT_CODE = #{projectCode} AND FLOW_KEY_HASH = #{flowKeyHash} AND FLOW_ID &lt;&gt; #{uflowId}
+           AND STATUS &lt;&gt; 'RETIRED'
+    </update>
+
+    <delete id="deleteScenario">
+        DELETE FROM TEST_SCENARIO_MASTER WHERE SCENARIO_ID = #{scenarioId} AND SPEC_VERSION = 0
+    </delete>
+
+    <!-- ============================================================ cases / steps / queries -->
+
+    <resultMap id="caseRow" type="java.util.LinkedHashMap">
+        <result column="branchJson" property="branchJson" javaType="string" jdbcType="CLOB"/>
+        <result column="originJson" property="originJson" javaType="string" jdbcType="CLOB"/>
+        <result column="headerJson" property="headerJson" javaType="string" jdbcType="CLOB"/>
+        <result column="dataPrepJson" property="dataPrepJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <sql id="caseColumns">
+        c.TC_ID AS "tcId", c.SCENARIO_ID AS "scenarioId", c.TC_NO AS "tcNo", c.TC_KEY AS "tcKey", c.TC_NAME AS "tcName",
+        c.TC_TYPE AS "tcType", c.PURPOSE AS "purpose", c.PRECONDITION AS "precondition",
+        JSON_SERIALIZE(c.BRANCH_JSON RETURNING CLOB) AS "branchJson", c.EXPECTED_KIND AS "expectedKind",
+        c.VERIFY_METHOD AS "verifyMethod", c.DEV_ID AS "devId", c.TESTER_ID AS "testerId", c.REVIEWER_ID AS "reviewerId",
+        c.EXEC_CHANNEL AS "execChannel", c.MENU_ID AS "menuId", c.START_SCREEN_KEY AS "startScreenKey", c.PRIORITY AS "priority",
+        c.STATUS AS "status", c.SOURCE AS "source", JSON_SERIALIZE(c.ORIGIN_JSON RETURNING CLOB) AS "originJson",
+        c.EDIT_FLAGS AS "editFlags", c.NEW_YN AS "newYn", c.EVER_READY_YN AS "everReadyYn", c.REG_ID AS "regId",
+        c.MOD_ID AS "modId", TO_CHAR(c.MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt",
+        JSON_SERIALIZE(c.HEADER_JSON RETURNING CLOB) AS "headerJson", JSON_SERIALIZE(c.DATA_PREP_JSON RETURNING CLOB) AS "dataPrepJson"
+    </sql>
+    <select id="selectCases" resultMap="caseRow">
+        SELECT <include refid="caseColumns"/> FROM TEST_CASE_SPEC c WHERE c.SCENARIO_ID = #{scenarioId} ORDER BY c.TC_NO
+    </select>
+    <select id="findCase" resultMap="caseRow">
+        SELECT <include refid="caseColumns"/> FROM TEST_CASE_SPEC c WHERE c.TC_ID = #{tcId}
+    </select>
+
+    <resultMap id="stepRow" type="java.util.LinkedHashMap">
+        <result column="targetJson" property="targetJson" javaType="string" jdbcType="CLOB"/>
+        <result column="inputJson" property="inputJson" javaType="string" jdbcType="CLOB"/>
+        <result column="paramSchemaJson" property="paramSchemaJson" javaType="string" jdbcType="CLOB"/>
+        <result column="uiBindingJson" property="uiBindingJson" javaType="string" jdbcType="CLOB"/>
+        <result column="captureJson" property="captureJson" javaType="string" jdbcType="CLOB"/>
+        <result column="originJson" property="originJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectSteps" resultMap="stepRow">
+        SELECT t.TC_ID AS "tcId", t.STEP_SEQ AS "stepSeq", t.ACTION_KIND AS "actionKind", t.ACTION_DESC AS "actionDesc",
+               t.UFLOW_STEP_SEQ AS "uflowStepSeq", t.ORIGIN_SEQ AS "originSeq", t.STEP_PATH_HASH AS "stepPathHash",
+               t.SCREEN_KEY AS "screenKey", JSON_SERIALIZE(t.TARGET_JSON RETURNING CLOB) AS "targetJson",
+               JSON_SERIALIZE(t.INPUT_PARAM_JSON RETURNING CLOB) AS "inputJson",
+               JSON_SERIALIZE(t.PARAM_SCHEMA_JSON RETURNING CLOB) AS "paramSchemaJson",
+               JSON_SERIALIZE(t.UI_BINDING_JSON RETURNING CLOB) AS "uiBindingJson",
+               JSON_SERIALIZE(t.CAPTURE_JSON RETURNING CLOB) AS "captureJson", t.EXPECTED_DESC AS "expectedDesc",
+               t.SOURCE AS "source", JSON_SERIALIZE(t.ORIGIN_JSON RETURNING CLOB) AS "originJson", t.MOD_ID AS "modId"
+          FROM TEST_CASE_STEP t
+        <where>
+            <if test="tcId != null">t.TC_ID = #{tcId}</if>
+            <if test="scenarioId != null">AND t.TC_ID IN (SELECT TC_ID FROM TEST_CASE_SPEC WHERE SCENARIO_ID = #{scenarioId})</if>
+        </where>
+         ORDER BY t.TC_ID, t.STEP_SEQ
+    </select>
+
+    <resultMap id="queryRow" type="java.util.LinkedHashMap">
+        <result column="verifySql" property="verifySql" javaType="string" jdbcType="CLOB"/>
+        <result column="bindJson" property="bindJson" javaType="string" jdbcType="CLOB"/>
+        <result column="expectedJson" property="expectedJson" javaType="string" jdbcType="CLOB"/>
+        <result column="guardJson" property="guardJson" javaType="string" jdbcType="CLOB"/>
+        <result column="originJson" property="originJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectQueries" resultMap="queryRow">
+        SELECT q.TC_ID AS "tcId", q.STEP_SEQ AS "stepSeq", q.QUERY_SEQ AS "querySeq", q.VERIFY_KIND AS "verifyKind",
+               q.TARGET_TABLE AS "targetTable", q.VERIFY_SQL AS "verifySql", JSON_SERIALIZE(q.BIND_JSON RETURNING CLOB) AS "bindJson",
+               q.EXPECTED_RESULT AS "expectedResult", JSON_SERIALIZE(q.EXPECTED_JSON RETURNING CLOB) AS "expectedJson",
+               q.SQL_KEY AS "sqlKey", q.DML_TYPE AS "dmlType", q.SQL_SOURCE AS "sqlSource", q.CONFIDENCE AS "confidence",
+               q.GUARD_STATUS AS "guardStatus", JSON_SERIALIZE(q.GUARD_JSON RETURNING CLOB) AS "guardJson",
+               q.CHECK_STATUS AS "checkStatus", q.CHECK_MSG AS "checkMsg",
+               JSON_SERIALIZE(q.ORIGIN_JSON RETURNING CLOB) AS "originJson", q.MOD_ID AS "modId"
+          FROM TEST_DATA_AND_QUERY q
+        <where>
+            <if test="tcId != null">q.TC_ID = #{tcId}</if>
+            <if test="scenarioId != null">AND q.TC_ID IN (SELECT TC_ID FROM TEST_CASE_SPEC WHERE SCENARIO_ID = #{scenarioId})</if>
+        </where>
+         ORDER BY q.TC_ID, q.STEP_SEQ, q.QUERY_SEQ
+    </select>
+
+    <insert id="insertCase">
+        INSERT INTO TEST_CASE_SPEC (
+            TC_ID, SCENARIO_ID, TC_NO, TC_KEY, TC_NAME, TC_TYPE, PURPOSE, PRECONDITION, BRANCH_JSON, EXPECTED_KIND, VERIFY_METHOD,
+            DEV_ID, TESTER_ID, REVIEWER_ID, EXEC_CHANNEL, MENU_ID, START_SCREEN_KEY, PRIORITY, STATUS, SOURCE, ORIGIN_JSON,
+            EDIT_FLAGS, NEW_YN, EVER_READY_YN, REG_ID, MOD_ID, HEADER_JSON, DATA_PREP_JSON
+        ) VALUES (
+            #{c.tcId}, #{c.scenarioId}, #{c.tcNo}, #{c.tcKey}, #{c.tcName}, #{c.tcType}, #{c.purpose,jdbcType=VARCHAR},
+            #{c.precondition,jdbcType=VARCHAR}, #{c.branchJson,jdbcType=CLOB}, #{c.expectedKind}, #{c.verifyMethod,jdbcType=VARCHAR},
+            #{c.devId,jdbcType=VARCHAR}, #{c.testerId,jdbcType=VARCHAR}, #{c.reviewerId,jdbcType=VARCHAR}, #{c.execChannel},
+            #{c.menuId,jdbcType=VARCHAR}, #{c.startScreenKey,jdbcType=VARCHAR}, #{c.priority}, #{c.status}, #{c.source},
+            #{c.originJson,jdbcType=CLOB}, #{c.editFlags,jdbcType=VARCHAR}, #{c.newYn}, #{c.everReadyYn}, #{c.regId}, #{c.modId},
+            #{c.headerJson,jdbcType=CLOB}, #{c.dataPrepJson,jdbcType=CLOB}
+        )
+    </insert>
+
+    <update id="updateCase">
+        UPDATE TEST_CASE_SPEC SET
+            TC_KEY = #{c.tcKey}, TC_NAME = #{c.tcName}, TC_TYPE = #{c.tcType}, PURPOSE = #{c.purpose,jdbcType=VARCHAR},
+            PRECONDITION = #{c.precondition,jdbcType=VARCHAR}, BRANCH_JSON = #{c.branchJson,jdbcType=CLOB},
+            EXPECTED_KIND = #{c.expectedKind}, VERIFY_METHOD = #{c.verifyMethod,jdbcType=VARCHAR}, DEV_ID = #{c.devId,jdbcType=VARCHAR},
+            TESTER_ID = #{c.testerId,jdbcType=VARCHAR}, REVIEWER_ID = #{c.reviewerId,jdbcType=VARCHAR}, EXEC_CHANNEL = #{c.execChannel},
+            MENU_ID = #{c.menuId,jdbcType=VARCHAR}, START_SCREEN_KEY = #{c.startScreenKey,jdbcType=VARCHAR}, PRIORITY = #{c.priority},
+            STATUS = #{c.status}, SOURCE = #{c.source}, ORIGIN_JSON = #{c.originJson,jdbcType=CLOB},
+            EDIT_FLAGS = #{c.editFlags,jdbcType=VARCHAR}, NEW_YN = #{c.newYn}, MOD_ID = #{c.modId}, MOD_DT = SYSTIMESTAMP,
+            HEADER_JSON = #{c.headerJson,jdbcType=CLOB}, DATA_PREP_JSON = #{c.dataPrepJson,jdbcType=CLOB}
+         WHERE TC_ID = #{c.tcId}
+    </update>
+
+    <update id="setCaseStatus">
+        UPDATE TEST_CASE_SPEC SET STATUS = #{to}, MOD_DT = SYSTIMESTAMP WHERE SCENARIO_ID = #{scenarioId} AND STATUS = #{from}
+    </update>
+
+    <update id="confirmCases">
+        UPDATE TEST_CASE_SPEC SET STATUS = 'READY', NEW_YN = 'N', EVER_READY_YN = 'Y'
+         WHERE SCENARIO_ID = #{scenarioId} AND STATUS = 'DRAFT'
+    </update>
+
+    <delete id="deleteCase">
+        DELETE FROM TEST_CASE_SPEC WHERE TC_ID = #{tcId} AND EVER_READY_YN = 'N'
+    </delete>
+
+    <insert id="insertStep">
+        INSERT INTO TEST_CASE_STEP (
+            TC_ID, STEP_SEQ, ACTION_KIND, ACTION_DESC, UFLOW_STEP_SEQ, ORIGIN_SEQ, STEP_PATH_HASH, SCREEN_KEY, TARGET_JSON,
+            INPUT_PARAM_JSON, PARAM_SCHEMA_JSON, UI_BINDING_JSON, CAPTURE_JSON, EXPECTED_DESC, SOURCE, ORIGIN_JSON, MOD_ID
+        ) VALUES (
+            #{s.tcId}, #{s.stepSeq}, #{s.actionKind}, #{s.actionDesc}, #{s.uflowStepSeq,jdbcType=NUMERIC},
+            #{s.originSeq,jdbcType=NUMERIC}, #{s.stepPathHash,jdbcType=CHAR}, #{s.screenKey,jdbcType=VARCHAR},
+            #{s.targetJson,jdbcType=CLOB}, #{s.inputJson,jdbcType=CLOB}, #{s.paramSchemaJson,jdbcType=CLOB},
+            #{s.uiBindingJson,jdbcType=CLOB}, #{s.captureJson,jdbcType=CLOB}, #{s.expectedDesc,jdbcType=VARCHAR}, #{s.source},
+            #{s.originJson,jdbcType=CLOB}, #{s.modId}
+        )
+    </insert>
+
+    <delete id="deleteSteps">
+        DELETE FROM TEST_CASE_STEP WHERE TC_ID = #{tcId}
+    </delete>
+
+    <insert id="insertQuery">
+        INSERT INTO TEST_DATA_AND_QUERY (
+            TC_ID, STEP_SEQ, QUERY_SEQ, VERIFY_KIND, TARGET_TABLE, VERIFY_SQL, BIND_JSON, EXPECTED_RESULT, EXPECTED_JSON, SQL_KEY,
+            DML_TYPE, SQL_SOURCE, CONFIDENCE, GUARD_STATUS, GUARD_JSON, CHECK_STATUS, CHECK_MSG, ORIGIN_JSON, MOD_ID
+        ) VALUES (
+            #{q.tcId}, #{q.stepSeq}, #{q.querySeq}, #{q.verifyKind}, #{q.targetTable,jdbcType=VARCHAR}, #{q.verifySql,jdbcType=CLOB},
+            #{q.bindJson,jdbcType=CLOB}, #{q.expectedResult,jdbcType=VARCHAR}, #{q.expectedJson,jdbcType=CLOB},
+            #{q.sqlKey,jdbcType=VARCHAR}, #{q.dmlType,jdbcType=VARCHAR}, #{q.sqlSource}, #{q.confidence}, #{q.guardStatus},
+            #{q.guardJson,jdbcType=CLOB}, #{q.checkStatus}, #{q.checkMsg,jdbcType=VARCHAR}, #{q.originJson,jdbcType=CLOB}, #{q.modId}
+        )
+    </insert>
+
+    <delete id="deleteQueries">
+        DELETE FROM TEST_DATA_AND_QUERY WHERE TC_ID = #{tcId} AND STEP_SEQ = #{stepSeq}
+    </delete>
+
+    <select id="selectReadyCases" resultType="map">
+        SELECT c.TC_ID AS "tcId", c.SCENARIO_ID AS "scenarioId", s.SPEC_VERSION AS "specVersion", c.TC_NAME AS "tcName",
+               c.TC_TYPE AS "tcType", c.EXEC_CHANNEL AS "execChannel", c.MENU_ID AS "menuId", c.PRIORITY AS "priority",
+               TO_CHAR(c.MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt"
+          FROM TEST_CASE_SPEC c
+          JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = c.SCENARIO_ID
+         WHERE s.PROJECT_CODE = #{projectCode} AND c.STATUS = 'READY' AND s.STATUS = 'READY'
+        <if test="updatedSince != null">AND s.CONFIRMED_AT &gt;= #{updatedSince}</if>
+        <if test="channel != null and channel != ''">AND c.EXEC_CHANNEL = #{channel}</if>
+        <if test="menuId != null and menuId != ''">AND c.MENU_ID = #{menuId}</if>
+         ORDER BY c.SCENARIO_ID, c.TC_NO
+         OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <!-- ============================================================ snapshot / edit log (INSERT only) -->
+
+    <insert id="insertSnapshot">
+        INSERT INTO TB_TEST_SPEC_SNAPSHOT (SCENARIO_ID, SPEC_VERSION, FLOW_ID, FLOW_VERSION_NO, SNAPSHOT_JSON, STATS_JSON,
+                                           CONFIRM_MEMO, CONFIRMED_BY)
+        VALUES (#{scenarioId}, #{specVersion}, #{flowId}, #{flowVersionNo}, #{snapshotJson,jdbcType=CLOB},
+                #{statsJson,jdbcType=CLOB}, #{memo,jdbcType=VARCHAR}, #{user})
+    </insert>
+
+    <select id="selectSnapshots" resultType="map">
+        SELECT SPEC_VERSION AS "specVersion", FLOW_ID AS "flowId", FLOW_VERSION_NO AS "flowVersionNo",
+               JSON_SERIALIZE(STATS_JSON RETURNING VARCHAR2(4000)) AS "statsJson", CONFIRM_MEMO AS "memo",
+               CONFIRMED_BY AS "confirmedBy", TO_CHAR(CONFIRMED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "confirmedAt"
+          FROM TB_TEST_SPEC_SNAPSHOT WHERE SCENARIO_ID = #{scenarioId}
+         ORDER BY SPEC_VERSION DESC
+    </select>
+
+    <select id="findSnapshotJson" resultType="string">
+        SELECT JSON_SERIALIZE(SNAPSHOT_JSON RETURNING CLOB) FROM TB_TEST_SPEC_SNAPSHOT
+         WHERE SCENARIO_ID = #{scenarioId} AND SPEC_VERSION = #{specVersion}
+    </select>
+
+    <insert id="insertEditLog">
+        INSERT INTO TB_TEST_SPEC_EDIT_LOG (SCENARIO_ID, TC_ID, STEP_SEQ, QUERY_SEQ, FIELD, BEFORE_VAL, AFTER_VAL, SOURCE_KIND, MOD_ID)
+        VALUES (#{l.scenarioId}, #{l.tcId,jdbcType=VARCHAR}, #{l.stepSeq,jdbcType=NUMERIC}, #{l.querySeq,jdbcType=NUMERIC},
+                #{l.field}, #{l.before,jdbcType=VARCHAR}, #{l.after,jdbcType=VARCHAR}, #{l.sourceKind}, #{l.user})
+    </insert>
+
+    <select id="selectEditLog" resultType="map">
+        SELECT LOG_ID AS "logId", TC_ID AS "tcId", STEP_SEQ AS "stepSeq", QUERY_SEQ AS "querySeq", FIELD AS "field",
+               BEFORE_VAL AS "before", AFTER_VAL AS "after", SOURCE_KIND AS "sourceKind", MOD_ID AS "modId",
+               TO_CHAR(MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt"
+          FROM TB_TEST_SPEC_EDIT_LOG WHERE SCENARIO_ID = #{scenarioId} ORDER BY LOG_ID
+    </select>
+
+    <select id="selectFeedback" resultType="map">
+        SELECT l.SCENARIO_ID AS "scenarioId", l.TC_ID AS "tcId", l.FIELD AS "field", l.BEFORE_VAL AS "aiValue",
+               l.AFTER_VAL AS "userValue", s.PROMPT_VER AS "promptVer", TO_CHAR(l.MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt"
+          FROM TB_TEST_SPEC_EDIT_LOG l
+          JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = l.SCENARIO_ID
+         WHERE s.PROJECT_CODE = #{projectCode} AND l.SOURCE_KIND = 'AI'
+        <if test="field != null and field != ''">AND l.FIELD = #{field}</if>
+        <if test="since != null">AND l.MOD_DT &gt;= #{since}</if>
+         ORDER BY l.LOG_ID DESC
+         OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <!-- ============================================================ naming -->
+
+    <select id="selectBizCodes" resultType="map">
+        SELECT RULE_ID AS "ruleId", BIZ_CODE AS "bizCode", BIZ_NAME AS "bizName", MATCH_TYPE AS "matchType",
+               MATCH_VALUE AS "matchValue", PRIORITY AS "priority", OWNER_ID AS "ownerId", USE_YN AS "useYn"
+          FROM TB_TEST_BIZ_CODE WHERE PROJECT_CODE = #{projectCode}
+         ORDER BY PRIORITY, RULE_ID
+    </select>
+
+    <delete id="deleteBizCodes">DELETE FROM TB_TEST_BIZ_CODE WHERE PROJECT_CODE = #{projectCode}</delete>
+
+    <insert id="insertBizCode">
+        INSERT INTO TB_TEST_BIZ_CODE (PROJECT_CODE, RULE_ID, BIZ_CODE, BIZ_NAME, MATCH_TYPE, MATCH_VALUE, PRIORITY, OWNER_ID, USE_YN, MOD_ID)
+        VALUES (#{projectCode}, #{r.ruleId}, #{r.bizCode}, #{r.bizName,jdbcType=VARCHAR}, #{r.matchType}, #{r.matchValue},
+                #{r.priority}, #{r.ownerId,jdbcType=VARCHAR}, #{r.useYn}, #{user})
+    </insert>
+
+    <select id="lockSeq" resultType="java.lang.Integer">
+        SELECT NEXT_NO FROM TB_TEST_ID_SEQ WHERE PROJECT_CODE = #{projectCode} AND SEQ_SCOPE = #{scope} FOR UPDATE
+    </select>
+
+    <insert id="insertSeq">
+        INSERT INTO TB_TEST_ID_SEQ (PROJECT_CODE, SEQ_SCOPE, NEXT_NO) VALUES (#{projectCode}, #{scope}, #{nextNo})
+    </insert>
+
+    <update id="updateSeq">
+        UPDATE TB_TEST_ID_SEQ SET NEXT_NO = #{nextNo} WHERE PROJECT_CODE = #{projectCode} AND SEQ_SCOPE = #{scope}
+    </update>
+
+    <select id="maxScenarioNo" resultType="java.lang.Integer">
+        <!-- SCENARIO_ID ({BIZ}_{NNN}) is unique across projects, so the floor spans every project of the code -->
+        SELECT MAX(SCENARIO_NO) FROM TEST_SCENARIO_MASTER WHERE BIZ_CODE = #{bizCode}
+    </select>
+
+    <!-- ============================================================ generation run -->
+
+    <insert id="insertRun" useGeneratedKeys="true" keyProperty="r.genRunId" keyColumn="GEN_RUN_ID">
+        INSERT INTO TB_TESTGEN_RUN (PROJECT_CODE, SCOPE, MODE_CD, REQUEST_JSON, STATUS, AI_MODE, PROMPT_VER, REQUESTED_BY)
+        VALUES (#{r.projectCode}, #{r.scope}, #{r.mode}, #{r.requestJson,jdbcType=CLOB}, 'QUEUED', #{r.aiMode},
+                #{r.promptVer,jdbcType=VARCHAR}, #{r.requestedBy})
+    </insert>
+
+    <sql id="runColumns">
+        GEN_RUN_ID AS "genRunId", PROJECT_CODE AS "projectCode", SCOPE AS "scope", MODE_CD AS "mode", STATUS AS "status",
+        AI_MODE AS "aiMode", PROMPT_VER AS "promptVer", TOTAL_CNT AS "total", DONE_CNT AS "done", FAILED_CNT AS "failed",
+        CURRENT_UFLOW_ID AS "currentUflowId", CANCEL_YN AS "cancelYn",
+        JSON_SERIALIZE(STATS_JSON RETURNING VARCHAR2(4000)) AS "statsJson", ERROR_MESSAGE AS "errorMessage",
+        REQUESTED_BY AS "requestedBy", TO_CHAR(CREATED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "createdAt",
+        TO_CHAR(STARTED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "startedAt", TO_CHAR(FINISHED_AT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "finishedAt"
+    </sql>
+
+    <select id="findRun" resultType="map">
+        SELECT <include refid="runColumns"/> FROM TB_TESTGEN_RUN WHERE GEN_RUN_ID = #{genRunId}
+    </select>
+
+    <select id="selectRuns" resultType="map">
+        SELECT <include refid="runColumns"/> FROM TB_TESTGEN_RUN WHERE PROJECT_CODE = #{projectCode}
+         ORDER BY GEN_RUN_ID DESC OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <select id="countActiveRuns" resultType="int">
+        SELECT COUNT(*) FROM TB_TESTGEN_RUN WHERE STATUS IN ('QUEUED', 'RUNNING')
+    </select>
+
+    <update id="startRun">
+        UPDATE TB_TESTGEN_RUN SET STATUS = 'RUNNING', TOTAL_CNT = #{total}, STARTED_AT = SYSTIMESTAMP WHERE GEN_RUN_ID = #{genRunId}
+    </update>
+
+    <update id="progressRun">
+        UPDATE TB_TESTGEN_RUN SET DONE_CNT = #{done}, FAILED_CNT = #{failed}, CURRENT_UFLOW_ID = #{current,jdbcType=NUMERIC}
+         WHERE GEN_RUN_ID = #{genRunId}
+    </update>
+
+    <update id="finishRun">
+        UPDATE TB_TESTGEN_RUN SET STATUS = #{status}, STATS_JSON = #{statsJson,jdbcType=CLOB},
+               ERROR_MESSAGE = #{error,jdbcType=VARCHAR}, CURRENT_UFLOW_ID = NULL, FINISHED_AT = SYSTIMESTAMP
+         WHERE GEN_RUN_ID = #{genRunId}
+    </update>
+
+    <update id="cancelRun">
+        UPDATE TB_TESTGEN_RUN SET CANCEL_YN = 'Y' WHERE GEN_RUN_ID = #{genRunId} AND STATUS IN ('QUEUED', 'RUNNING')
+    </update>
+
+    <select id="findRunCancel" resultType="string">
+        SELECT CANCEL_YN FROM TB_TESTGEN_RUN WHERE GEN_RUN_ID = #{genRunId}
+    </select>
+
+    <update id="failOrphanRuns">
+        UPDATE TB_TESTGEN_RUN SET STATUS = 'FAILED', ERROR_MESSAGE = '서버 재시작으로 중단', FINISHED_AT = SYSTIMESTAMP
+         WHERE STATUS IN ('QUEUED', 'RUNNING')
+    </update>
+
+    <insert id="insertItem">
+        INSERT INTO TB_TESTGEN_ITEM (GEN_RUN_ID, UFLOW_ID, SCENARIO_ID, STATUS, FACTS_HASH, FACTS_SUMMARY_JSON, AI_OUTPUT_JSON,
+                                     RESULT_SUMMARY_JSON, WARNINGS_JSON, ERROR_MESSAGE)
+        VALUES (#{i.genRunId}, #{i.uflowId}, #{i.scenarioId,jdbcType=VARCHAR}, #{i.status}, #{i.factsHash,jdbcType=CHAR},
+                #{i.factsSummaryJson,jdbcType=CLOB}, #{i.aiOutputJson,jdbcType=CLOB}, #{i.resultSummaryJson,jdbcType=CLOB},
+                #{i.warningsJson,jdbcType=CLOB}, #{i.errorMessage,jdbcType=VARCHAR})
+    </insert>
+
+    <resultMap id="itemRow" type="java.util.LinkedHashMap">
+        <result column="resultSummaryJson" property="resultSummaryJson" javaType="string" jdbcType="CLOB"/>
+        <result column="warningsJson" property="warningsJson" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectItems" resultMap="itemRow">
+        SELECT UFLOW_ID AS "uflowId", SCENARIO_ID AS "scenarioId", STATUS AS "status",
+               JSON_SERIALIZE(RESULT_SUMMARY_JSON RETURNING CLOB) AS "resultSummaryJson",
+               JSON_SERIALIZE(WARNINGS_JSON RETURNING CLOB) AS "warningsJson", ERROR_MESSAGE AS "errorMessage"
+          FROM TB_TESTGEN_ITEM WHERE GEN_RUN_ID = #{genRunId} ORDER BY CREATED_AT, UFLOW_ID
+    </select>
+
+    <select id="selectConfirmedFlows" resultType="map">
+        SELECT u.UFLOW_ID AS "uflowId", u.FLOW_KEY_HASH AS "flowKeyHash", u.VERSION_NO AS "versionNo", u.BASE_FLOW_ID AS "baseFlowId"
+          FROM TB_USER_FLOW u
+         WHERE u.PROJECT_CODE = #{projectCode} AND u.STATUS = 'CONFIRMED'
+        <if test="uflowIds != null and uflowIds.size() > 0">
+            AND u.UFLOW_ID IN <foreach collection="uflowIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        <if test="since != null">AND u.CONFIRMED_AT &gt;= #{since}</if>
+         ORDER BY u.UFLOW_ID
+    </select>
+
+    <!-- ============================================================ cache / column meta / call log -->
+
+    <select id="findCache" resultType="string">
+        SELECT JSON_SERIALIZE(RESPONSE_JSON RETURNING CLOB) FROM TB_TESTGEN_CACHE
+         WHERE CACHE_KEY = #{cacheKey} AND CREATED_AT &gt;= SYSTIMESTAMP - NUMTODSINTERVAL(#{ttlDays}, 'DAY')
+    </select>
+
+    <update id="hitCache">
+        UPDATE TB_TESTGEN_CACHE SET HIT_COUNT = HIT_COUNT + 1, LAST_HIT_AT = SYSTIMESTAMP WHERE CACHE_KEY = #{cacheKey}
+    </update>
+
+    <insert id="insertCache">
+        MERGE INTO TB_TESTGEN_CACHE c USING (SELECT #{cacheKey} AS K FROM DUAL) x ON (c.CACHE_KEY = x.K)
+        WHEN MATCHED THEN UPDATE SET RESPONSE_JSON = #{json,jdbcType=CLOB}, CREATED_AT = SYSTIMESTAMP
+        WHEN NOT MATCHED THEN INSERT (CACHE_KEY, PASS, PROMPT_VER, AI_MODEL, RESPONSE_JSON)
+             VALUES (#{cacheKey}, #{pass}, #{promptVer}, #{model}, #{json,jdbcType=CLOB})
+    </insert>
+
+    <delete id="deleteColumnMeta">
+        DELETE FROM TB_DB_COLUMN_META WHERE PROJECT_CODE = #{projectCode} AND TABLE_NAME = #{tableName}
+    </delete>
+
+    <insert id="insertColumnMeta">
+        INSERT INTO TB_DB_COLUMN_META (PROJECT_CODE, OWNER_NAME, TABLE_NAME, COLUMN_NAME, COLUMN_ID, DATA_TYPE, DATA_LENGTH,
+                                       NULLABLE, PK_POSITION, COMMENTS, LOADED_BY)
+        VALUES (#{projectCode}, #{c.ownerName}, #{c.tableName}, #{c.columnName}, #{c.columnId,jdbcType=NUMERIC},
+                #{c.dataType,jdbcType=VARCHAR}, #{c.dataLength,jdbcType=NUMERIC}, #{c.nullable,jdbcType=CHAR},
+                #{c.pkPosition,jdbcType=NUMERIC}, #{c.comments,jdbcType=VARCHAR}, #{user})
+    </insert>
+
+    <insert id="insertAiCallLog">
+        INSERT INTO TB_AI_CALL_LOG (RUN_ID, FLOW_ID, METHOD_ID, PASS_NO, ATTEMPT, ENGINE, AI_MODEL, AI_PROMPT_VER, PROMPT_TOKENS,
+                                    COMPLETION_TOKENS, LATENCY_MS, RESULT, ERROR_CODE, ERROR_DETAIL)
+        VALUES (#{l.runId}, #{l.flowId,jdbcType=NUMERIC}, NULL, #{l.passNo}, #{l.attempt}, #{l.engine}, #{l.model}, #{l.promptVer},
+                #{l.promptTokens,jdbcType=NUMERIC}, #{l.completionTokens,jdbcType=NUMERIC}, #{l.latencyMs,jdbcType=NUMERIC},
+                #{l.result}, #{l.errorCode,jdbcType=VARCHAR}, #{l.errorDetail,jdbcType=VARCHAR})
+    </insert>
+
+    <select id="dbNow" resultType="java.time.LocalDateTime">
+        SELECT CAST(SYSTIMESTAMP AS TIMESTAMP) FROM DUAL
+    </select>
+</mapper>

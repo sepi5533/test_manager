@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ai_desc", "biz_term", "verify_point", "verify_reason", "verify_note", "evidence", "confidence"],
+  "properties": {
+    "ai_desc": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "biz_term": { "type": "string", "maxLength": 50 },
+    "verify_point": { "type": "string", "enum": ["Y", "N"] },
+    "verify_reason": { "type": "string", "enum": ["DB_WRITE", "EXT_IF", "STATE_CHANGE", "READ_ONLY", "UTIL", "UNKNOWN"] },
+    "verify_note": { "type": "string", "maxLength": 200 },
+    "evidence": { "type": "array", "minItems": 1, "maxItems": 10,
+                  "items": { "type": "string", "pattern": "^[MPCSTRU][0-9]+$" } },
+    "confidence": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "vscjava.vscode-java-pack",
+    "vmware.vscode-boot-dev-pack",
+    "ms-vscode-remote.remote-wsl",
+    "ms-azuretools.vscode-docker",
+    "oracle.oracledevtools",
+    "ritwickdey.liveserver",
+    "editorconfig.editorconfig"
+  ]
+}

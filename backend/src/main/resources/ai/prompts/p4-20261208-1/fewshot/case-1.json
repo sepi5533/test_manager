@@ -1,0 +1,38 @@
+{
+  "input": {
+    "scenario": { "name": "휴일 등록", "desc": "휴일관리 화면에서 휴일을 등록한다.", "channel": "UI", "maxCases": 8 },
+    "phases": [ { "id": "H1", "name": "휴일 등록" } ],
+    "steps": [
+      { "id": "S1", "label": "휴일 등록 요청 접수", "type": "CONTROLLER" },
+      { "id": "S3", "label": "휴일 정보 검증", "type": "VALIDATOR" },
+      { "id": "S5", "label": "휴일 저장", "type": "MAPPER", "sql": "INSERT", "tables": ["TB_RESTDE"], "verify": true }
+    ],
+    "params": [
+      { "id": "P1", "path": "restdeDe", "type": "string", "required": true, "maxLength": 8, "label": "휴일일자" },
+      { "id": "P2", "path": "restdeNm", "type": "string", "maxLength": 50, "label": "휴일명" },
+      { "id": "P3", "path": "restdeSeCode", "type": "string", "label": "휴일구분" }
+    ],
+    "branches": [ { "id": "B1", "kind": "DYN_SQL", "param": "restdeSeCode", "op": "=", "value": "02", "text": "<if test=\"restdeSeCode == '02'\">" } ],
+    "candidates": [
+      { "id": "C1", "type": "NORMAL", "name": "휴일 등록 정상 처리", "expected": "REFLECTED", "evidence": ["C1", "S5"] },
+      { "id": "C2", "type": "EXCEPTION", "name": "휴일일자 누락 시 오류", "expected": "NOT_REFLECTED", "evidence": ["C2", "P1", "S5"] }
+    ]
+  },
+  "output": {
+    "scenarioDesc": "휴일관리 화면에서 휴일일자·휴일명·구분을 입력해 저장하면 휴일 정보(TB_RESTDE)가 생성된다.",
+    "cases": [
+      { "candidate": "C1", "type": "NORMAL", "name": "공휴일 정상 등록",
+        "purpose": "필수 항목을 모두 입력해 저장하면 휴일이 1건 등록되는지 확인",
+        "precondition": "같은 휴일일자의 기존 휴일 없음", "verifyMethod": "[DB] TB_RESTDE 1건 생성·입력값 일치, [화면] 등록 완료 메시지",
+        "targetSteps": ["S5"], "branch": null, "expected": "REFLECTED", "evidence": ["C1", "S5"] },
+      { "candidate": null, "type": "ALTERNATE", "name": "대체공휴일 등록",
+        "purpose": "휴일구분 02(대체공휴일)로 저장되는지 확인", "precondition": null,
+        "verifyMethod": "[DB] TB_RESTDE.RESTDE_SE_CODE = '02'", "targetSteps": ["S5"],
+        "branch": { "param": "P3", "op": "=", "value": "02" }, "expected": "REFLECTED", "evidence": ["B1", "P3", "S5"] },
+      { "candidate": "C2", "type": "EXCEPTION", "name": "휴일일자 누락 시 오류",
+        "purpose": "휴일일자 없이 저장하면 오류 메시지가 표시되고 저장되지 않는지 확인", "precondition": null,
+        "verifyMethod": "[화면] 필수 입력 오류, [DB] TB_RESTDE 미생성", "targetSteps": ["S3", "S5"],
+        "branch": null, "expected": "NOT_REFLECTED", "evidence": ["C2", "P1", "S5"] }
+    ]
+  }
+}

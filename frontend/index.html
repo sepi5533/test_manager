@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Test Manager</title>
+  <link rel="stylesheet" href="css/common.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title"><a href="index.html">Test Manager</a></h1>
+    <nav class="app-nav" aria-label="주 메뉴">
+      <a href="pages/system.html">시스템 관리</a>
+      <a href="pages/workbench.html">작업 지시</a>
+      <a href="pages/flows.html">프로세스 편집</a>
+      <a href="pages/scenario.html">시나리오 관리</a>
+      <a href="pages/result.html">테스트 실행·결과</a>
+      <a href="pages/defect.html">결함 관리</a>
+      <a href="pages/testdata.html">테스트 데이터 관리</a>
+    </nav>
+  </header>
+
+  <main class="app-main">
+    <section class="card">
+      <h2>환경 상태</h2>
+      <dl class="status-list">
+        <dt>Backend</dt><dd id="status-api" data-testid="status-api">확인 중…</dd>
+        <dt>Oracle DB</dt><dd id="status-db" data-testid="status-db">확인 중…</dd>
+      </dl>
+      <button type="button" id="btn-refresh" data-testid="btn-refresh">다시 확인</button>
+    </section>
+
+    <section class="card settings-card" id="settings-ai" data-testid="settings-ai">
+      <h2>테스트 케이스 생성 AI</h2>
+      <p class="muted">테스트 케이스 생성 창에서 'AI 사용'을 고르면 여기서 정한 AI를 씁니다. 저장하면 백엔드를 다시 기동하지 않아도 바로 적용됩니다.</p>
+      <div class="set-choice" role="radiogroup" aria-label="사용할 AI">
+        <label class="set-option">
+          <input type="radio" name="ai-provider" value="LOCAL" data-testid="set-ai-local">
+          <span><strong>내부 LLM</strong> <span class="muted">LM Studio · Ollama · vLLM (사내 PC·서버, 소스가 밖으로 나가지 않음)</span></span>
+        </label>
+        <label class="set-option">
+          <input type="radio" name="ai-provider" value="CLAUDE" data-testid="set-ai-claude">
+          <span><strong>외부 AI (Claude)</strong> <span class="muted">Anthropic API · 인터넷 연결과 API 키 필요, 사용량만큼 과금</span></span>
+        </label>
+      </div>
+
+      <fieldset class="set-group" id="set-local">
+        <legend>내부 LLM</legend>
+        <div class="set-grid">
+          <label for="set-engine">엔진</label>
+          <select id="set-engine" data-testid="set-engine">
+            <option value="openai">LM Studio · vLLM (OpenAI 호환)</option>
+            <option value="ollama">Ollama</option>
+          </select>
+          <label for="set-base-url">주소</label>
+          <div><input id="set-base-url" data-testid="set-base-url" placeholder="http://localhost:1234">
+            <span class="set-hint">LM Studio 기본 http://localhost:1234 · Ollama 기본 http://localhost:11434</span></div>
+          <label for="set-fast-model">빠른 모델</label>
+          <div><input id="set-fast-model" data-testid="set-fast-model" list="set-model-list">
+            <span class="set-hint">테스트 데이터 생성(T2)에 사용</span></div>
+          <label for="set-quality-model">품질 모델</label>
+          <div><input id="set-quality-model" data-testid="set-quality-model" list="set-model-list">
+            <span class="set-hint">TC 생성(T1)·검증 SQL(T3)에 사용. 8GB GPU에서는 빠른 모델과 같은 7B 모델 권장</span></div>
+          <label for="set-allowed-hosts">허용 호스트</label>
+          <div><input id="set-allowed-hosts" data-testid="set-allowed-hosts" placeholder="localhost,127.0.0.1">
+            <span class="set-hint">주소의 호스트가 이 목록에 있어야 호출합니다 (쉼표로 구분)</span></div>
+        </div>
+        <datalist id="set-model-list"></datalist>
+        <p class="set-hint" id="set-local-models" data-testid="set-local-models" aria-live="polite"></p>
+        <p class="set-hint">분석 RUN의 AI 단계(켜져 있을 때)도 이 내부 LLM 설정을 씁니다.</p>
+      </fieldset>
+
+      <fieldset class="set-group" id="set-claude">
+        <legend>외부 AI (Claude)</legend>
+        <div class="set-grid">
+          <label for="set-claude-key">API 키</label>
+          <div><input id="set-claude-key" type="password" autocomplete="off" data-testid="set-claude-key">
+            <span class="set-hint" id="set-claude-key-state"></span>
+            <label class="set-inline"><input type="checkbox" id="set-claude-key-clear"> 저장된 키 지우기</label></div>
+          <label for="set-claude-model">모델</label>
+          <div><input id="set-claude-model" data-testid="set-claude-model" list="set-claude-models" placeholder="claude-opus-5-5">
+            <datalist id="set-claude-models">
+              <option value="claude-opus-5-5">
+              <option value="claude-sonnet-5-5">
+              <option value="claude-haiku-5-5">
+            </datalist>
+            <span class="set-hint">기본 claude-opus-5-5. 생성 단계(T1·T2·T3) 모두 이 모델을 씁니다</span></div>
+          <label for="set-claude-effort">추론 강도</label>
+          <div><select id="set-claude-effort" data-testid="set-claude-effort">
+              <option value="low">low (빠르고 저렴)</option>
+              <option value="medium">medium (기본)</option>
+              <option value="high">high (꼼꼼, 느리고 비쌈)</option>
+            </select></div>
+        </div>
+        <div class="set-warn">
+          외부 AI를 쓰면 확정 흐름의 단계·SQL·파라미터 등 생성에 필요한 사실이 Anthropic으로 전송됩니다 (비밀번호·주민번호 등은 기존 마스킹 규칙을 거칩니다).
+          <label class="set-inline"><input type="checkbox" id="set-claude-consent" data-testid="set-claude-consent"> 외부 전송에 동의합니다</label>
+        </div>
+      </fieldset>
+
+      <div class="set-actions">
+        <button type="button" id="set-ai-test" class="btn-sec" data-testid="set-ai-test">연결 확인</button>
+        <button type="button" id="set-ai-save" data-testid="set-ai-save">저장</button>
+        <button type="button" id="set-ai-reset" class="btn-link" data-testid="set-ai-reset">저장값 지우기</button>
+      </div>
+      <div id="set-ai-result" class="set-result" data-testid="set-ai-result" aria-live="polite"></div>
+    </section>
+
+    <section class="card settings-card" id="settings-target-db" data-testid="settings-target-db">
+      <h2>대상 DB (테스트 결과 확인 SQL)</h2>
+      <p class="muted">작업 지시 › 결과 확인 SQL과 메뉴 쿼리 가져오기가 조회하는 대상 시스템 DB입니다. 조회(SELECT)만 읽기 전용으로 실행하므로 읽기 전용 계정을 권장합니다.</p>
+      <div class="set-grid">
+        <label for="set-tdb-enabled">사용</label>
+        <label class="set-inline"><input type="checkbox" id="set-tdb-enabled" data-testid="set-tdb-enabled"> 대상 DB 조회 사용</label>
+        <label for="set-tdb-url">JDBC URL</label>
+        <div><input id="set-tdb-url" data-testid="set-tdb-url" placeholder="jdbc:oracle:thin:@//호스트:1521/서비스명">
+          <span class="set-hint">Oracle 예: jdbc:oracle:thin:@//10.0.0.10:1521/ORCLPDB1</span></div>
+        <label for="set-tdb-user">사용자</label>
+        <input id="set-tdb-user" data-testid="set-tdb-user" autocomplete="off">
+        <label for="set-tdb-password">비밀번호</label>
+        <div><input id="set-tdb-password" type="password" autocomplete="new-password" data-testid="set-tdb-password">
+          <span class="set-hint" id="set-tdb-password-state"></span>
+          <label class="set-inline"><input type="checkbox" id="set-tdb-password-clear"> 저장된 비밀번호 지우기</label></div>
+        <label for="set-tdb-timeout">조회 시간 제한(초)</label>
+        <input id="set-tdb-timeout" type="number" min="1" max="600" data-testid="set-tdb-timeout">
+        <label for="set-tdb-max-rows">최대 행 수</label>
+        <input id="set-tdb-max-rows" type="number" min="1" max="10000" data-testid="set-tdb-max-rows">
+      </div>
+      <div class="set-actions">
+        <button type="button" id="set-tdb-test" class="btn-sec" data-testid="set-tdb-test">연결 확인</button>
+        <button type="button" id="set-tdb-save" data-testid="set-tdb-save">저장</button>
+        <button type="button" id="set-tdb-reset" class="btn-link" data-testid="set-tdb-reset">저장값 지우기</button>
+      </div>
+      <div id="set-tdb-result" class="set-result" data-testid="set-tdb-result" aria-live="polite"></div>
+    </section>
+
+    <section class="card settings-card" id="settings-test-env" aria-labelledby="set-env-title">
+      <h2 id="set-env-title">테스트 실행 환경 (테스트 대상 서버)</h2>
+      <p class="muted">테스트를 실행할 대상 시스템 서버(예: cpms 로컬 http://localhost:8090)를 프로젝트별로 등록합니다.
+        운영(PROD) 서버와 Test Manager 자신의 주소는 등록할 수 없습니다. 테스트 전에 대상 서버를 먼저 기동하고 [연결 점검]으로 확인하세요.</p>
+      <div class="set-grid">
+        <label for="set-env-project">프로젝트</label>
+        <div class="set-row"><select id="set-env-project" data-testid="set-env-project"></select>
+          <button type="button" id="set-env-new" class="btn-sec" data-testid="set-env-new">새 환경</button>
+          <button type="button" id="set-env-pw" class="btn-sec" data-testid="set-env-pw" title="화면 연결 TC를 실제 브라우저로 실행하는 실행기(runner/) 설치 상태를 점검합니다">브라우저 실행기 점검</button></div>
+      </div>
+      <div id="set-env-list" class="env-list" data-testid="set-env-list"></div>
+
+      <form id="set-env-form" class="env-form" autocomplete="off" hidden>
+        <h3 id="set-env-form-title">새 환경</h3>
+        <div class="set-grid">
+          <label for="set-env-name">환경 이름</label>
+          <input id="set-env-name" data-testid="set-env-name" maxlength="100" placeholder="예: cpms 로컬">
+          <label for="set-env-kind">환경 구분</label>
+          <select id="set-env-kind" data-testid="set-env-kind">
+            <option value="DEV">DEV (개발·로컬)</option><option value="TEST">TEST (테스트)</option><option value="STAGE">STAGE (검증)</option>
+          </select>
+          <label for="set-env-base-url">기준 주소</label>
+          <div><input id="set-env-base-url" data-testid="set-env-base-url" placeholder="http://localhost:8090">
+            <span class="set-hint" id="set-env-blocked"></span></div>
+          <label for="set-env-health">점검 경로</label>
+          <div><input id="set-env-health" data-testid="set-env-health" placeholder="/login.do">
+            <span class="set-hint">연결 점검 때 GET 요청할 경로 (비우면 /)</span></div>
+          <label for="set-env-hosts">허용 호스트</label>
+          <div><input id="set-env-hosts" data-testid="set-env-hosts" placeholder="비우면 기준 주소 호스트만">
+            <span class="set-hint">실행 엔진이 요청을 보낼 수 있는 호스트 (쉼표 구분). 목록 밖 주소로는 요청하지 않습니다.</span></div>
+
+          <label for="set-env-auth-kind">로그인 방식</label>
+          <select id="set-env-auth-kind" data-testid="set-env-auth-kind">
+            <option value="NONE">없음</option><option value="FORM">로그인 화면 (ID·비밀번호 POST)</option>
+            <option value="COOKIE">쿠키 값</option><option value="HEADER">요청 헤더 (토큰)</option>
+          </select>
+        </div>
+        <fieldset id="set-env-auth-form" class="env-sub">
+          <legend>로그인 화면</legend>
+          <div class="set-grid">
+            <label for="set-env-login-url">로그인 주소</label>
+            <input id="set-env-login-url" data-testid="set-env-login-url" placeholder="/loginProc.do">
+            <label for="set-env-id-field">ID 필드 이름</label>
+            <input id="set-env-id-field" placeholder="userId">
+            <label for="set-env-pw-field">비밀번호 필드 이름</label>
+            <input id="set-env-pw-field" placeholder="password">
+            <label for="set-env-login-id">테스트 계정 ID</label>
+            <input id="set-env-login-id" data-testid="set-env-login-id">
+            <label for="set-env-login-pw">테스트 계정 비밀번호</label>
+            <div><input id="set-env-login-pw" type="password" autocomplete="new-password" data-testid="set-env-login-pw">
+              <span class="set-hint" id="set-env-login-pw-state"></span>
+              <label class="set-inline"><input type="checkbox" id="set-env-login-pw-clear"> 저장된 비밀번호 지우기</label></div>
+            <label for="set-env-pw-transform">비밀번호 변환</label>
+            <div><select id="set-env-pw-transform" data-testid="set-env-pw-transform">
+                <option value="NONE">변환 없음 (입력값 그대로 전송)</option>
+                <option value="SHA256_ID_B64">SHA-256(ID+비밀번호) → hex → Base64</option>
+                <option value="SHA256_ID_HEX">SHA-256(ID+비밀번호) → hex</option>
+                <option value="SHA256_B64">SHA-256(비밀번호) → hex → Base64</option>
+                <option value="SHA256_HEX">SHA-256(비밀번호) → hex</option>
+              </select>
+              <span class="set-hint">로그인 화면이 전송 전에 비밀번호를 암호화하면 같은 방식을 고르세요 (cpms: SHA-256(ID+비밀번호) → Base64)</span></div>
+          </div>
+        </fieldset>
+        <fieldset id="set-env-auth-value" class="env-sub">
+          <legend>인증 값</legend>
+          <div class="set-grid">
+            <label for="set-env-header-name" id="set-env-header-name-label">이름</label>
+            <input id="set-env-header-name" placeholder="Authorization / JSESSIONID">
+            <label for="set-env-auth-secret">값</label>
+            <div><input id="set-env-auth-secret" type="password" autocomplete="new-password">
+              <span class="set-hint" id="set-env-auth-secret-state"></span>
+              <label class="set-inline"><input type="checkbox" id="set-env-auth-secret-clear"> 저장된 값 지우기</label></div>
+          </div>
+        </fieldset>
+        <div class="set-grid">
+          <label for="set-env-success">로그인 성공 문구</label>
+          <div><input id="set-env-success" placeholder="예: main.do 또는 로그아웃">
+            <span class="set-hint">응답 본문 또는 이동 주소(Location)에 있으면 성공으로 봅니다</span></div>
+          <label for="set-env-fail">로그인 실패 문구</label>
+          <input id="set-env-fail" placeholder="예: 비밀번호가 일치하지">
+
+          <label for="set-env-db-mode">검증 DB</label>
+          <select id="set-env-db-mode" data-testid="set-env-db-mode">
+            <option value="GLOBAL">홈 화면 '대상 DB' 설정 사용</option>
+            <option value="OWN">이 환경 전용 DB</option>
+            <option value="NONE">사용 안 함 (DB 검증은 수동)</option>
+          </select>
+        </div>
+        <fieldset id="set-env-db-own" class="env-sub">
+          <legend>전용 검증 DB</legend>
+          <div class="set-grid">
+            <label for="set-env-db-url">JDBC URL</label>
+            <input id="set-env-db-url" placeholder="jdbc:oracle:thin:@//호스트:1521/서비스명">
+            <label for="set-env-db-user">사용자</label>
+            <input id="set-env-db-user">
+            <label for="set-env-db-pw">비밀번호</label>
+            <div><input id="set-env-db-pw" type="password" autocomplete="new-password">
+              <span class="set-hint" id="set-env-db-pw-state"></span>
+              <label class="set-inline"><input type="checkbox" id="set-env-db-pw-clear"> 저장된 비밀번호 지우기</label></div>
+          </div>
+        </fieldset>
+        <div class="set-grid">
+          <label for="set-env-schema">기본 스키마</label>
+          <div><input id="set-env-schema" data-testid="set-env-schema" placeholder="예: LCS">
+            <span class="set-hint">검증 SQL에 스키마가 없을 때 사용할 스키마 (ALTER SESSION SET CURRENT_SCHEMA)</span></div>
+          <label for="set-env-errors">오류 판정 문구</label>
+          <div><textarea id="set-env-errors" rows="2" placeholder="한 줄에 하나 (예: Exception, 시스템 오류)"></textarea>
+            <span class="set-hint">HTTP 200이어도 응답 본문에 있으면 실패로 판정합니다</span></div>
+          <label for="set-env-vars">환경 변수</label>
+          <div><textarea id="set-env-vars" rows="2" placeholder='{"compCd":"1000"}'></textarea>
+            <span class="set-hint">테스트 데이터의 ${이름} 을 바꿀 값 (JSON 객체)</span></div>
+          <label for="set-env-parallel">동시 실행 수</label>
+          <input id="set-env-parallel" type="number" min="1" max="8" value="1">
+          <label for="set-env-timeout">요청 시간 제한(초)</label>
+          <input id="set-env-timeout" type="number" min="1" max="600" value="30">
+          <label for="set-env-cleanup">데이터 정리</label>
+          <select id="set-env-cleanup">
+            <option value="L1">L1 — 생성 데이터 식별자 기록·태그 (기본)</option>
+            <option value="L2">L2 — 역방향 SQL로 정리</option>
+            <option value="L3">L3 — 스냅샷 복원 (전용 DB)</option>
+          </select>
+          <label for="set-env-desc">설명</label>
+          <textarea id="set-env-desc" rows="2"></textarea>
+          <label>운영 아님 확인</label>
+          <label class="set-inline"><input type="checkbox" id="set-env-not-prod" data-testid="set-env-not-prod">
+            이 주소는 운영(PROD) 서버가 아니며 테스트 데이터가 생겨도 됩니다</label>
+        </div>
+        <div class="set-actions">
+          <button type="button" id="set-env-save" data-testid="set-env-save">저장</button>
+          <button type="button" id="set-env-check" class="btn-sec" data-testid="set-env-check">연결 점검</button>
+          <button type="button" id="set-env-cancel" class="btn-link">닫기</button>
+          <button type="button" id="set-env-delete" class="btn-link env-del" data-testid="set-env-delete">삭제</button>
+        </div>
+      </form>
+      <div id="set-env-result" class="set-result" data-testid="set-env-result" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer class="app-footer">Test Manager</footer>
+
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/testenv.js"></script>
+</body>
+</html>

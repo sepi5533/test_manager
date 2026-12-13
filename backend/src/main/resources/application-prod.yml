@@ -1,0 +1,11 @@
+# Production / closed network: DB_URL, DB_USERNAME, DB_PASSWORD must be supplied as env vars.
+spring:
+  devtools:
+    add-properties: false
+
+logging:
+  level:
+    root: INFO
+    com.testmanager: INFO
+  file:
+    name: ${LOG_FILE:logs/test-manager.log}

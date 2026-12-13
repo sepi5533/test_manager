@@ -1,0 +1,43 @@
+{
+  "_comment": "Values application.yml / AnalyzerProperties held for every system before system_info_manager phase 2 (cpms-only values). SettingsBootstrap copies them once, as system rules, to the systems that already had frontend RUNs, so their analysis results stay the same (design 5.9).",
+  "charset": "MS949",
+  "rules": [
+    {
+      "key": "frontend.common-paths",
+      "mergeMode": "APPEND",
+      "value": ["cocm/**"],
+      "memo": "2차 이전: application.yml 전역값 (cpms 공통 화면 폴더)"
+    },
+    {
+      "key": "frontend.common-controllers",
+      "mergeMode": "REPLACE",
+      "value": {"FileController": "첨부파일", "SanctnController": "결재", "FindController": "사용자/부서 찾기"},
+      "memo": "2차 이전: AnalyzerProperties 전역 기본값 (cpms 공통 컨트롤러)"
+    },
+    {
+      "key": "frontend.jsp.view-conventions",
+      "mergeMode": "APPEND",
+      "value": [
+        {
+          "base-class": "GenericController",
+          "method": "viewMapper",
+          "vars": {"path": "{classPath}", "pathBase": "", "suffix": "{voName}"},
+          "ctor-args": {"path": 2, "pathBase": 2, "suffix": 3},
+          "views": {
+            "LIST": "tilessub{path}/{suffix}List",
+            "VIEW": "tilessub{path}/{suffix}View",
+            "REGIST": "tilessub{path}/{suffix}Regist",
+            "EXCEL_JSP": "{pathBase}/{suffix}Excel",
+            "LIST_REDIRECT": "redirect:{classPath}/list.do",
+            "LIST_ALL_REDIRECT": "redirect:{classPath}/listAll.do",
+            "VIEW_REDIRECT": "redirect:{classPath}/view.do",
+            "REGIST_REDIRECT": "redirect:{classPath}/regist.do",
+            "MODIFY_REDIRECT": "redirect:{classPath}/modify.do",
+            "*": "tilessub{path}/{arg}"
+          }
+        }
+      ],
+      "memo": "2차 이전: application.yml 전역값 (전자정부 GenericController.viewMapper 뷰 이름 규칙)"
+    }
+  ]
+}

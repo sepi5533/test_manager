@@ -1,0 +1,11 @@
+{
+  "version": "p2-20261208-1",
+  "description": "2단계 코드분석 에이전트 프롬프트 v1 (Pass 1 메서드 주석, Pass 2 흐름 구조화)",
+  "temperature": 0,
+  "retryTemperature": 0.2,
+  "files": ["system.md", "method.user.md", "flow.user.md", "method.schema.json", "flow.schema.json"],
+  "fewshot": {
+    "method": ["fewshot/method-1.json"],
+    "flow": ["fewshot/flow-1.json"]
+  }
+}

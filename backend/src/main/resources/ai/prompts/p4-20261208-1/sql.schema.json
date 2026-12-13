@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["table", "sql", "binds", "expected", "evidence"],
+  "properties": {
+    "table": { "type": "string", "maxLength": 128 },
+    "sql": { "type": "string", "maxLength": 4000 },
+    "binds": { "type": "object" },
+    "expected": { "type": "object" },
+    "expectedText": { "type": "string", "maxLength": 1000 },
+    "evidence": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+  }
+}

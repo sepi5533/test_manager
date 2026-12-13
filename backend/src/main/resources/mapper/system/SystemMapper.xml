@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.testmanager.system.SystemMapper">
+
+    <resultMap id="dbStatus" type="com.testmanager.system.DbStatus">
+        <constructor>
+            <arg column="DB_TIME" javaType="java.time.LocalDateTime"/>
+            <arg column="CURRENT_USER" javaType="java.lang.String"/>
+            <arg column="CON_NAME" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectDbStatus" resultMap="dbStatus">
+        SELECT CAST(SYSTIMESTAMP AS TIMESTAMP)        AS DB_TIME,
+               SYS_CONTEXT('USERENV', 'CURRENT_USER') AS CURRENT_USER,
+               SYS_CONTEXT('USERENV', 'CON_NAME')     AS CON_NAME
+          FROM DUAL
+    </select>
+</mapper>

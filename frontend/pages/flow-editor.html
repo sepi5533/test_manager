@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>프로세스 편집기 - Test Manager</title>
+  <link rel="stylesheet" href="../vendor/tabulator/tabulator_simple.min.css">
+  <link rel="stylesheet" href="../css/common.css">
+  <link rel="stylesheet" href="../css/flow-editor.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title"><a href="../index.html">Test Manager</a></h1>
+    <nav class="app-nav" aria-label="주 메뉴">
+      <a href="system.html">시스템 관리</a>
+      <a href="workbench.html">작업 지시</a>
+      <a href="flows.html" class="active">프로세스 편집</a>
+      <a href="scenario.html">시나리오 관리</a>
+      <a href="result.html">테스트 실행·결과</a>
+      <a href="defect.html">결함 관리</a>
+      <a href="testdata.html">테스트 데이터 관리</a>
+    </nav>
+  </header>
+
+  <main class="app-main wide" data-page="flow-editor">
+    <div class="uf-head" data-testid="uf-head">
+      <a href="flows.html" class="btn-sec btn-sm" style="border:1px solid var(--primary);border-radius:6px;padding:0.2rem 0.6rem;color:var(--primary)" data-testid="uf-head-back">← 목록</a>
+      <h2 id="uf-flow-id" data-testid="uf-head-id">#</h2>
+      <span class="entry" id="uf-entry" data-testid="uf-head-entry"></span>
+      <h2 id="uf-title" data-testid="uf-head-title"></h2>
+      <span id="uf-badges" data-testid="uf-head-badges"></span>
+      <span class="spacer"></span>
+      <span id="uf-lock" class="muted" data-testid="uf-head-lock"></span>
+      <a id="uf-versions-link" href="#" class="muted" data-testid="uf-head-versions">버전 이력</a>
+      <button type="button" class="btn-sec btn-sm" id="uf-reannotate" title="이 흐름만 Test Manager 설정의 AI로 다시 해석 (화면 분석 결과 포함)" data-testid="uf-head-reannotate">AI 재해석</button>
+      <button type="button" class="btn-sec btn-sm" id="uf-help" data-testid="uf-head-help">판단 가이드</button>
+    </div>
+    <p class="uf-summary" id="uf-summary" data-testid="uf-head-summary"></p>
+    <div id="uf-banners"></div>
+
+    <div class="toolbar" data-testid="uf-toolbar">
+      <span class="edit-only">
+        <button type="button" class="btn-sec btn-sm" id="t-undo" title="Ctrl+Z" data-testid="uf-toolbar-undo">실행취소</button>
+        <button type="button" class="btn-sec btn-sm" id="t-redo" title="Ctrl+Y" data-testid="uf-toolbar-redo">다시실행</button>
+      </span>
+      <span class="sep edit-only"></span>
+      <span class="edit-only">
+        <button type="button" class="btn-sec btn-sm" id="t-exclude" title="Delete" data-testid="uf-toolbar-exclude">제외</button>
+        <button type="button" class="btn-sec btn-sm" id="t-exclude-tree" data-testid="uf-toolbar-exclude-tree">하위까지 제외</button>
+      </span>
+      <label><input type="checkbox" id="t-show-excluded" data-testid="uf-toolbar-show-excluded"> 제외 행 보기</label>
+      <span class="sep edit-only"></span>
+      <span class="edit-only">
+        <button type="button" class="btn-sec btn-sm" id="t-phase" data-testid="uf-toolbar-phase">구간 지정</button>
+        <button type="button" class="btn-sec btn-sm" id="t-phases" data-testid="uf-toolbar-phases">구간 관리</button>
+        <button type="button" class="btn-sec btn-sm" id="t-accept" data-testid="uf-toolbar-accept">제안 수락</button>
+        <button type="button" class="btn-sec btn-sm" id="t-header" data-testid="uf-toolbar-header">제목/요약 편집</button>
+      </span>
+      <span class="sep"></span>
+      <span class="edit-only">
+        <button type="button" class="btn-sm" id="t-save" title="Ctrl+S" data-testid="uf-toolbar-save">임시저장</button>
+        <button type="button" class="btn-sec btn-sm" id="t-validate" data-testid="uf-toolbar-validate">검증</button>
+        <button type="button" class="btn-sm" id="t-confirm" data-testid="uf-toolbar-confirm">확정</button>
+        <button type="button" class="btn-sec btn-sm btn-danger" id="t-discard" style="color:#fff" data-testid="uf-toolbar-discard">임시저장본 폐기</button>
+      </span>
+      <span class="view-only">
+        <button type="button" class="btn-sm" id="t-edit" data-testid="uf-toolbar-edit">수정</button>
+        <button type="button" class="btn-sm" id="t-rebase" data-testid="uf-toolbar-rebase">재기준화</button>
+        <button type="button" class="btn-sec btn-sm" id="t-diff" data-testid="uf-toolbar-diff">차이 보기</button>
+      </span>
+      <label>열 <select id="t-columns" data-testid="uf-toolbar-columns">
+        <option value="">선택…</option><option value="className">클래스.메서드</option><option value="ruleVerify">규칙</option>
+        <option value="stepType">유형</option><option value="sqlType">SQL·테이블</option></select></label>
+      <span class="uf-status" id="uf-status" data-testid="uf-toolbar-status"></span>
+    </div>
+
+    <div class="uf-split" id="uf-split">
+      <div class="uf-pane uf-pane-grid" id="uf-pane-grid">
+        <div id="uf-grid" data-testid="uf-grid"></div>
+      </div>
+      <div class="uf-gutter" id="uf-gutter" title="끌어서 비율 조정"></div>
+      <div class="uf-pane uf-pane-diagram">
+        <div class="uf-diagram-bar">
+          <span class="tabs" id="uf-parts"></span>
+          <label class="muted" style="font-size:0.82rem">깊이 <select id="d-depth" data-testid="uf-diagram-depth">
+            <option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option><option value="99">전체</option></select></label>
+          <label class="muted" style="font-size:0.82rem">구간 <select id="d-phase" data-testid="uf-diagram-phase"><option value="">전체</option></select></label>
+          <span style="flex:1"></span>
+          <button type="button" class="btn-sec btn-sm" id="d-zoom-in" data-testid="uf-diagram-zoom-in">+</button>
+          <button type="button" class="btn-sec btn-sm" id="d-zoom-out" data-testid="uf-diagram-zoom-out">-</button>
+          <button type="button" class="btn-sec btn-sm" id="d-fit" data-testid="uf-diagram-fit">맞춤</button>
+          <button type="button" class="btn-sec btn-sm" id="d-svg" data-testid="uf-diagram-svg">SVG</button>
+          <button type="button" class="btn-sec btn-sm" id="d-copy" data-testid="uf-diagram-copy">스크립트 복사</button>
+        </div>
+        <div class="uf-diagram-error hidden" id="uf-diagram-error" data-testid="uf-diagram-error"></div>
+        <div class="uf-diagram-view" id="uf-diagram" data-testid="uf-diagram"></div>
+      </div>
+    </div>
+    <div class="uf-gutter-h" id="uf-gutter-h" title="끌어서 높이 조정"></div>
+    <section class="uf-detail" id="uf-detail" data-testid="uf-detail">
+      <div class="tabs">
+        <strong id="uf-detail-title" style="font-size:0.85rem;margin-right:0.5rem">단계 상세</strong>
+        <button type="button" data-tab="basic" class="on" data-testid="uf-detail-tab-basic">기본</button>
+        <button type="button" data-tab="source" data-testid="uf-detail-tab-source">소스</button>
+        <button type="button" data-tab="sql" data-testid="uf-detail-tab-sql">SQL</button>
+        <button type="button" data-tab="ai" data-testid="uf-detail-tab-ai">AI 근거</button>
+        <button type="button" data-tab="rule" data-testid="uf-detail-tab-rule">규칙 근거</button>
+        <button type="button" data-tab="changes" data-testid="uf-detail-tab-changes">변경 내역</button>
+      </div>
+      <div class="body" id="uf-detail-body"><span class="muted">행을 선택하세요</span></div>
+    </section>
+  </main>
+
+  <dialog class="uf-dialog" id="dlg" data-testid="uf-dialog">
+    <form method="dialog" id="dlg-form">
+      <h3 id="dlg-title"></h3>
+      <div id="dlg-body"></div>
+      <div class="actions" id="dlg-actions"></div>
+    </form>
+  </dialog>
+
+  <script src="../vendor/tabulator/tabulator.min.js"></script>
+  <script src="../vendor/mermaid/mermaid.min.js"></script>
+  <script src="../js/api.js"></script>
+  <script src="../js/mermaid-render.js"></script>
+  <script src="../js/flow-model.js"></script>
+  <script src="../js/flow-grid.js"></script>
+  <script src="../js/flow-diagram.js"></script>
+  <script src="../js/flow-editor.js"></script>
+</body>
+</html>

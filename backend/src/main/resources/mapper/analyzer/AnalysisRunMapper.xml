@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.testmanager.analyzer.persist.AnalysisRunMapper">
+
+    <sql id="runColumns">
+        RUN_ID, PROJECT_CODE, BRANCH, VCS_TYPE, REPO_URL, SOURCE_PATH, REQUESTED_REVISION, COMMIT_ID,
+        BASE_RUN_ID, TRIGGER_TYPE, STATUS, CURRENT_STAGE, FAILED_STAGE, ERROR_CODE, ERROR_MESSAGE,
+        JSON_SERIALIZE(OPTIONS_JSON RETURNING CLOB) AS OPTIONS_JSON,
+        JSON_SERIALIZE(STATS_JSON RETURNING CLOB) AS STATS_JSON,
+        JSON_SERIALIZE(SETTINGS_JSON RETURNING CLOB) AS SETTINGS_JSON, SETTINGS_HASH,
+        TOOL_VERSION, REQUESTED_BY, CREATED_AT, STARTED_AT, FINISHED_AT, SOURCE_KIND, LINKED_RUN_ID, SOURCE_ID
+    </sql>
+
+    <select id="nextRunId" resultType="long">
+        SELECT SEQ_TM_RUN_ID.NEXTVAL FROM DUAL
+    </select>
+
+    <select id="nextIdBlock" resultType="long">
+        SELECT SEQ_TM_ANALYZER_ID.NEXTVAL FROM DUAL
+    </select>
+
+    <insert id="insertRun">
+        INSERT INTO TB_ANALYSIS_RUN (
+            RUN_ID, PROJECT_CODE, BRANCH, VCS_TYPE, REPO_URL, SOURCE_PATH, REQUESTED_REVISION,
+            BASE_RUN_ID, TRIGGER_TYPE, STATUS, OPTIONS_JSON, TOOL_VERSION, REQUESTED_BY, SOURCE_KIND, LINKED_RUN_ID, SOURCE_ID,
+            SETTINGS_JSON, SETTINGS_HASH
+        ) VALUES (
+            #{runId}, #{projectCode}, #{branch,jdbcType=VARCHAR}, #{vcsType}, #{repoUrl,jdbcType=VARCHAR},
+            #{sourcePath,jdbcType=VARCHAR}, #{requestedRevision,jdbcType=VARCHAR}, #{baseRunId,jdbcType=NUMERIC},
+            #{triggerType}, #{status}, #{optionsJson,jdbcType=VARCHAR}, #{toolVersion,jdbcType=VARCHAR},
+            #{requestedBy,jdbcType=VARCHAR}, #{sourceKind}, #{linkedRunId,jdbcType=NUMERIC}, #{sourceId,jdbcType=NUMERIC},
+            #{settingsJson,jdbcType=CLOB}, #{settingsHash,jdbcType=CHAR}
+        )
+    </insert>
+
+    <select id="findRun" resultType="com.testmanager.analyzer.persist.RunRecord">
+        SELECT <include refid="runColumns"/> FROM TB_ANALYSIS_RUN WHERE RUN_ID = #{runId}
+    </select>
+
+    <!-- API-002: the same target is already queued or running -->
+    <select id="findActiveDuplicate" resultType="long">
+        SELECT MAX(RUN_ID) FROM TB_ANALYSIS_RUN
+         WHERE PROJECT_CODE = #{projectCode}
+           AND VCS_TYPE = #{vcsType}
+           AND STATUS IN ('ACCEPTED', 'RUNNING')
+           AND DECODE(BRANCH, #{branch,jdbcType=VARCHAR}, 1, 0) = 1
+           AND DECODE(REPO_URL, #{repoUrl,jdbcType=VARCHAR}, 1, 0) = 1
+           AND DECODE(SOURCE_PATH, #{sourcePath,jdbcType=VARCHAR}, 1, 0) = 1
+           AND DECODE(REQUESTED_REVISION, #{requestedRevision,jdbcType=VARCHAR}, 1, 0) = 1
+    </select>
+
+    <select id="listRuns" resultType="com.testmanager.analyzer.persist.RunRecord">
+        SELECT <include refid="runColumns"/> FROM TB_ANALYSIS_RUN
+        <where>
+            <if test="projectCode != null">PROJECT_CODE = #{projectCode}</if>
+            <if test="status != null">AND STATUS = #{status}</if>
+        </where>
+         ORDER BY RUN_ID DESC
+         OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY
+    </select>
+
+    <select id="countRuns" resultType="long">
+        SELECT COUNT(*) FROM TB_ANALYSIS_RUN
+        <where>
+            <if test="projectCode != null">PROJECT_CODE = #{projectCode}</if>
+            <if test="status != null">AND STATUS = #{status}</if>
+        </where>
+    </select>
+
+    <update id="markStarted">
+        UPDATE TB_ANALYSIS_RUN SET STATUS = 'RUNNING', STARTED_AT = SYSTIMESTAMP WHERE RUN_ID = #{runId}
+    </update>
+
+    <update id="updateProgress">
+        UPDATE TB_ANALYSIS_RUN
+           SET CURRENT_STAGE = #{currentStage}, STATS_JSON = #{statsJson,jdbcType=CLOB}
+         WHERE RUN_ID = #{runId}
+    </update>
+
+    <update id="updateCommit">
+        UPDATE TB_ANALYSIS_RUN SET COMMIT_ID = #{commitId,jdbcType=VARCHAR} WHERE RUN_ID = #{runId}
+    </update>
+
+    <update id="markCompleted">
+        UPDATE TB_ANALYSIS_RUN
+           SET STATUS = 'COMPLETED', CURRENT_STAGE = 'COMPLETED', STATS_JSON = #{statsJson,jdbcType=CLOB},
+               FINISHED_AT = SYSTIMESTAMP
+         WHERE RUN_ID = #{runId}
+    </update>
+
+    <update id="markFailed">
+        UPDATE TB_ANALYSIS_RUN
+           SET STATUS = 'FAILED', FAILED_STAGE = #{failedStage}, ERROR_CODE = #{errorCode},
+               ERROR_MESSAGE = #{errorMessage,jdbcType=VARCHAR}, STATS_JSON = #{statsJson,jdbcType=CLOB},
+               FINISHED_AT = SYSTIMESTAMP
+         WHERE RUN_ID = #{runId}
+    </update>
+
+    <update id="failInterrupted">
+        UPDATE TB_ANALYSIS_RUN
+           SET STATUS = 'FAILED', FAILED_STAGE = NVL(CURRENT_STAGE, 'ACCEPTED'), ERROR_CODE = #{errorCode},
+               ERROR_MESSAGE = #{errorMessage}, FINISHED_AT = SYSTIMESTAMP
+         WHERE STATUS IN ('ACCEPTED', 'RUNNING')
+    </update>
+
+    <select id="issueSummary" resultType="map">
+        SELECT STAGE, SEVERITY, ISSUE_CODE, COUNT(*) AS CNT, MIN(MESSAGE) AS SAMPLE_MESSAGE
+          FROM TB_ANALYSIS_ISSUE
+         WHERE RUN_ID = #{runId}
+         GROUP BY STAGE, SEVERITY, ISSUE_CODE
+         ORDER BY DECODE(SEVERITY, 'ERROR', 1, 'WARN', 2, 3), CNT DESC
+    </select>
+
+    <!-- frontend report (screen analysis RUN): small GROUP BY counts over the TB_FE_* facts -->
+    <select id="feCount" resultType="map">
+        SELECT '${dim}' AS DIM, NVL(TO_CHAR(${col}), '-') AS K, COUNT(*) AS CNT
+          FROM ${table}
+         WHERE RUN_ID = #{runId}
+         GROUP BY NVL(TO_CHAR(${col}), '-')
+         ORDER BY CNT DESC
+    </select>
+
+    <select id="feMenuCoverage" resultType="map">
+        SELECT COUNT(*) AS MENUS,
+               SUM(CASE WHEN m.ENTRY_URL IS NOT NULL THEN 1 ELSE 0 END) AS WITH_URL,
+               SUM(CASE WHEN m.ENTRY_URL IS NOT NULL AND EXISTS (SELECT 1 FROM TB_FE_MENU_SCREEN s
+                         WHERE s.RUN_ID = m.RUN_ID AND s.MENU_ID = m.MENU_ID) THEN 1 ELSE 0 END) AS WITH_SCREEN,
+               SUM(CASE WHEN m.ENTRY_URL IS NOT NULL AND EXISTS (SELECT 1 FROM TB_FE_MENU_PROGRAM p
+                         WHERE p.RUN_ID = m.RUN_ID AND p.MENU_ID = m.MENU_ID AND p.CONTROLLER_FQN IS NOT NULL) THEN 1 ELSE 0 END) AS WITH_CONTROLLER
+          FROM TB_FE_MENU m
+         WHERE m.RUN_ID = #{runId}
+    </select>
+
+    <select id="feUnmatchedCalls" resultType="map">
+        SELECT MATCH_STATUS, NVL(HTTP_METHOD, '-') AS HTTP_METHOD, NVL(URL_NORM, NVL(URL_EXPR, '-')) AS URL,
+               COUNT(*) AS CNT, COUNT(DISTINCT SCREEN_ID) AS SCREENS
+          FROM TB_FE_API_CALL
+         WHERE RUN_ID = #{runId} AND MATCH_STATUS &lt;&gt; 'MATCHED'
+         GROUP BY MATCH_STATUS, NVL(HTTP_METHOD, '-'), NVL(URL_NORM, NVL(URL_EXPR, '-'))
+         ORDER BY CNT DESC
+         FETCH FIRST #{limit} ROWS ONLY
+    </select>
+
+    <select id="feMenusWithoutScreen" resultType="map">
+        SELECT m.MENU_ID, m.MENU_NAME, m.ENTRY_URL
+          FROM TB_FE_MENU m
+         WHERE m.RUN_ID = #{runId} AND m.ENTRY_URL IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM TB_FE_MENU_SCREEN s WHERE s.RUN_ID = m.RUN_ID AND s.MENU_ID = m.MENU_ID)
+         ORDER BY m.MENU_ID
+         FETCH FIRST #{limit} ROWS ONLY
+    </select>
+
+    <select id="unresolvedByReason" resultType="map">
+        SELECT RESOLVE_STATUS, NVL(SCOPE_TYPE, '(unknown)') AS SCOPE_TYPE,
+               NVL(REGEXP_SUBSTR(UNRESOLVED_REASON, '^[^:]+'), '-') AS REASON, COUNT(*) AS CNT
+          FROM TB_METHOD_CALL
+         WHERE RUN_ID = #{runId} AND RESOLVE_STATUS IN ('UNRESOLVED', 'AMBIGUOUS')
+         GROUP BY RESOLVE_STATUS, NVL(SCOPE_TYPE, '(unknown)'), NVL(REGEXP_SUBSTR(UNRESOLVED_REASON, '^[^:]+'), '-')
+         ORDER BY CNT DESC
+         FETCH FIRST #{limit} ROWS ONLY
+    </select>
+
+    <select id="flowSummary" resultType="map">
+        SELECT ENTRY_TYPE, HTTP_METHOD, URL_PATH, ENTRY_DETAIL, FLOW_KEY, STEP_COUNT, MAX_DEPTH,
+               DB_STEP_COUNT, EXT_IF_COUNT, VERIFY_POINT_COUNT, CYCLE_CUT_COUNT, UNRESOLVED_COUNT, TRUNCATED_YN
+          FROM TB_ANALYSIS_FLOW
+         WHERE RUN_ID = #{runId}
+         ORDER BY ENTRY_TYPE, URL_PATH, FLOW_KEY
+         FETCH FIRST #{limit} ROWS ONLY
+    </select>
+    <select id="countSystems" resultType="long">
+        SELECT COUNT(*) FROM TB_SYS_SYSTEM
+    </select>
+
+    <select id="countSystem" resultType="long">
+        SELECT COUNT(*) FROM TB_SYS_SYSTEM WHERE SYSTEM_CODE = #{code}
+    </select>
+</mapper>

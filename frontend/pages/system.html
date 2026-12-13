@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>시스템 관리 - Test Manager</title>
+  <link rel="stylesheet" href="../css/common.css">
+  <link rel="stylesheet" href="../css/flow-editor.css">
+  <link rel="stylesheet" href="../css/testgen.css">
+  <link rel="stylesheet" href="../css/workbench.css">
+  <link rel="stylesheet" href="../css/system.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title"><a href="../index.html">Test Manager</a></h1>
+    <nav class="app-nav" aria-label="주 메뉴">
+      <a href="system.html">시스템 관리</a>
+      <a href="workbench.html">작업 지시</a>
+      <a href="flows.html">프로세스 편집</a>
+      <a href="scenario.html">시나리오 관리</a>
+      <a href="result.html">테스트 실행·결과</a>
+      <a href="defect.html">결함 관리</a>
+      <a href="testdata.html">테스트 데이터 관리</a>
+    </nav>
+  </header>
+
+  <main class="app-main wide" data-page="system">
+    <div class="sy">
+      <aside class="sy-side" data-testid="sy-side">
+        <div class="sy-side-head">
+          <input id="sy-search" type="search" placeholder="시스템 검색" data-testid="sy-search">
+          <button type="button" id="sy-new" data-testid="sy-new">+ 등록</button>
+        </div>
+        <ul class="sy-list" id="sy-list" data-testid="sy-list"></ul>
+        <label class="sy-unused"><input type="checkbox" id="sy-unused" data-testid="sy-unused"> 사용 안 함 포함</label>
+        <p class="muted sy-user" id="sy-user"></p>
+      </aside>
+      <section class="sy-main" id="sy-main" data-testid="sy-main"></section>
+    </div>
+  </main>
+
+  <script src="../js/api.js"></script>
+  <script src="../js/app.js"></script>
+  <script src="../js/testgen-common.js"></script>
+  <script src="../js/source-explorer.js"></script>
+  <script src="../js/system.js"></script>
+</body>
+</html>

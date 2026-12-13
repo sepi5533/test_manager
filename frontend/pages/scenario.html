@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>시나리오 관리 - Test Manager</title>
+  <link rel="stylesheet" href="../vendor/tabulator/tabulator_simple.min.css">
+  <link rel="stylesheet" href="../css/common.css">
+  <link rel="stylesheet" href="../css/flow-editor.css">
+  <link rel="stylesheet" href="../css/testgen.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title"><a href="../index.html">Test Manager</a></h1>
+    <nav class="app-nav" aria-label="주 메뉴">
+      <a href="system.html">시스템 관리</a>
+      <a href="workbench.html">작업 지시</a>
+      <a href="flows.html">프로세스 편집</a>
+      <a href="scenario.html">시나리오 관리</a>
+      <a href="result.html">테스트 실행·결과</a>
+      <a href="defect.html">결함 관리</a>
+      <a href="testdata.html">테스트 데이터 관리</a>
+    </nav>
+  </header>
+
+  <main class="app-main wide" data-page="scenario">
+    <!-- list -->
+    <section class="card" id="sc-list" data-testid="sc-list">
+      <div class="uf-head">
+        <h2>시나리오 관리</h2>
+        <span class="muted" style="font-size:0.85rem">확정된 업무 흐름에서 생성한 시나리오 · 테스트 케이스를 검토하고 확정합니다</span>
+        <span class="spacer"></span>
+        <button type="button" id="sc-gen" data-testid="sc-gen">TC 생성</button>
+        <button type="button" id="sc-runs" class="btn-sec" data-testid="sc-runs">생성 이력</button>
+        <button type="button" id="sc-biz" class="btn-sec" data-testid="sc-biz">업무 코드 관리</button>
+        <button type="button" id="sc-meta" class="btn-sec" data-testid="sc-meta">컬럼 메타 업로드</button>
+        <button type="button" id="sc-req" class="btn-sec" data-testid="sc-req" title="요구사항 목록 등록 · 요구사항 추적성 매트릭스">요구사항 추적성</button>
+        <button type="button" id="sc-xlsx" class="btn-sec" data-testid="sc-xlsx" title="테스트 시나리오·케이스·추적성 표준 양식 (선택한 분석 RUN 기준)">표준 양식 Excel</button>
+      </div>
+      <div class="filters" data-testid="sc-filters">
+        <label>프로젝트 <select id="f-project" data-testid="sc-project"></select></label>
+        <label>분석 RUN <select id="f-run" data-testid="sc-run"></select></label>
+        <label title="선택한 RUN이 아닌 이전 RUN의 확정 흐름으로 만든 시나리오 (새 RUN 흐름으로 재생성 전)"><input id="f-other" type="checkbox" data-testid="sc-other-runs"> 이전 RUN 시나리오</label>
+        <span class="muted" id="f-runnote" data-testid="sc-run-note"></span>
+        <label>검색 <input id="f-q" type="search" placeholder="시나리오 ID · 이름" size="24" data-testid="sc-q"></label>
+        <label>업무 모듈 <select id="f-module" data-testid="sc-module"><option value="">전체</option></select></label>
+        <label>업무 코드 <input id="f-biz" type="text" size="10" data-testid="sc-bizcode"></label>
+        <label>상태 <select id="f-status" data-testid="sc-status">
+          <option value="">전체</option><option value="DRAFT">편집 중</option><option value="READY">확정</option><option value="RETIRED">폐기</option></select></label>
+        <label><input id="f-stale" type="checkbox" data-testid="sc-stale"> 흐름 변경(STALE)만</label>
+        <span class="muted" id="f-user"></span>
+      </div>
+      <div id="sc-grid" data-testid="sc-grid"></div>
+    </section>
+
+    <!-- detail -->
+    <section id="sc-detail" class="hidden" data-testid="sc-detail">
+      <div class="card">
+        <div class="uf-head">
+          <a href="#" id="d-back" class="muted" data-testid="sc-back">← 목록</a>
+          <h2 id="d-title"></h2>
+          <span id="d-status"></span>
+          <span id="d-stale"></span>
+          <span class="spacer"></span>
+          <div class="toolbar" id="d-toolbar">
+            <button type="button" id="t-edit" class="btn-sm" data-testid="sc-edit">수정 시작</button>
+            <button type="button" id="t-validate" class="btn-sm btn-sec" data-testid="sc-validate">검증</button>
+            <button type="button" id="t-review-req" class="btn-sm btn-sec" data-testid="sc-review-req" title="작성을 마치고 다른 담당자에게 검토를 요청합니다">검토 요청</button>
+            <button type="button" id="t-review" class="btn-sm btn-sec" data-testid="sc-review" title="검토 요청된 명세를 승인하거나 반려합니다 (요청자 본인은 불가)">승인·반려</button>
+            <button type="button" id="t-confirm" class="btn-sm" data-testid="sc-confirm">확정</button>
+            <span class="sep"></span>
+            <button type="button" id="t-regen" class="btn-sm btn-sec" data-testid="sc-regen">재생성</button>
+            <button type="button" id="t-add" class="btn-sm btn-sec" data-testid="sc-add">TC 추가</button>
+            <button type="button" id="t-versions" class="btn-sm btn-sec" data-testid="sc-versions">버전 이력</button>
+            <button type="button" id="t-log" class="btn-sm btn-sec" data-testid="sc-log">편집 기록</button>
+            <button type="button" id="t-xlsx" class="btn-sm btn-sec" data-testid="sc-xlsx-one">Excel</button>
+            <button type="button" id="t-delete" class="btn-sm btn-danger" data-testid="sc-delete">삭제</button>
+          </div>
+        </div>
+        <div class="tg-meta" id="d-meta"></div>
+        <div id="d-banner"></div>
+        <div class="tg-head-grid">
+          <label class="tg-field full"><span>시나리오명</span><input id="h-name" type="text" maxlength="255" data-testid="sc-h-name"></label>
+          <label class="tg-field"><span>업무 설명</span><textarea id="h-desc" maxlength="4000" rows="4" data-testid="sc-h-desc"></textarea></label>
+          <label class="tg-field"><span>업무 절차 <small class="muted">(테스트 담당자가 수행하는 순서)</small></span><textarea id="hh-businessSteps" maxlength="4000" rows="4" data-testid="sc-h-business"></textarea></label>
+        </div>
+        <div class="tg-std" data-testid="sc-std">
+          <div class="tg-std-title">표준 항목 <small class="muted">테스트 표준 가이드 3장 · 생성값을 고치면 재생성해도 유지됩니다</small></div>
+          <div class="tg-std-grid">
+            <label class="tg-field"><span>요구사항 ID</span><input id="hh-reqId" type="text" maxlength="1000" placeholder="예: REQ-CPCL-001" data-testid="sc-h-req"></label>
+            <label class="tg-field"><span>업무 영역</span><input id="hh-bizAreaName" type="text" maxlength="200"></label>
+            <label class="tg-field wide"><span>모듈·메뉴</span><input id="hh-menuPath" type="text" maxlength="500"></label>
+            <label class="tg-field wide"><span>화면·버튼</span><input id="hh-screenPath" type="text" maxlength="500"></label>
+            <label class="tg-field"><span>테스트 유형</span><select id="hh-testType"><option value="">-</option><option value="FUNC">기능</option>
+              <option value="INTEGRATION">연계</option><option value="BATCH">배치</option><option value="SECURITY">보안</option></select></label>
+            <label class="tg-field"><span>위험도</span><select id="hh-riskLevel" data-testid="sc-h-risk"><option value="">-</option><option value="H">높음</option>
+              <option value="M">보통</option><option value="L">낮음</option></select></label>
+            <label class="tg-field wide"><span>위험도 근거</span><input id="hh-riskReasons" type="text" maxlength="500"></label>
+            <label class="tg-field wide"><span>연계 시스템</span><input id="hh-extSystems" type="text" maxlength="500"></label>
+            <label class="tg-field full"><span>사전 조건</span><textarea id="hh-precondition" maxlength="2000" rows="3" data-testid="sc-h-pre"></textarea></label>
+            <label class="tg-field wide"><span>핵심 검증 대상 <small class="muted">(불일치 = FAIL)</small></span><input id="hh-coreTables" type="text" maxlength="1000" data-testid="sc-h-core"></label>
+            <label class="tg-field wide"><span>부수 영향 <small class="muted">(공통 첨부·결재·로그 — 불일치는 참고)</small></span><input id="hh-sideTables" type="text" maxlength="1000" data-testid="sc-h-side"></label>
+            <label class="tg-field full"><span>비고</span><textarea id="hh-remark" maxlength="2000" rows="2"></textarea></label>
+          </div>
+        </div>
+        <div class="tg-head-grid">
+          <label class="tg-field"><span>처리 절차 <small class="muted">(호출 근거 · 기술 정보)</small></span><textarea id="h-proc" maxlength="4000" rows="3" data-testid="sc-h-proc"></textarea></label>
+          <label class="tg-field"><span>담당자</span><input id="h-owner" type="text" maxlength="100" data-testid="sc-h-owner"></label>
+          <div class="toolbar" style="align-self:end"><button type="button" id="h-save" class="btn-sm" data-testid="sc-h-save">머리 저장</button>
+            <span class="muted tg-readonly-note" id="h-note"></span></div>
+        </div>
+        <details class="tg-validation" id="d-validation" data-testid="sc-validation"><summary></summary><div></div></details>
+        <details class="tg-validation tg-rules" id="d-rules" data-testid="sc-case-rules"><summary></summary><div></div></details>
+        <div class="tg-exec" id="d-exec" data-testid="sc-exec">
+          <span class="tg-exec-title">테스트 실행 방법</span>
+          <label class="tg-field inline"><span>기본 방법</span>
+            <select id="x-mode" data-testid="sc-exec-mode">
+              <option value="" id="x-mode-default">채널별 기본 (API 자동 · UI 보조 · MQ/배치 수동)</option>
+              <option value="AUTO">자동 — Test Manager가 실행·판정</option>
+              <option value="ASSIST">보조 — 자동 실행 + 담당자 확인</option>
+              <option value="MANUAL">수동 — 담당자 수행·기록</option>
+            </select></label>
+          <label class="tg-field inline"><span>테스트 환경</span><select id="x-env" data-testid="sc-exec-env"></select></label>
+          <label class="tg-field inline" title="TC별로 따로 고른 실행 방법·환경을 지우고 모두 시나리오 값을 따르게 합니다">
+            <input type="checkbox" id="x-all" data-testid="sc-exec-all"> TC 개별 설정 지우고 전체 적용</label>
+          <button type="button" id="x-save" class="btn-sm" data-testid="sc-exec-save">실행 방법 저장</button>
+          <a href="../index.html#settings-test-env" class="btn-link" style="color:var(--primary)">환경 등록 →</a>
+          <span class="muted" id="x-summary" data-testid="sc-exec-summary"></span>
+        </div>
+        <details id="d-flow"><summary class="muted" style="cursor:pointer">호출 흐름 (확정 흐름 사본)</summary><div class="tg-callflow" id="d-callflow"></div></details>
+      </div>
+      <div class="tg-split">
+        <div class="tg-panel">
+          <h3>테스트 케이스 <span class="muted" id="c-count" style="font-weight:400"></span>
+            <label class="muted" style="font-weight:400;font-size:0.82rem;margin-left:auto"><input type="checkbox" id="c-retired"> 폐기 포함</label></h3>
+          <div id="tc-grid" data-testid="sc-tc-grid"></div>
+        </div>
+        <div class="tg-panel" id="tc-detail" data-testid="sc-tc-detail"><p class="muted">TC를 선택하세요.</p></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="../vendor/tabulator/tabulator.min.js"></script>
+  <script src="../vendor/mermaid/mermaid.min.js"></script>
+  <script src="../js/api.js"></script>
+  <script src="../js/app.js"></script>
+  <script src="../js/mermaid-render.js"></script>
+  <script src="../js/flow-diagram.js"></script>
+  <script src="../js/testgen-common.js"></script>
+  <script src="../js/testgen-run.js"></script>
+  <script src="../js/scenario.js"></script>
+</body>
+</html>

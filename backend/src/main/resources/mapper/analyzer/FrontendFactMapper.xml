@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- Generated from V4__frontend_analyzer.sql: frontend fact inserts/deletes (BATCH) and reads by RUN. -->
+<mapper namespace="com.testmanager.analyzer.persist.FrontendFactMapper">
+
+    <insert id="insertMenu">
+        INSERT INTO TB_FE_MENU (RUN_ID, MENU_ID, PARENT_MENU_ID, MENU_LEVEL, SYSTEM_NAME, MENU_GROUP_NAME, MID_MENU_NAME, MENU_NAME, ENTRY_URL, ENTRY_URL_NORM, SORT_ORDER, USE_YN, COMMON_FEATURES, MENU_SOURCE, SOURCE_REF, MENU_TYPE, SOURCE_ROW_NO)
+        VALUES (#{runId}, #{f.menuId,jdbcType=VARCHAR}, #{f.parentMenuId,jdbcType=VARCHAR}, #{f.menuLevel,jdbcType=NUMERIC}, #{f.systemName,jdbcType=VARCHAR}, #{f.menuGroupName,jdbcType=VARCHAR}, #{f.midMenuName,jdbcType=VARCHAR}, #{f.menuName,jdbcType=VARCHAR}, #{f.entryUrl,jdbcType=VARCHAR}, #{f.entryUrlNorm,jdbcType=VARCHAR}, #{f.sortOrder,jdbcType=NUMERIC}, #{f.use,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.commonFeatures,jdbcType=VARCHAR}, #{f.menuSource,jdbcType=VARCHAR}, #{f.sourceRef,jdbcType=VARCHAR}, #{f.menuType,jdbcType=VARCHAR}, #{f.sourceRowNo,jdbcType=NUMERIC})
+    </insert>
+    <select id="selectMenus" resultType="com.testmanager.analyzer.frontend.model.MenuFact">
+        SELECT MENU_ID AS "menuId",
+               PARENT_MENU_ID AS "parentMenuId",
+               MENU_LEVEL AS "menuLevel",
+               SYSTEM_NAME AS "systemName",
+               MENU_GROUP_NAME AS "menuGroupName",
+               MID_MENU_NAME AS "midMenuName",
+               MENU_NAME AS "menuName",
+               ENTRY_URL AS "entryUrl",
+               ENTRY_URL_NORM AS "entryUrlNorm",
+               SORT_ORDER AS "sortOrder",
+               CASE USE_YN WHEN 'Y' THEN 1 ELSE 0 END AS "use",
+               COMMON_FEATURES AS "commonFeatures",
+               MENU_TYPE AS "menuType",
+               SOURCE_ROW_NO AS "sourceRowNo",
+               MENU_SOURCE AS "menuSource",
+               SOURCE_REF AS "sourceRef"
+          FROM TB_FE_MENU WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteMenus">DELETE FROM TB_FE_MENU WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertScreen">
+        INSERT INTO TB_FE_SCREEN (SCREEN_ID, RUN_ID, SCREEN_KEY, SCREEN_KEY_HASH, TECH_TYPE, SCREEN_NAME, SCREEN_TYPE, TYPE_RULE, FOLDER_PATH, FILE_NAME, FILE_PATH, VIEW_NAME, ROUTE_PATH, COMPONENT_NAME, COMMON_YN, LAYOUT_YN, PARSE_STATUS, ELEMENT_COUNT, API_CALL_COUNT, CONTENT_HASH)
+        VALUES (#{f.screenId,jdbcType=NUMERIC}, #{runId}, #{f.screenKey,jdbcType=VARCHAR}, #{f.screenKeyHash,jdbcType=VARCHAR}, #{f.techType,jdbcType=VARCHAR}, #{f.screenName,jdbcType=VARCHAR}, #{f.screenType,jdbcType=VARCHAR}, #{f.typeRule,jdbcType=VARCHAR}, #{f.folderPath,jdbcType=VARCHAR}, #{f.fileName,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.viewName,jdbcType=VARCHAR}, #{f.routePath,jdbcType=VARCHAR}, #{f.componentName,jdbcType=VARCHAR}, #{f.common,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.layout,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.parseStatus,jdbcType=VARCHAR}, #{f.elementCount,jdbcType=NUMERIC}, #{f.apiCallCount,jdbcType=NUMERIC}, #{f.contentHash,jdbcType=VARCHAR})
+    </insert>
+    <select id="selectScreens" resultType="com.testmanager.analyzer.frontend.model.ScreenFact">
+        SELECT SCREEN_ID AS "screenId",
+               SCREEN_KEY AS "screenKey",
+               SCREEN_KEY_HASH AS "screenKeyHash",
+               TECH_TYPE AS "techType",
+               SCREEN_NAME AS "screenName",
+               SCREEN_TYPE AS "screenType",
+               TYPE_RULE AS "typeRule",
+               FOLDER_PATH AS "folderPath",
+               FILE_NAME AS "fileName",
+               FILE_PATH AS "filePath",
+               VIEW_NAME AS "viewName",
+               ROUTE_PATH AS "routePath",
+               COMPONENT_NAME AS "componentName",
+               CASE COMMON_YN WHEN 'Y' THEN 1 ELSE 0 END AS "common",
+               CASE LAYOUT_YN WHEN 'Y' THEN 1 ELSE 0 END AS "layout",
+               PARSE_STATUS AS "parseStatus",
+               ELEMENT_COUNT AS "elementCount",
+               API_CALL_COUNT AS "apiCallCount",
+               CONTENT_HASH AS "contentHash"
+          FROM TB_FE_SCREEN WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteScreens">DELETE FROM TB_FE_SCREEN WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertViewResolve">
+        INSERT INTO TB_FE_VIEW_RESOLVE (METHOD_ID, VIEW_SEQ, RUN_ID, RESULT_TYPE, VIEW_EXPR, VIEW_NAME, TARGET_SCREEN_ID, TARGET_URL, RESOLVE_STATUS, LINE_NO)
+        VALUES (#{f.methodId,jdbcType=NUMERIC}, #{f.viewSeq,jdbcType=NUMERIC}, #{runId}, #{f.resultType,jdbcType=VARCHAR}, #{f.viewExpr,jdbcType=VARCHAR}, #{f.viewName,jdbcType=VARCHAR}, #{f.targetScreenId,jdbcType=NUMERIC}, #{f.targetUrl,jdbcType=VARCHAR}, #{f.resolveStatus,jdbcType=VARCHAR}, #{f.lineNo,jdbcType=NUMERIC})
+    </insert>
+    <select id="selectViewResolves" resultType="com.testmanager.analyzer.frontend.model.ViewResolveFact">
+        SELECT METHOD_ID AS "methodId",
+               VIEW_SEQ AS "viewSeq",
+               RESULT_TYPE AS "resultType",
+               VIEW_EXPR AS "viewExpr",
+               VIEW_NAME AS "viewName",
+               TARGET_SCREEN_ID AS "targetScreenId",
+               TARGET_URL AS "targetUrl",
+               RESOLVE_STATUS AS "resolveStatus",
+               LINE_NO AS "lineNo"
+          FROM TB_FE_VIEW_RESOLVE WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteViewResolves">DELETE FROM TB_FE_VIEW_RESOLVE WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertRel">
+        INSERT INTO TB_FE_SCREEN_REL (REL_ID, RUN_ID, FROM_SCREEN_ID, TO_SCREEN_ID, TO_URL, VIA_METHOD_ID, REL_TYPE, TRIGGER_ELEMENT_ID, RESOLVE_STATUS, CONFIDENCE, FILE_PATH, LINE_NO)
+        VALUES (#{f.relId,jdbcType=NUMERIC}, #{runId}, #{f.fromScreenId,jdbcType=NUMERIC}, #{f.toScreenId,jdbcType=NUMERIC}, #{f.toUrl,jdbcType=VARCHAR}, #{f.viaMethodId,jdbcType=NUMERIC}, #{f.relType,jdbcType=VARCHAR}, #{f.triggerElementId,jdbcType=NUMERIC}, #{f.resolveStatus,jdbcType=VARCHAR}, #{f.confidence,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.lineNo,jdbcType=NUMERIC})
+    </insert>
+    <select id="selectRels" resultType="com.testmanager.analyzer.frontend.model.ScreenRelFact">
+        SELECT REL_ID AS "relId",
+               FROM_SCREEN_ID AS "fromScreenId",
+               TO_SCREEN_ID AS "toScreenId",
+               TO_URL AS "toUrl",
+               VIA_METHOD_ID AS "viaMethodId",
+               REL_TYPE AS "relType",
+               TRIGGER_ELEMENT_ID AS "triggerElementId",
+               RESOLVE_STATUS AS "resolveStatus",
+               CONFIDENCE AS "confidence",
+               FILE_PATH AS "filePath",
+               LINE_NO AS "lineNo"
+          FROM TB_FE_SCREEN_REL WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteRels">DELETE FROM TB_FE_SCREEN_REL WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertElement">
+        INSERT INTO TB_FE_ELEMENT (ELEMENT_ID, RUN_ID, SCREEN_ID, ELEMENT_KEY, ELEMENT_TYPE, TAG_NAME, HTML_ID, NAME_ATTR, TEST_ID, INPUT_TYPE, LABEL_TEXT, DISPLAY_TEXT, REQUIRED_YN, MAX_LENGTH, FORM_ELEMENT_ID, COMPONENT_PATH, CONDITIONAL_YN, LOCATOR, LOCATOR_CANDIDATES_JSON, FILE_PATH, LINE_NO)
+        VALUES (#{f.elementId,jdbcType=NUMERIC}, #{runId}, #{f.screenId,jdbcType=NUMERIC}, #{f.elementKey,jdbcType=VARCHAR}, #{f.elementType,jdbcType=VARCHAR}, #{f.tagName,jdbcType=VARCHAR}, #{f.htmlId,jdbcType=VARCHAR}, #{f.nameAttr,jdbcType=VARCHAR}, #{f.testId,jdbcType=VARCHAR}, #{f.inputType,jdbcType=VARCHAR}, #{f.labelText,jdbcType=VARCHAR}, #{f.displayText,jdbcType=VARCHAR}, #{f.required,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.maxLength,jdbcType=NUMERIC}, #{f.formElementId,jdbcType=NUMERIC}, #{f.componentPath,jdbcType=VARCHAR}, #{f.conditional,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.locator,jdbcType=VARCHAR}, #{f.locatorCandidatesJson,jdbcType=CLOB}, #{f.filePath,jdbcType=VARCHAR}, #{f.lineNo,jdbcType=NUMERIC})
+    </insert>
+    <select id="selectElements" resultType="com.testmanager.analyzer.frontend.model.ElementFact">
+        SELECT ELEMENT_ID AS "elementId",
+               SCREEN_ID AS "screenId",
+               ELEMENT_KEY AS "elementKey",
+               ELEMENT_TYPE AS "elementType",
+               TAG_NAME AS "tagName",
+               HTML_ID AS "htmlId",
+               NAME_ATTR AS "nameAttr",
+               TEST_ID AS "testId",
+               INPUT_TYPE AS "inputType",
+               LABEL_TEXT AS "labelText",
+               DISPLAY_TEXT AS "displayText",
+               CASE REQUIRED_YN WHEN 'Y' THEN 1 ELSE 0 END AS "required",
+               MAX_LENGTH AS "maxLength",
+               FORM_ELEMENT_ID AS "formElementId",
+               COMPONENT_PATH AS "componentPath",
+               CASE CONDITIONAL_YN WHEN 'Y' THEN 1 ELSE 0 END AS "conditional",
+               LOCATOR AS "locator",
+               JSON_SERIALIZE(LOCATOR_CANDIDATES_JSON RETURNING CLOB) AS "locatorCandidatesJson",
+               FILE_PATH AS "filePath",
+               LINE_NO AS "lineNo"
+          FROM TB_FE_ELEMENT WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteElements">DELETE FROM TB_FE_ELEMENT WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertEvent">
+        INSERT INTO TB_FE_EVENT (EVENT_ID, RUN_ID, SCREEN_ID, ELEMENT_ID, EVENT_TYPE, BIND_TYPE, HANDLER_NAME, HANDLER_FILE, HANDLER_LINE, CALL_CHAIN_JSON)
+        VALUES (#{f.eventId,jdbcType=NUMERIC}, #{runId}, #{f.screenId,jdbcType=NUMERIC}, #{f.elementId,jdbcType=NUMERIC}, #{f.eventType,jdbcType=VARCHAR}, #{f.bindType,jdbcType=VARCHAR}, #{f.handlerName,jdbcType=VARCHAR}, #{f.handlerFile,jdbcType=VARCHAR}, #{f.handlerLine,jdbcType=NUMERIC}, #{f.callChainJson,jdbcType=CLOB})
+    </insert>
+    <select id="selectEvents" resultType="com.testmanager.analyzer.frontend.model.EventFact">
+        SELECT EVENT_ID AS "eventId",
+               SCREEN_ID AS "screenId",
+               ELEMENT_ID AS "elementId",
+               EVENT_TYPE AS "eventType",
+               BIND_TYPE AS "bindType",
+               HANDLER_NAME AS "handlerName",
+               HANDLER_FILE AS "handlerFile",
+               HANDLER_LINE AS "handlerLine",
+               JSON_SERIALIZE(CALL_CHAIN_JSON RETURNING CLOB) AS "callChainJson"
+          FROM TB_FE_EVENT WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteEvents">DELETE FROM TB_FE_EVENT WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertCall">
+        INSERT INTO TB_FE_API_CALL (CALL_ID, RUN_ID, SCREEN_ID, EVENT_ID, CALL_TYPE, PURPOSE, HTTP_METHOD, URL_EXPR, URL_NORM, URL_RESOLVE, TARGET_METHOD_ID, MATCH_RULE, MATCH_STATUS, CANDIDATES_JSON, CONFIDENCE, CALL_SOURCE, WRAPPER_NAME, FILE_PATH, LINE_NO)
+        VALUES (#{f.callId,jdbcType=NUMERIC}, #{runId}, #{f.screenId,jdbcType=NUMERIC}, #{f.eventId,jdbcType=NUMERIC}, #{f.callType,jdbcType=VARCHAR}, #{f.purpose,jdbcType=VARCHAR}, #{f.httpMethod,jdbcType=VARCHAR}, #{f.urlExpr,jdbcType=VARCHAR}, #{f.urlNorm,jdbcType=VARCHAR}, #{f.urlResolve,jdbcType=VARCHAR}, #{f.targetMethodId,jdbcType=NUMERIC}, #{f.matchRule,jdbcType=VARCHAR}, #{f.matchStatus,jdbcType=VARCHAR}, #{f.candidatesJson,jdbcType=CLOB}, #{f.confidence,jdbcType=VARCHAR}, #{f.callSource,jdbcType=VARCHAR}, #{f.wrapperName,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.lineNo,jdbcType=NUMERIC})
+    </insert>
+    <select id="selectCalls" resultType="com.testmanager.analyzer.frontend.model.ApiCallFact">
+        SELECT CALL_ID AS "callId",
+               SCREEN_ID AS "screenId",
+               EVENT_ID AS "eventId",
+               CALL_TYPE AS "callType",
+               PURPOSE AS "purpose",
+               HTTP_METHOD AS "httpMethod",
+               URL_EXPR AS "urlExpr",
+               URL_NORM AS "urlNorm",
+               URL_RESOLVE AS "urlResolve",
+               TARGET_METHOD_ID AS "targetMethodId",
+               MATCH_RULE AS "matchRule",
+               MATCH_STATUS AS "matchStatus",
+               JSON_SERIALIZE(CANDIDATES_JSON RETURNING CLOB) AS "candidatesJson",
+               CONFIDENCE AS "confidence",
+               CALL_SOURCE AS "callSource",
+               WRAPPER_NAME AS "wrapperName",
+               FILE_PATH AS "filePath",
+               LINE_NO AS "lineNo"
+          FROM TB_FE_API_CALL WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteCalls">DELETE FROM TB_FE_API_CALL WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertParam">
+        INSERT INTO TB_FE_PARAM_BINDING (CALL_ID, PARAM_SEQ, RUN_ID, PARAM_NAME, VALUE_SOURCE, ELEMENT_ID, CONST_VALUE, TS_TYPE, BACKEND_METHOD_ID, BACKEND_PARAM_PATH, MATCH_STATUS)
+        VALUES (#{f.callId,jdbcType=NUMERIC}, #{f.paramSeq,jdbcType=NUMERIC}, #{runId}, #{f.paramName,jdbcType=VARCHAR}, #{f.valueSource,jdbcType=VARCHAR}, #{f.elementId,jdbcType=NUMERIC}, #{f.constValue,jdbcType=VARCHAR}, #{f.tsType,jdbcType=VARCHAR}, #{f.backendMethodId,jdbcType=NUMERIC}, #{f.backendParamPath,jdbcType=VARCHAR}, #{f.matchStatus,jdbcType=VARCHAR})
+    </insert>
+    <select id="selectParams" resultType="com.testmanager.analyzer.frontend.model.ParamBindingFact">
+        SELECT CALL_ID AS "callId",
+               PARAM_SEQ AS "paramSeq",
+               PARAM_NAME AS "paramName",
+               VALUE_SOURCE AS "valueSource",
+               ELEMENT_ID AS "elementId",
+               CONST_VALUE AS "constValue",
+               TS_TYPE AS "tsType",
+               BACKEND_METHOD_ID AS "backendMethodId",
+               BACKEND_PARAM_PATH AS "backendParamPath",
+               MATCH_STATUS AS "matchStatus"
+          FROM TB_FE_PARAM_BINDING WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteParams">DELETE FROM TB_FE_PARAM_BINDING WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertMenuScreen">
+        INSERT INTO TB_FE_MENU_SCREEN (RUN_ID, MENU_ID, SCREEN_ID, REACH_TYPE, DEPTH, PATH_JSON, DISPLAY_ORDER, CONFIDENCE, MAP_SOURCE)
+        VALUES (#{runId}, #{f.menuId,jdbcType=VARCHAR}, #{f.screenId,jdbcType=NUMERIC}, #{f.reachType,jdbcType=VARCHAR}, #{f.depth,jdbcType=NUMERIC}, #{f.pathJson,jdbcType=CLOB}, #{f.displayOrder,jdbcType=NUMERIC}, #{f.confidence,jdbcType=VARCHAR}, #{f.mapSource,jdbcType=VARCHAR})
+    </insert>
+    <select id="selectMenuScreens" resultType="com.testmanager.analyzer.frontend.model.MenuScreenFact">
+        SELECT MENU_ID AS "menuId",
+               SCREEN_ID AS "screenId",
+               REACH_TYPE AS "reachType",
+               DEPTH AS "depth",
+               JSON_SERIALIZE(PATH_JSON RETURNING CLOB) AS "pathJson",
+               DISPLAY_ORDER AS "displayOrder",
+               CONFIDENCE AS "confidence",
+               MAP_SOURCE AS "mapSource"
+          FROM TB_FE_MENU_SCREEN WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteMenuScreens">DELETE FROM TB_FE_MENU_SCREEN WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertMenuProgram">
+        INSERT INTO TB_FE_MENU_PROGRAM (RUN_ID, MENU_ID, ROW_SEQ, ROLE_TYPE, CONTROLLER_FQN, CONTROLLER_NAME, SERVICE_FQN, SERVICE_NAME, SERVICE_IMPL_FQN, SERVICE_IMPL_NAME, MAPPER_LIST_JSON, MAPPER_TEXT, URL_LIST_JSON, METHOD_IDS_JSON, MAP_STATUS, NOTE)
+        VALUES (#{runId}, #{f.menuId,jdbcType=VARCHAR}, #{f.rowSeq,jdbcType=NUMERIC}, #{f.roleType,jdbcType=VARCHAR}, #{f.controllerFqn,jdbcType=VARCHAR}, #{f.controllerName,jdbcType=VARCHAR}, #{f.serviceFqn,jdbcType=VARCHAR}, #{f.serviceName,jdbcType=VARCHAR}, #{f.serviceImplFqn,jdbcType=VARCHAR}, #{f.serviceImplName,jdbcType=VARCHAR}, #{f.mapperListJson,jdbcType=CLOB}, #{f.mapperText,jdbcType=VARCHAR}, #{f.urlListJson,jdbcType=CLOB}, #{f.methodIdsJson,jdbcType=CLOB}, #{f.mapStatus,jdbcType=VARCHAR}, #{f.note,jdbcType=VARCHAR})
+    </insert>
+    <select id="selectMenuPrograms" resultType="com.testmanager.analyzer.frontend.model.MenuProgramFact">
+        SELECT MENU_ID AS "menuId",
+               ROW_SEQ AS "rowSeq",
+               ROLE_TYPE AS "roleType",
+               CONTROLLER_FQN AS "controllerFqn",
+               CONTROLLER_NAME AS "controllerName",
+               SERVICE_FQN AS "serviceFqn",
+               SERVICE_NAME AS "serviceName",
+               SERVICE_IMPL_FQN AS "serviceImplFqn",
+               SERVICE_IMPL_NAME AS "serviceImplName",
+               JSON_SERIALIZE(MAPPER_LIST_JSON RETURNING CLOB) AS "mapperListJson",
+               MAPPER_TEXT AS "mapperText",
+               JSON_SERIALIZE(URL_LIST_JSON RETURNING CLOB) AS "urlListJson",
+               JSON_SERIALIZE(METHOD_IDS_JSON RETURNING CLOB) AS "methodIdsJson",
+               MAP_STATUS AS "mapStatus",
+               NOTE AS "note"
+          FROM TB_FE_MENU_PROGRAM WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteMenuPrograms">DELETE FROM TB_FE_MENU_PROGRAM WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertCapture">
+        INSERT INTO TB_FE_CAPTURE (CAPTURE_ID, RUN_ID, MENU_ID, BASE_URL, CAPTURE_TOOL, FILE_PATH, MASK_RULE_VER, STATUS, STATS_JSON, CAPTURED_BY)
+        VALUES (#{f.captureId,jdbcType=NUMERIC}, #{runId}, #{f.menuId,jdbcType=VARCHAR}, #{f.baseUrl,jdbcType=VARCHAR}, #{f.captureTool,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.maskRuleVer,jdbcType=VARCHAR}, #{f.status,jdbcType=VARCHAR}, #{f.statsJson,jdbcType=CLOB}, #{f.capturedBy,jdbcType=VARCHAR})
+    </insert>
+    <select id="selectCaptures" resultType="com.testmanager.analyzer.frontend.model.CaptureFact">
+        SELECT CAPTURE_ID AS "captureId",
+               MENU_ID AS "menuId",
+               BASE_URL AS "baseUrl",
+               CAPTURE_TOOL AS "captureTool",
+               FILE_PATH AS "filePath",
+               MASK_RULE_VER AS "maskRuleVer",
+               STATUS AS "status",
+               JSON_SERIALIZE(STATS_JSON RETURNING CLOB) AS "statsJson",
+               CAPTURED_BY AS "capturedBy"
+          FROM TB_FE_CAPTURE WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteCaptures">DELETE FROM TB_FE_CAPTURE WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertCaptureEvent">
+        INSERT INTO TB_FE_CAPTURE_EVENT (CAPTURE_ID, EVENT_SEQ, RUN_ID, EVENT_KIND, PAGE_URL, ACTION_TYPE, TARGET_ATTRS_JSON, REQ_METHOD, REQ_URL_NORM, REQ_PARAM_KEYS_JSON, RESP_STATUS, MATCHED_SCREEN_ID, MATCHED_ELEMENT_ID, MATCHED_CALL_ID, OCCURRED_AT)
+        VALUES (#{f.captureId,jdbcType=NUMERIC}, #{f.eventSeq,jdbcType=NUMERIC}, #{runId}, #{f.eventKind,jdbcType=VARCHAR}, #{f.pageUrl,jdbcType=VARCHAR}, #{f.actionType,jdbcType=VARCHAR}, #{f.targetAttrsJson,jdbcType=CLOB}, #{f.reqMethod,jdbcType=VARCHAR}, #{f.reqUrlNorm,jdbcType=VARCHAR}, #{f.reqParamKeysJson,jdbcType=CLOB}, #{f.respStatus,jdbcType=NUMERIC}, #{f.matchedScreenId,jdbcType=NUMERIC}, #{f.matchedElementId,jdbcType=NUMERIC}, #{f.matchedCallId,jdbcType=NUMERIC}, #{f.occurredAt,jdbcType=TIMESTAMP})
+    </insert>
+    <select id="selectCaptureEvents" resultType="com.testmanager.analyzer.frontend.model.CaptureEventFact">
+        SELECT CAPTURE_ID AS "captureId",
+               EVENT_SEQ AS "eventSeq",
+               EVENT_KIND AS "eventKind",
+               PAGE_URL AS "pageUrl",
+               ACTION_TYPE AS "actionType",
+               JSON_SERIALIZE(TARGET_ATTRS_JSON RETURNING CLOB) AS "targetAttrsJson",
+               REQ_METHOD AS "reqMethod",
+               REQ_URL_NORM AS "reqUrlNorm",
+               JSON_SERIALIZE(REQ_PARAM_KEYS_JSON RETURNING CLOB) AS "reqParamKeysJson",
+               RESP_STATUS AS "respStatus",
+               MATCHED_SCREEN_ID AS "matchedScreenId",
+               MATCHED_ELEMENT_ID AS "matchedElementId",
+               MATCHED_CALL_ID AS "matchedCallId",
+               OCCURRED_AT AS "occurredAt"
+          FROM TB_FE_CAPTURE_EVENT WHERE RUN_ID = #{runId}
+    </select>
+    <delete id="deleteCaptureEvents">DELETE FROM TB_FE_CAPTURE_EVENT WHERE RUN_ID = #{runId}</delete>
+</mapper>

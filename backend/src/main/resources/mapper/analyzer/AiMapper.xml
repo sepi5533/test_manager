@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.testmanager.analyzer.ai.persist.AiMapper">
+
+    <!-- ============================================================ writes (13.1) -->
+
+    <update id="updateStepAi">
+        UPDATE RAW_METHOD_MATRIX
+           SET AI_DESC = #{f.aiDesc,jdbcType=CLOB},
+               AI_VERIFY_YN = #{f.aiVerifyYn,jdbcType=CHAR},
+               AI_MODEL = #{f.aiModel,jdbcType=VARCHAR},
+               AI_PROMPT_VER = #{f.aiPromptVer,jdbcType=VARCHAR},
+               AI_BIZ_TERM = #{f.aiBizTerm,jdbcType=VARCHAR},
+               AI_VERIFY_REASON = #{f.aiVerifyReason,jdbcType=VARCHAR},
+               AI_VERIFY_NOTE = #{f.aiVerifyNote,jdbcType=VARCHAR},
+               AI_EVIDENCE_JSON = #{f.aiEvidenceJson,jdbcType=CLOB},
+               AI_CONFIDENCE = #{f.aiConfidence,jdbcType=VARCHAR},
+               AI_SOURCE = #{f.aiSource,jdbcType=VARCHAR},
+               VERIFY_SUGGEST = #{f.verifySuggest,jdbcType=VARCHAR},
+               VERIFY_CONFLICT_YN = #{f.verifyConflict,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler},
+               PHASE_NO = #{f.phaseNo,jdbcType=NUMERIC}
+         WHERE FLOW_ID = #{f.flowId} AND STEP_SEQ = #{f.stepSeq}
+    </update>
+
+    <update id="clearStepAi">
+        UPDATE RAW_METHOD_MATRIX
+           SET AI_DESC = NULL, AI_VERIFY_YN = NULL, AI_MODEL = NULL, AI_PROMPT_VER = NULL, AI_BIZ_TERM = NULL,
+               AI_VERIFY_REASON = NULL, AI_VERIFY_NOTE = NULL, AI_EVIDENCE_JSON = NULL, AI_CONFIDENCE = NULL,
+               AI_SOURCE = NULL, VERIFY_SUGGEST = NULL, VERIFY_CONFLICT_YN = 'N', PHASE_NO = NULL
+         WHERE RUN_ID = #{runId}
+    </update>
+
+    <!-- RAW_AI_FP = NULL: AI 결과가 바뀌면 3단계 AI 지문을 다시 계산하게 한다 (step3 9.1) -->
+    <update id="updateFlowStatus">UPDATE TB_ANALYSIS_FLOW SET AI_STATUS = #{status}, RAW_AI_FP = NULL WHERE FLOW_ID = #{flowId}</update>
+    <update id="updateFlowStatusForRun">UPDATE TB_ANALYSIS_FLOW SET AI_STATUS = #{status}, RAW_AI_FP = NULL WHERE RUN_ID = #{runId}</update>
+
+    <delete id="deleteSummaries">DELETE FROM TB_AI_FLOW_SUMMARY WHERE RUN_ID = #{runId}</delete>
+    <delete id="deleteSummary">DELETE FROM TB_AI_FLOW_SUMMARY WHERE FLOW_ID = #{flowId}</delete>
+    <delete id="deletePhases">DELETE FROM TB_AI_FLOW_PHASE WHERE RUN_ID = #{runId}</delete>
+    <delete id="deletePhasesOfFlow">DELETE FROM TB_AI_FLOW_PHASE WHERE FLOW_ID = #{flowId}</delete>
+
+    <insert id="insertSummary">
+        INSERT INTO TB_AI_FLOW_SUMMARY (FLOW_ID, RUN_ID, FLOW_TITLE, FLOW_SUMMARY, UI_CONTEXT_JSON, MERMAID_TEXT,
+                                        AI_MODEL, AI_PROMPT_VER, AI_SOURCE, STATUS)
+        VALUES (#{f.flowId}, #{runId}, #{f.title,jdbcType=VARCHAR}, #{f.summary,jdbcType=CLOB},
+                #{f.uiContextJson,jdbcType=CLOB}, #{f.mermaid,jdbcType=CLOB}, #{f.aiModel,jdbcType=VARCHAR},
+                #{f.aiPromptVer,jdbcType=VARCHAR}, #{f.aiSource}, #{f.status})
+    </insert>
+
+    <insert id="insertPhase">
+        INSERT INTO TB_AI_FLOW_PHASE (FLOW_ID, PHASE_NO, RUN_ID, PHASE_NAME, FROM_SEQ, TO_SEQ, PHASE_DESC, SOURCE)
+        VALUES (#{f.flowId}, #{f.phaseNo}, #{runId}, #{f.name}, #{f.fromSeq}, #{f.toSeq}, #{f.desc,jdbcType=VARCHAR},
+                #{f.source})
+    </insert>
+
+    <insert id="insertCallLog">
+        INSERT INTO TB_AI_CALL_LOG (RUN_ID, FLOW_ID, METHOD_ID, PASS_NO, ATTEMPT, ENGINE, AI_MODEL, AI_PROMPT_VER,
+                                    PROMPT_TOKENS, COMPLETION_TOKENS, LATENCY_MS, RESULT, ERROR_CODE, ERROR_DETAIL,
+                                    MASKED_BODY)
+        VALUES (#{runId}, #{f.flowId,jdbcType=NUMERIC}, #{f.methodId,jdbcType=NUMERIC}, #{f.passNo}, #{f.attempt},
+                #{f.engine}, #{f.aiModel}, #{f.aiPromptVer}, #{f.promptTokens,jdbcType=NUMERIC},
+                #{f.completionTokens,jdbcType=NUMERIC}, #{f.latencyMs,jdbcType=NUMERIC}, #{f.result},
+                #{f.errorCode,jdbcType=VARCHAR}, #{f.errorDetail,jdbcType=VARCHAR}, #{f.maskedBody,jdbcType=CLOB})
+    </insert>
+
+    <!-- ============================================================ cache (13.3) -->
+
+    <select id="findCache" resultType="string">
+        SELECT JSON_SERIALIZE(RESULT_JSON RETURNING CLOB) FROM TB_AI_ANNOT_CACHE WHERE CACHE_KEY = #{cacheKey}
+    </select>
+
+    <update id="touchCache">
+        UPDATE TB_AI_ANNOT_CACHE SET HIT_COUNT = HIT_COUNT + 1, LAST_HIT_AT = SYSTIMESTAMP WHERE CACHE_KEY = #{cacheKey}
+    </update>
+
+    <insert id="mergeCache">
+        MERGE INTO TB_AI_ANNOT_CACHE c
+        USING (SELECT #{cacheKey} AS K FROM DUAL) s ON (c.CACHE_KEY = s.K)
+        WHEN NOT MATCHED THEN INSERT (CACHE_KEY, METHOD_KEY_HASH, BODY_HASH, GROUNDING_HASH, AI_MODEL, AI_PROMPT_VER,
+                                      RESULT_JSON)
+        VALUES (#{cacheKey}, #{methodKeyHash}, #{bodyHash,jdbcType=CHAR}, #{groundingHash}, #{model}, #{promptVersion},
+                #{resultJson,jdbcType=CLOB})
+    </insert>
+
+    <delete id="purgeCache">
+        DELETE FROM TB_AI_ANNOT_CACHE WHERE NVL(LAST_HIT_AT, CREATED_AT) &lt; SYSTIMESTAMP - NUMTODSINTERVAL(#{days}, 'DAY')
+    </delete>
+
+    <!-- ============================================================ facts of a stored RUN -->
+
+    <select id="selectMethods" resultType="com.testmanager.analyzer.model.MethodFact">
+        SELECT METHOD_ID AS "methodId", METHOD_KEY AS "methodKey", METHOD_KEY_HASH AS "methodKeyHash",
+               CLASS_FQN AS "classFqn", METHOD_NAME AS "methodName", PARAM_COUNT AS "paramCount",
+               SIGNATURE AS "signature", RETURN_TYPE AS "returnType", CLASS_KIND AS "classKind",
+               STEREOTYPE AS "stereotype", MODIFIERS AS "modifiers",
+               CASE ABSTRACT_YN WHEN 'Y' THEN 1 ELSE 0 END AS "abstractMethod",
+               FILE_PATH AS "filePath", BEGIN_LINE AS "beginLine", END_LINE AS "endLine",
+               ENTRY_TYPE AS "entryType", HTTP_METHOD AS "httpMethod", URL_PATH AS "urlPath",
+               ENTRY_DETAIL AS "entryDetail", JSON_SERIALIZE(ANNOTATIONS_JSON RETURNING CLOB) AS "annotationsJson",
+               JAVADOC AS "javadoc", BODY_HASH AS "bodyHash", CODE_SNIPPET AS "codeSnippet"
+          FROM TB_SRC_METHOD WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="selectParams" resultType="com.testmanager.analyzer.model.ParamFact">
+        SELECT METHOD_ID AS "methodId", PARAM_SEQ AS "paramSeq", PARAM_NAME AS "paramName",
+               PARAM_TYPE AS "paramType", PARAM_TYPE_FQN AS "paramTypeFqn", INPUT_SOURCE AS "inputSource",
+               SOURCE_NAME AS "sourceName", CASE REQUIRED_YN WHEN 'Y' THEN 1 ELSE 0 END AS "required",
+               JSON_SERIALIZE(ANNOTATIONS_JSON RETURNING CLOB) AS "annotationsJson"
+          FROM TB_METHOD_PARAM WHERE RUN_ID = #{runId}
+         ORDER BY METHOD_ID, PARAM_SEQ
+    </select>
+
+    <select id="selectCalls" resultType="com.testmanager.analyzer.model.CallFact">
+        SELECT CALL_ID AS "callId", CALLER_METHOD_ID AS "callerMethodId", CALL_SEQ AS "callSeq",
+               CALLEE_METHOD_ID AS "calleeMethodId", CALLEE_KEY AS "calleeKey", CALLEE_NAME AS "calleeName",
+               ARG_COUNT AS "argCount", SCOPE_TEXT AS "scopeText", SCOPE_TYPE AS "scopeType",
+               CALL_KIND AS "callKind", RESOLVE_STATUS AS "resolveStatus", IMPL_RESOLVE AS "implResolve",
+               LINE_NO AS "lineNo"
+          FROM TB_METHOD_CALL WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="selectSqls" resultType="com.testmanager.analyzer.model.SqlStmtFact">
+        SELECT SQL_STMT_ID AS "sqlStmtId", SQL_KEY AS "sqlKey", SQL_SOURCE AS "sqlSource", STMT_TYPE AS "stmtType",
+               NAMESPACE AS "namespace", STMT_ID AS "stmtId", FILE_PATH AS "filePath", BEGIN_LINE AS "beginLine",
+               END_LINE AS "endLine", STATIC_SQL AS "staticSql", NORMALIZED_SQL AS "normalizedSql"
+          FROM TB_SQL_STMT WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="selectSqlMaps" resultType="map">
+        SELECT METHOD_ID AS "methodId", SQL_STMT_ID AS "sqlStmtId", MAP_RULE AS "mapRule", CONFIDENCE AS "confidence"
+          FROM TB_METHOD_SQL_MAP WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="selectFlows" resultType="com.testmanager.analyzer.model.FlowFact">
+        SELECT FLOW_ID AS "flowId", FLOW_KEY AS "flowKey", FLOW_KEY_HASH AS "flowKeyHash",
+               ENTRY_METHOD_ID AS "entryMethodId", ENTRY_TYPE AS "entryType", HTTP_METHOD AS "httpMethod",
+               URL_PATH AS "urlPath", ENTRY_DETAIL AS "entryDetail", MAX_DEPTH AS "maxDepth",
+               DB_STEP_COUNT AS "dbStepCount", EXT_IF_COUNT AS "extIfCount", VERIFY_POINT_COUNT AS "verifyPointCount",
+               CYCLE_CUT_COUNT AS "cycleCutCount", UNRESOLVED_COUNT AS "unresolvedCount",
+               CASE TRUNCATED_YN WHEN 'Y' THEN 1 ELSE 0 END AS "truncated"
+          FROM TB_ANALYSIS_FLOW WHERE RUN_ID = #{runId}
+         ORDER BY FLOW_ID
+    </select>
+
+    <select id="selectSteps" resultType="com.testmanager.analyzer.model.FlowStep">
+        SELECT FLOW_ID AS "flowId", STEP_SEQ AS "stepSeq", PARENT_STEP_SEQ AS "parentStepSeq",
+               CALL_DEPTH AS "callDepth", METHOD_ID AS "methodId", CALL_ID AS "callId", STEP_KEY AS "stepKey",
+               STEP_NAME AS "stepName", STEP_TYPE AS "stepType", CALL_KIND AS "callKind",
+               RESOLVE_STATUS AS "resolveStatus", CUT_REASON AS "cutReason", SQL_STMT_ID AS "sqlStmtId",
+               SQL_KEY AS "sqlKey", CASE HAS_DB_ACCESS WHEN 'Y' THEN 1 ELSE 0 END AS "dbAccess",
+               CASE HAS_EXT_IF WHEN 'Y' THEN 1 ELSE 0 END AS "extIf",
+               CASE IS_VERIFY_POINT WHEN 'Y' THEN 1 ELSE 0 END AS "verifyPoint", VERIFY_REASON AS "verifyReason"
+          FROM RAW_METHOD_MATRIX WHERE RUN_ID = #{runId}
+         ORDER BY FLOW_ID, STEP_SEQ
+    </select>
+
+    <resultMap id="storedDesc" type="java.util.LinkedHashMap">
+        <result column="flowId" property="flowId" javaType="long"/>
+        <result column="stepSeq" property="stepSeq" javaType="int"/>
+        <result column="aiDesc" property="aiDesc" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectStoredDesc" resultMap="storedDesc">
+        SELECT FLOW_ID AS "flowId", STEP_SEQ AS "stepSeq", AI_DESC AS "aiDesc"
+          FROM RAW_METHOD_MATRIX WHERE RUN_ID = #{runId} AND AI_DESC IS NOT NULL AND AI_SOURCE IN ('LLM', 'CACHE')
+    </select>
+
+    <select id="findLinkedFrontendRun" resultType="long">
+        SELECT MAX(RUN_ID) FROM TB_ANALYSIS_RUN
+         WHERE LINKED_RUN_ID = #{runId} AND SOURCE_KIND = 'FRONTEND' AND STATUS = 'COMPLETED'
+    </select>
+
+    <!-- ============================================================ API reads (14장) -->
+
+    <select id="findFlow" resultType="map">
+        SELECT FLOW_ID AS "flowId", RUN_ID AS "runId", FLOW_KEY AS "flowKey", ENTRY_METHOD_ID AS "entryMethodId",
+               ENTRY_TYPE AS "entryType", HTTP_METHOD AS "httpMethod", URL_PATH AS "urlPath",
+               STEP_COUNT AS "stepCount", VERIFY_POINT_COUNT AS "verifyPointCount", AI_STATUS AS "aiStatus"
+          FROM TB_ANALYSIS_FLOW WHERE FLOW_ID = #{flowId}
+    </select>
+
+    <resultMap id="stepView" type="java.util.LinkedHashMap">
+        <result column="aiDesc" property="aiDesc" javaType="string" jdbcType="CLOB"/>
+        <result column="aiEvidenceJson" property="aiEvidenceJson" javaType="string" jdbcType="CLOB"/>
+        <result column="sqlText" property="sqlText" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectStepsView" resultMap="stepView">
+        SELECT m.FLOW_ID AS "flowId", m.STEP_SEQ AS "stepSeq", m.PARENT_STEP_SEQ AS "parentStepSeq",
+               m.CALL_DEPTH AS "callDepth", m.METHOD_ID AS "methodId", m.STEP_KEY AS "stepKey",
+               m.STEP_NAME AS "stepName", m.STEP_TYPE AS "stepType", m.CALL_KIND AS "callKind",
+               m.RESOLVE_STATUS AS "resolveStatus", m.CUT_REASON AS "cutReason", m.SQL_STMT_ID AS "sqlStmtId",
+               m.SQL_KEY AS "sqlKey", s.STMT_TYPE AS "sqlType", s.NORMALIZED_SQL AS "sqlText",
+               m.HAS_DB_ACCESS AS "hasDbAccess", m.HAS_EXT_IF AS "hasExtIf",
+               m.IS_VERIFY_POINT AS "isVerifyPoint", m.VERIFY_REASON AS "verifyReason",
+               m.AI_DESC AS "aiDesc", m.AI_VERIFY_YN AS "aiVerifyYn", m.AI_VERIFY_REASON AS "aiVerifyReason",
+               m.AI_VERIFY_NOTE AS "aiVerifyNote", m.AI_BIZ_TERM AS "aiBizTerm", m.AI_CONFIDENCE AS "aiConfidence",
+               JSON_SERIALIZE(m.AI_EVIDENCE_JSON RETURNING CLOB) AS "aiEvidenceJson", m.AI_SOURCE AS "aiSource",
+               m.AI_MODEL AS "aiModel", m.AI_PROMPT_VER AS "aiPromptVer", m.VERIFY_SUGGEST AS "verifySuggest",
+               m.VERIFY_CONFLICT_YN AS "verifyConflictYn", m.PHASE_NO AS "phaseNo"
+          FROM RAW_METHOD_MATRIX m
+          LEFT JOIN TB_SQL_STMT s ON s.SQL_STMT_ID = m.SQL_STMT_ID
+         WHERE m.FLOW_ID = #{flowId}
+         ORDER BY m.STEP_SEQ
+    </select>
+
+    <resultMap id="summaryView" type="java.util.LinkedHashMap">
+        <result column="flowSummary" property="flowSummary" javaType="string" jdbcType="CLOB"/>
+        <result column="uiContextJson" property="uiContextJson" javaType="string" jdbcType="CLOB"/>
+        <result column="mermaid" property="mermaid" javaType="string" jdbcType="CLOB"/>
+    </resultMap>
+    <select id="selectSummary" resultMap="summaryView">
+        SELECT FLOW_ID AS "flowId", RUN_ID AS "runId", FLOW_TITLE AS "flowTitle", FLOW_SUMMARY AS "flowSummary",
+               JSON_SERIALIZE(UI_CONTEXT_JSON RETURNING CLOB) AS "uiContextJson", MERMAID_TEXT AS "mermaid",
+               AI_MODEL AS "aiModel", AI_PROMPT_VER AS "aiPromptVer", AI_SOURCE AS "aiSource", STATUS AS "status",
+               CREATED_AT AS "createdAt"
+          FROM TB_AI_FLOW_SUMMARY WHERE FLOW_ID = #{flowId}
+    </select>
+
+    <select id="selectPhases" resultType="com.testmanager.analyzer.ai.model.FlowPhase">
+        SELECT FLOW_ID AS "flowId", PHASE_NO AS "phaseNo", PHASE_NAME AS "name", FROM_SEQ AS "fromSeq",
+               TO_SEQ AS "toSeq", PHASE_DESC AS "desc", SOURCE AS "source"
+          FROM TB_AI_FLOW_PHASE WHERE FLOW_ID = #{flowId}
+         ORDER BY PHASE_NO
+    </select>
+
+    <select id="countFlowStatus" resultType="map">
+        SELECT AI_STATUS AS "status", COUNT(*) AS "count" FROM TB_ANALYSIS_FLOW WHERE RUN_ID = #{runId}
+         GROUP BY AI_STATUS ORDER BY AI_STATUS
+    </select>
+
+    <select id="selectFlowIdsNotIn" resultType="long">
+        SELECT FLOW_ID FROM TB_ANALYSIS_FLOW WHERE RUN_ID = #{runId} AND AI_STATUS &lt;&gt; #{status} ORDER BY FLOW_ID
+    </select>
+
+    <select id="selectCallLogs" resultType="map">
+        SELECT CALL_LOG_ID AS "callLogId", RUN_ID AS "runId", FLOW_ID AS "flowId", METHOD_ID AS "methodId",
+               PASS_NO AS "passNo", ATTEMPT AS "attempt", ENGINE AS "engine", AI_MODEL AS "aiModel",
+               AI_PROMPT_VER AS "aiPromptVer", PROMPT_TOKENS AS "promptTokens",
+               COMPLETION_TOKENS AS "completionTokens", LATENCY_MS AS "latencyMs", RESULT AS "result",
+               ERROR_CODE AS "errorCode", ERROR_DETAIL AS "errorDetail", CREATED_AT AS "createdAt"
+          FROM TB_AI_CALL_LOG
+        <where>
+            <if test="runId != null">RUN_ID = #{runId}</if>
+            <if test="result != null">AND RESULT = #{result}</if>
+        </where>
+         ORDER BY CALL_LOG_ID
+         OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+    </select>
+
+    <select id="countCallLogs" resultType="long">
+        SELECT COUNT(*) FROM TB_AI_CALL_LOG
+        <where>
+            <if test="runId != null">RUN_ID = #{runId}</if>
+            <if test="result != null">AND RESULT = #{result}</if>
+        </where>
+    </select>
+</mapper>

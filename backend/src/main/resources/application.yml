@@ -1,0 +1,228 @@
+spring:
+  application:
+    name: test-manager
+  profiles:
+    default: local
+  config:
+    # Read the project-root .env (KEY=VALUE) so local runs share docker-compose settings.
+    # Real OS environment variables still take precedence.
+    import:
+      - optional:file:../.env[.properties]
+      - optional:file:./.env[.properties]
+
+  # Oracle (Docker: container-registry.oracle.com/database/free, PDB = FREEPDB1)
+  # Every value can be overridden with environment variables (see ../.env.example).
+  datasource:
+    url: ${DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+    username: ${DB_USERNAME:${APP_USER:TESTMGR}}
+    password: ${DB_PASSWORD:${APP_USER_PASSWORD:}}
+    driver-class-name: oracle.jdbc.OracleDriver
+    hikari:
+      pool-name: testmgr-pool
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 10000
+      data-source-properties:
+        # getObject() on a native JSON column returns its text (without this: ORA-18722).
+        "[oracle.jdbc.jsonDefaultGetObjectType]": java.lang.String
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    table: TM_FLYWAY_HISTORY
+
+  servlet:
+    multipart:
+      max-file-size: 50MB       # 테스트 결과/결함 증빙 자료 업로드
+      max-request-size: 100MB
+
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  type-aliases-package: com.testmanager
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: "NULL"
+    default-fetch-size: 100
+    default-statement-timeout: 30
+
+logging:
+  level:
+    # Never log MyBatis parameters of the analyzer: they carry source code and SQL text (design 10.2)
+    com.testmanager.analyzer.persist: INFO
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when-authorized
+
+app:
+  cors:
+    # Origins allowed to call /api/** when the frontend is served separately
+    # (e.g. VS Code Live Server). Not needed when served by Spring Boot itself.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5510,http://127.0.0.1:5510,http://localhost:5500,http://127.0.0.1:5500}
+
+# AST analyzer (design 10.1). Credentials come from environment variables only.
+analyzer:
+  # Filled by Maven resource filtering (spring-boot-starter-parent, @..@ delimiters)
+  tool-version: "test-manager/@project.version@ javaparser/@javaparser.version@ jgit/@jgit.version@"
+  workspace-dir: ${ANALYZER_WORKSPACE:/data/tm-analyzer/work}
+  language-level: JAVA_17
+  # 전역 기본 문자셋. 시스템 기본 정보의 소스 문자셋(cpms: MS949)이 우선 (system_info_manager Q6)
+  charset-fallback: ${ANALYZER_CHARSET_FALLBACK:UTF-8}
+  # 시스템 비밀값·테스트 환경 비밀값 암호화 키 (AES, Base64 16/24/32바이트). 비우면 {workspace}/keys/secret.key 를 한 번 만들어 사용
+  security:
+    secret-key: ${TM_SECRET_KEY:}
+  # 화면 구분 (시스템별 분석 규칙 screen-group.* 가 우선)
+  screen-group:
+    prefixes: {MENU: SCR, COMMON: COM}
+  batch:
+    size: 500
+  source:
+    allowed-local-roots: ${ANALYZER_ALLOWED_LOCAL_ROOTS:}
+    # 작업 지시 화면 소스 탐색기: 허용 루트가 비었을 때 파일 시스템 루트 목록 허용 여부 (비우면 local 프로파일만 허용)
+    browse-any-directory: ${ANALYZER_BROWSE_ANY_DIRECTORY:}
+    lib-dirs: ${ANALYZER_LIB_DIRS:}
+    include-test-sources: false
+    retry-count: 3
+    retry-interval-seconds: 10
+    git-username: ${GIT_USERNAME:}
+    git-password: ${GIT_PASSWORD:}
+    svn-username: ${SVN_USERNAME:}
+    svn-password: ${SVN_PASSWORD:}
+  parse:
+    max-failure-rate: 0.10
+  entry:
+    custom-annotations: ${ANALYZER_CUSTOM_ENTRY_ANNOTATIONS:}
+  flow:
+    max-depth: 15
+    max-steps-per-flow: 300
+  sql:
+    include-max-depth: 10
+  issue:
+    max-per-code: 500
+  queue:
+    capacity: 20
+  # Frontend screen analyzer (frontend_screen_analyzer_design 10). Runs on RUNs with sourceKind FULL or FRONTEND.
+  frontend:
+    enabled: true
+    adapters: [JSP, REACT]
+    common-paths: []                     # 공통 화면 폴더 — 시스템 분석 규칙 frontend.common-paths 로 지정 (cpms: cocm/**)
+    common-controllers: {}               # 공통 컨트롤러 → 기능명 — 시스템 분석 규칙 (cpms: File·Sanctn·FindController)
+    common-screen-min-menus: 3           # 이 수 이상의 메뉴가 쓰는 화면은 공통 화면
+    context-paths: []                    # 추가 컨텍스트 경로 (server.servlet.context-path는 자동)
+    closure:
+      max-depth: 4
+      expand-link-menu: false            # 다른 메뉴 진입 화면에서 멈춤 (LINK_MENU)
+    program:
+      scope: REACHED                     # REACHED | CONTROLLER_ALL
+      nested-service: MERGE              # MERGE | SEPARATE
+    menu:
+      # 메뉴 출처가 등록되지 않은 시스템용 기본값. 시스템 관리 화면의 메뉴 출처(TB_SYS_MENU_SOURCE)가 우선
+      source: ${FE_MENU_SOURCE:FILE}     # FILE | DB | STATIC | NONE (업로드한 CSV가 있으면 우선)
+      order-rule: TREE                   # 화면 구분(SCR) 번호 순서: SOURCE | TREE | TYPE_TREE | MENU_ID
+      file: menu.csv
+      jdbc-url: ${FE_MENU_JDBC_URL:}
+      username: ${FE_MENU_DB_USERNAME:}
+      password: ${FE_MENU_DB_PASSWORD:}
+      query: ${FE_MENU_QUERY:}           # 읽기 전용 SELECT 1개
+      static-file: ${FE_MENU_STATIC_FILE:}
+      leaf-only: true
+    jsp:
+      webapp-root: src/main/webapp
+      view-prefix: /WEB-INF/jsp/
+      view-suffix: .jsp
+      url-suffix: .do
+      # context-path-exprs: 기본값(pageContext.request.contextPath, ctx)은 코드에 있음 (yml에 적으면 Spring 자리표시자로 해석됨)
+      call-chain-max-depth: 5
+      # 실행 시점에 뷰 이름을 만드는 공통 컨트롤러 도우미 규칙은 시스템 분석 규칙 frontend.jsp.view-conventions 로 지정
+      # (cpms: 전자정부 GenericController.viewMapper — src/main/resources/system/legacy-analyze-rules.json 참고)
+      view-conventions: []
+      ajax-wrappers: []                  # 예: {name: fn_ajax, url-arg: 0, data-arg: 1, purpose: DATA}
+    react:
+      runner: AUTO                       # AUTO | NODE | GRAAL(미제공)
+      node-path: ${FE_NODE_PATH:node}
+      typescript-path: ${FE_TYPESCRIPT_PATH:}
+      timeout-seconds: 600
+    runtime:
+      settle-ms: 1500
+      mask-headers: [cookie, authorization]
+  # Code analysis agent, AI_DONE stage (step2_code_analysis_agent_design_plan 15장). Off by default (AI-disabled mode).
+  ai:
+    enabled: ${AI_ENABLED:false}
+    engine: ${AI_ENGINE:ollama}                # ollama | openai (vLLM 등 OpenAI 호환)
+    base-url: ${AI_BASE_URL:http://localhost:11434}
+    allowed-hosts: ${AI_ALLOWED_HOSTS:localhost,127.0.0.1}   # 내부망 호스트만 (16장)
+    pass1-profile: fast
+    pass2-profile: quality
+    profiles:
+      fast:
+        model: ${AI_FAST_MODEL:qwen2.5-coder:7b-instruct}
+        num-ctx: 16384
+        concurrency: 2
+      quality:
+        model: ${AI_QUALITY_MODEL:qwen2.5-coder:32b-instruct}
+        num-ctx: 32768
+        concurrency: 1
+    prompt-version: p2-20261208-1
+    pass1-max-tokens: 512
+    pass2-max-tokens: 2048
+    timeout:
+      connect-seconds: 5
+      pass1-seconds: 120
+      pass2-seconds: 300
+    retry:
+      max-attempts: 3
+      initial-backoff-millis: 2000
+    schema-retry: 2
+    circuit-open-after: 5
+    max-failure-rate: 0.5
+    max-flows-per-run: 2000
+    pass2-chunk-steps: 80
+    mermaid-max-depth: 4
+    mermaid-max-steps: 150
+    cache:
+      enabled: true
+      ttl-days: 180
+    store-masked-body: false
+    # 외부 AI (Claude) — analyzer.testgen.ai-provider=CLAUDE 일 때 테스트 생성이 사용. 홈 화면에서 저장한 값이 우선.
+    claude:
+      api-key: ${ANTHROPIC_API_KEY:}           # 비우면 SDK가 ANTHROPIC_API_KEY · ant auth login 프로필을 읽음
+      model: ${CLAUDE_MODEL:claude-opus-5-5}
+      effort: medium                           # low | medium | high
+      max-tokens: 16000
+      timeout-seconds: 300
+  gpu:
+    exclusive: false                           # 단일 노드에서 sLLM과 Playwright 상호 배타 (12.4)
+  # 3단계 사용자 인터랙티브 보정 루프 (step3_human_loop_design_plan 12.2)
+  hitl:
+    lock-ttl-minutes: 10                       # 편집 잠금 만료 (화면이 60초마다 연장)
+    autosave-seconds: 60                       # 자동 임시저장 주기
+    render-debounce-ms: 300                    # 다이어그램 디바운스
+    mermaid-max-depth: 4
+    mermaid-max-steps: 150
+    conflict-must-resolve: true                # E5: 검토 필요 단계 판단 전 확정 불가
+    require-reason-on-rule-override: true      # E6: 규칙 검증 대상 해제·제외 시 사유 필수
+    max-steps: 2000                            # 초과 흐름은 읽기 전용
+    max-phases: 30
+  # 4단계 테스트 생성 (step4 16.2). 대상 DB는 작업 지시 화면의 SQL 실행기(읽기 전용 SELECT)가 사용한다.
+  testgen:
+    ai-provider: ${TESTGEN_AI_PROVIDER:LOCAL}  # LOCAL(내부 LLM: analyzer.ai 엔진) | CLAUDE(외부). 홈 화면에서 변경 가능
+    target-db:
+      enabled: ${TARGET_DB_ENABLED:false}
+      url: ${TARGET_DB_URL:}
+      username: ${TARGET_DB_USERNAME:}
+      password: ${TARGET_DB_PASSWORD:}
+      query-timeout-seconds: ${TARGET_DB_QUERY_TIMEOUT:30}
+      max-rows: ${TARGET_DB_MAX_ROWS:500}

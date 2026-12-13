@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.testmanager.analyzer.persist.FrontendQueryMapper">
+
+    <!-- backend facts of the linked RUN (only what BackendModel uses) -->
+    <select id="selectMethods" resultType="com.testmanager.analyzer.model.MethodFact">
+        SELECT METHOD_ID AS "methodId", METHOD_KEY AS "methodKey", METHOD_KEY_HASH AS "methodKeyHash",
+               CLASS_FQN AS "classFqn", METHOD_NAME AS "methodName", PARAM_COUNT AS "paramCount",
+               SIGNATURE AS "signature", RETURN_TYPE AS "returnType", CLASS_KIND AS "classKind",
+               STEREOTYPE AS "stereotype", MODIFIERS AS "modifiers",
+               CASE ABSTRACT_YN WHEN 'Y' THEN 1 ELSE 0 END AS "abstractMethod",
+               FILE_PATH AS "filePath", BEGIN_LINE AS "beginLine", END_LINE AS "endLine",
+               ENTRY_TYPE AS "entryType", HTTP_METHOD AS "httpMethod", URL_PATH AS "urlPath",
+               ENTRY_DETAIL AS "entryDetail"
+          FROM TB_SRC_METHOD WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="selectParams" resultType="com.testmanager.analyzer.model.ParamFact">
+        SELECT METHOD_ID AS "methodId", PARAM_SEQ AS "paramSeq", PARAM_NAME AS "paramName",
+               PARAM_TYPE AS "paramType", PARAM_TYPE_FQN AS "paramTypeFqn", INPUT_SOURCE AS "inputSource",
+               SOURCE_NAME AS "sourceName", CASE REQUIRED_YN WHEN 'Y' THEN 1 ELSE 0 END AS "required"
+          FROM TB_METHOD_PARAM WHERE RUN_ID = #{runId}
+         ORDER BY METHOD_ID, PARAM_SEQ
+    </select>
+
+    <select id="selectCalls" resultType="com.testmanager.analyzer.model.CallFact">
+        SELECT CALL_ID AS "callId", CALLER_METHOD_ID AS "callerMethodId", CALL_SEQ AS "callSeq",
+               CALLEE_METHOD_ID AS "calleeMethodId", CALLEE_KEY AS "calleeKey", CALLEE_NAME AS "calleeName",
+               ARG_COUNT AS "argCount", SCOPE_TEXT AS "scopeText", SCOPE_TYPE AS "scopeType",
+               CALL_KIND AS "callKind", RESOLVE_STATUS AS "resolveStatus", IMPL_RESOLVE AS "implResolve",
+               LINE_NO AS "lineNo"
+          FROM TB_METHOD_CALL WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="selectFlows" resultType="com.testmanager.analyzer.model.FlowFact">
+        SELECT FLOW_ID AS "flowId", FLOW_KEY AS "flowKey", FLOW_KEY_HASH AS "flowKeyHash",
+               ENTRY_METHOD_ID AS "entryMethodId", ENTRY_TYPE AS "entryType", HTTP_METHOD AS "httpMethod",
+               URL_PATH AS "urlPath", MAX_DEPTH AS "maxDepth", DB_STEP_COUNT AS "dbStepCount",
+               UNRESOLVED_COUNT AS "unresolvedCount", CASE TRUNCATED_YN WHEN 'Y' THEN 1 ELSE 0 END AS "truncated"
+          FROM TB_ANALYSIS_FLOW WHERE RUN_ID = #{runId}
+    </select>
+
+    <select id="selectSteps" resultType="com.testmanager.analyzer.model.FlowStep">
+        SELECT FLOW_ID AS "flowId", STEP_SEQ AS "stepSeq", PARENT_STEP_SEQ AS "parentStepSeq",
+               CALL_DEPTH AS "callDepth", METHOD_ID AS "methodId", CALL_ID AS "callId", STEP_KEY AS "stepKey",
+               STEP_NAME AS "stepName", STEP_TYPE AS "stepType", CALL_KIND AS "callKind",
+               RESOLVE_STATUS AS "resolveStatus", CUT_REASON AS "cutReason", SQL_STMT_ID AS "sqlStmtId",
+               SQL_KEY AS "sqlKey", CASE HAS_DB_ACCESS WHEN 'Y' THEN 1 ELSE 0 END AS "dbAccess"
+          FROM RAW_METHOD_MATRIX WHERE RUN_ID = #{runId}
+         ORDER BY FLOW_ID, STEP_SEQ
+    </select>
+
+    <!-- USER_FE_MAPPING -->
+    <sql id="decisionColumns">
+        DECISION_ID AS "decisionId", PROJECT_CODE AS "projectCode", TARGET_KIND AS "targetKind",
+        TARGET_KEY AS "targetKey", ACTION AS "action", JSON_SERIALIZE(VALUE_JSON RETURNING CLOB) AS "valueJson",
+        BASE_RUN_ID AS "baseRunId", MEMO AS "memo", CASE ACTIVE_YN WHEN 'Y' THEN 1 ELSE 0 END AS "active",
+        DECIDED_BY AS "decidedBy", DECIDED_AT AS "decidedAt"
+    </sql>
+
+    <select id="selectDecisions" resultType="com.testmanager.analyzer.frontend.model.UserDecision">
+        SELECT <include refid="decisionColumns"/> FROM USER_FE_MAPPING
+         WHERE PROJECT_CODE = #{projectCode}
+        <if test="activeOnly">AND ACTIVE_YN = 'Y'</if>
+         ORDER BY DECISION_ID
+    </select>
+
+    <select id="findDecision" resultType="com.testmanager.analyzer.frontend.model.UserDecision">
+        SELECT <include refid="decisionColumns"/> FROM USER_FE_MAPPING WHERE DECISION_ID = #{decisionId}
+    </select>
+
+    <insert id="insertDecision" useGeneratedKeys="true" keyProperty="d.decisionId" keyColumn="DECISION_ID">
+        INSERT INTO USER_FE_MAPPING (PROJECT_CODE, TARGET_KIND, TARGET_KEY, ACTION, VALUE_JSON, BASE_RUN_ID, MEMO, ACTIVE_YN, DECIDED_BY)
+        VALUES (#{d.projectCode}, #{d.targetKind}, #{d.targetKey}, #{d.action}, #{d.valueJson,jdbcType=CLOB},
+                #{d.baseRunId,jdbcType=NUMERIC}, #{d.memo,jdbcType=VARCHAR}, 'Y', #{d.decidedBy})
+    </insert>
+
+    <update id="deactivateDecision">
+        UPDATE USER_FE_MAPPING SET ACTIVE_YN = 'N', DECIDED_BY = #{decidedBy}, DECIDED_AT = SYSTIMESTAMP
+         WHERE DECISION_ID = #{decisionId}
+    </update>
+
+    <update id="updateCaptureStatus">
+        UPDATE TB_FE_CAPTURE SET STATUS = #{status}, STATS_JSON = #{statsJson,jdbcType=CLOB} WHERE CAPTURE_ID = #{captureId}
+    </update>
+
+    <select id="countFrontendFacts" resultType="int">
+        SELECT COUNT(*) FROM TB_FE_SCREEN WHERE RUN_ID = #{runId}
+    </select>
+    <!-- Controller return analysis stored by a BACKEND RUN (copied into each FRONTEND RUN linked to it) -->
+    <select id="selectViewResolves" resultType="com.testmanager.analyzer.frontend.model.ViewResolveFact">
+        SELECT METHOD_ID AS "methodId", VIEW_SEQ AS "viewSeq", RESULT_TYPE AS "resultType", VIEW_EXPR AS "viewExpr",
+               VIEW_NAME AS "viewName", TARGET_URL AS "targetUrl", RESOLVE_STATUS AS "resolveStatus", LINE_NO AS "lineNo"
+          FROM TB_FE_VIEW_RESOLVE WHERE RUN_ID = #{runId}
+         ORDER BY METHOD_ID, VIEW_SEQ
+    </select>
+</mapper>
