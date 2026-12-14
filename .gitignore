@@ -45,3 +45,9 @@ desktop.ini
 
 # --- Analysed system source (customer code, local only) ---
 WebContent/
+
+# --- Documents (local only: design docs, customer requirement docs) ---
+*.pdf
+*.PDF
+*.docx
+*.DOCX
