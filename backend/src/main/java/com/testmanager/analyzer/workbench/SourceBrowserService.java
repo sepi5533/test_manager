@@ -47,6 +47,10 @@ public class SourceBrowserService {
     public record Entry(String name, String path, List<String> markers) {
     }
 
+    /** File of the chosen extensions (name and size only, never the content). */
+    public record FileEntry(String name, String path, long size) {
+    }
+
     /** Roots the explorer starts from. */
     public List<Path> roots() {
         List<String> allowed = props.getSource().getAllowedLocalRoots();
@@ -82,6 +86,22 @@ public class SourceBrowserService {
     }
 
     public Map<String, Object> list(String path) {
+        return list(path, null);
+    }
+
+    /**
+     * Sub-directories of path and, with fileExts (comma separated, e.g. "pdf,md"), its files of those extensions as
+     * fileEntries (file picker mode).
+     */
+    public Map<String, Object> list(String path, String fileExts) {
+        Set<String> pick = new LinkedHashSet<>();
+        if (fileExts != null) {
+            for (String x : fileExts.split(",")) {
+                if (!x.isBlank()) {
+                    pick.add(x.strip().toLowerCase(Locale.ROOT).replaceFirst("^\\.", ""));
+                }
+            }
+        }
         List<Path> roots = roots();
         Map<String, Object> out = new LinkedHashMap<>();
         if (path == null || path.isBlank()) {
@@ -103,6 +123,7 @@ public class SourceBrowserService {
         Path root = roots.stream().filter(realDir::startsWith).findFirst()
                 .orElseThrow(() -> new AnalyzerException(ErrorCode.WORK_002, "허용된 소스 루트 밖의 경로: " + dir));
         List<Entry> entries = new ArrayList<>();
+        List<FileEntry> picked = new ArrayList<>();
         Map<String, Integer> files = new LinkedHashMap<>();
         boolean truncated = false;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(realDir)) {
@@ -120,6 +141,15 @@ public class SourceBrowserService {
                 } else {
                     int dot = name.lastIndexOf('.');
                     String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+                    if ((pick.contains(ext) || pick.contains("*")) && picked.size() < MAX_ENTRIES) {
+                        long size;
+                        try {
+                            size = Files.size(p);
+                        } catch (IOException e) {
+                            size = -1;
+                        }
+                        picked.add(new FileEntry(name, p.toString(), size));
+                    }
                     if (Set.of("java", "xml", "jsp", "js", "html", "htm", "ts", "vue", "properties", "yml").contains(ext)) {
                         files.merge(ext, 1, Integer::sum);
                     }
@@ -136,6 +166,10 @@ public class SourceBrowserService {
         out.put("markers", markers(realDir));
         out.put("files", files);
         out.put("entries", entries);
+        if (!pick.isEmpty()) {
+            picked.sort(Comparator.comparing(e -> e.name().toLowerCase(Locale.ROOT)));
+            out.put("fileEntries", picked);
+        }
         out.put("truncated", truncated);
         return out;
     }

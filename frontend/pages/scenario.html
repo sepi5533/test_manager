@@ -42,7 +42,7 @@
         <label>분석 RUN <select id="f-run" data-testid="sc-run"></select></label>
         <label title="선택한 RUN이 아닌 이전 RUN의 확정 흐름으로 만든 시나리오 (새 RUN 흐름으로 재생성 전)"><input id="f-other" type="checkbox" data-testid="sc-other-runs"> 이전 RUN 시나리오</label>
         <span class="muted" id="f-runnote" data-testid="sc-run-note"></span>
-        <label>검색 <input id="f-q" type="search" placeholder="시나리오 ID · 이름" size="24" data-testid="sc-q"></label>
+        <label>검색 <input id="f-q" type="search" placeholder="시나리오 ID · 이름 · 요구사항 ID" size="28" data-testid="sc-q"></label>
         <label>업무 모듈 <select id="f-module" data-testid="sc-module"><option value="">전체</option></select></label>
         <label>업무 코드 <input id="f-biz" type="text" size="10" data-testid="sc-bizcode"></label>
         <label>상태 <select id="f-status" data-testid="sc-status">
@@ -81,13 +81,13 @@
         <div id="d-banner"></div>
         <div class="tg-head-grid">
           <label class="tg-field full"><span>시나리오명</span><input id="h-name" type="text" maxlength="255" data-testid="sc-h-name"></label>
-          <label class="tg-field"><span>업무 설명</span><textarea id="h-desc" maxlength="4000" rows="4" data-testid="sc-h-desc"></textarea></label>
-          <label class="tg-field"><span>업무 절차 <small class="muted">(테스트 담당자가 수행하는 순서)</small></span><textarea id="hh-businessSteps" maxlength="4000" rows="4" data-testid="sc-h-business"></textarea></label>
+          <label class="tg-field"><span>업무 설명 <button type="button" class="btn-sm btn-sec tg-expand" data-expand="h-desc" data-testid="sc-expand-h-desc">크게 보기</button></span><textarea id="h-desc" maxlength="4000" rows="4" data-testid="sc-h-desc"></textarea></label>
+          <label class="tg-field"><span>업무 절차 <small class="muted">(테스트 담당자가 수행하는 순서)</small> <button type="button" class="btn-sm btn-sec tg-expand" data-expand="hh-businessSteps" data-testid="sc-expand-hh-businessSteps">크게 보기</button></span><textarea id="hh-businessSteps" maxlength="4000" rows="4" data-testid="sc-h-business"></textarea></label>
         </div>
         <div class="tg-std" data-testid="sc-std">
           <div class="tg-std-title">표준 항목 <small class="muted">테스트 표준 가이드 3장 · 생성값을 고치면 재생성해도 유지됩니다</small></div>
           <div class="tg-std-grid">
-            <label class="tg-field"><span>요구사항 ID</span><input id="hh-reqId" type="text" maxlength="1000" placeholder="예: REQ-CPCL-001" data-testid="sc-h-req"></label>
+            <div class="tg-field wide"><span>요구사항 ID <button type="button" id="hh-reqPick" class="btn-sm btn-sec" data-testid="sc-h-req-pick">선택</button></span><input id="hh-reqId" type="text" maxlength="1000" placeholder="예: BE-CpclSatAplcnt, FE-CNF_060401 (쉼표 구분)" data-testid="sc-h-req"><small id="hh-reqNames" class="muted" data-testid="sc-h-req-names"></small></div>
             <label class="tg-field"><span>업무 영역</span><input id="hh-bizAreaName" type="text" maxlength="200"></label>
             <label class="tg-field wide"><span>모듈·메뉴</span><input id="hh-menuPath" type="text" maxlength="500"></label>
             <label class="tg-field wide"><span>화면·버튼</span><input id="hh-screenPath" type="text" maxlength="500"></label>
@@ -104,9 +104,9 @@
           </div>
         </div>
         <div class="tg-head-grid">
-          <label class="tg-field"><span>처리 절차 <small class="muted">(호출 근거 · 기술 정보)</small></span><textarea id="h-proc" maxlength="4000" rows="3" data-testid="sc-h-proc"></textarea></label>
+          <label class="tg-field"><span>처리 절차 <small class="muted">(호출 근거 · 기술 정보)</small> <button type="button" class="btn-sm btn-sec tg-expand" data-expand="h-proc" data-testid="sc-expand-h-proc">크게 보기</button></span><textarea id="h-proc" maxlength="4000" rows="3" data-testid="sc-h-proc"></textarea></label>
           <label class="tg-field"><span>담당자</span><input id="h-owner" type="text" maxlength="100" data-testid="sc-h-owner"></label>
-          <div class="toolbar" style="align-self:end"><button type="button" id="h-save" class="btn-sm" data-testid="sc-h-save">머리 저장</button>
+          <div class="toolbar" style="align-self:end"><button type="button" id="h-save" class="btn-sm" data-testid="sc-h-save" title="시나리오명·업무 설명·처리 절차·담당자·표준 항목(요구사항 ID 등)을 저장합니다">시나리오 정보 저장</button>
             <span class="muted tg-readonly-note" id="h-note"></span></div>
         </div>
         <details class="tg-validation" id="d-validation" data-testid="sc-validation"><summary></summary><div></div></details>

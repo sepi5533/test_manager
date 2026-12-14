@@ -61,9 +61,12 @@ public class TestSpecService {
     private final UserFlowMapper userFlows;
     private final com.testmanager.analyzer.system.ModuleScopeService moduleScope;
 
+    private final RequirementService requirements;
+
     public TestSpecService(AnalyzerProperties props, SpecRepository repo, IdAllocator ids, TestGenRunService runs, UserFlowMapper userFlows,
-                           com.testmanager.analyzer.system.ModuleScopeService moduleScope) {
+                           com.testmanager.analyzer.system.ModuleScopeService moduleScope, RequirementService requirements) {
         this.moduleScope = moduleScope;
+        this.requirements = requirements;
         this.props = props;
         this.userFlows = userFlows;
         this.repo = repo;
@@ -157,6 +160,7 @@ public class TestSpecService {
         requireUser(user);
         Spec.Scenario s = editable(scenarioId, lockOf(body));
         String before = s.getScenarioName();
+        Object reqBefore = s.head("reqId");
         if (body.containsKey("scenarioName")) {
             String name = text(body.get("scenarioName"), 255, "scenarioName");
             if (name == null || name.isBlank()) {
@@ -208,6 +212,10 @@ public class TestSpecService {
         s.setValidation(SpecValidator.validate(s).toMap());
         if (mapper.updateScenario(s, s.getLockVersion()) != 1) {
             throw conflict(scenarioId);
+        }
+        Object reqAfter = s.head("reqId");
+        if (!Objects.equals(reqBefore, reqAfter)) { // TCs without their own requirement ID follow the scenario
+            requirements.followScenario(scenarioId, reqBefore == null ? null : String.valueOf(reqBefore), reqAfter == null ? null : String.valueOf(reqAfter), false);
         }
         return Map.of("lockVersion", s.getLockVersion() + 1);
     }
@@ -359,8 +367,9 @@ public class TestSpecService {
     public Map<String, Object> regenerate(String scenarioId, Map<String, Object> body, String user) {
         requireUser(user);
         Spec.Scenario s = require(scenarioId);
-        if ("RETIRED".equals(s.getStatus())) {
-            throw state("폐기된 시나리오는 재생성할 수 없음");
+        boolean revive = body != null && Boolean.TRUE.equals(body.get("reviveRetired"));
+        if ("RETIRED".equals(s.getStatus()) && !revive) {
+            throw state("폐기된 시나리오는 복원(reviveRetired) 옵션으로만 재생성할 수 있음");
         }
         Map<String, Object> latest = latestFlow(s);
         if (latest == null) {
@@ -371,7 +380,7 @@ public class TestSpecService {
         Long lv = lockOf(body);
         return runs.create(s.getProjectCode(), new TestGenRunService.RunRequest("FLOWS",
                 List.of(((Number) latest.get("uflowId")).longValue()), null, "REGENERATE", aiMode, maxCases,
-                lv != null ? lv : s.getLockVersion()), user);
+                lv != null ? lv : s.getLockVersion(), null, null, null, revive), user);
     }
 
     /** @return true when deleted, false when retired */

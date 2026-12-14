@@ -365,10 +365,90 @@ public class FactCollector {
             }
         }
         Long feRun = fe;
+        Map<String, List<Map<String, Object>>> nav = new LinkedHashMap<>();
+        String dir = urlPath == null || !urlPath.contains("/") ? null : urlPath.split(",")[0].strip();
+        dir = dir == null ? null : dir.substring(0, dir.lastIndexOf('/') + 1);
+        if (fe != null && dir != null && dir.length() > 1 && ev.stream().filter(e -> e.get("file") != null).count() > 1) {
+            try {
+                for (Map<String, Object> r : facts.selectEndpointLinksUnder(fe, dir)) {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    for (Object x : JsonUtil.toList((String) r.get("evidenceJson"))) {
+                        if (x instanceof Map<?, ?> m) {
+                            @SuppressWarnings("unchecked")
+                            Map<String, Object> mm = (Map<String, Object>) m;
+                            list.add(mm);
+                        }
+                    }
+                    for (String u : String.valueOf(r.get("urlPath")).split(",")) {
+                        nav.put(u.strip(), list);
+                    }
+                }
+            } catch (RuntimeException e) {
+                nav.clear(); // no navigation: the first screen evidence stays the trigger
+            }
+        }
         return screenEvidence(fe, (String) link.get("trigger"), (String) link.get("screenFile"), ev,
                 urlMenu == null ? null : urlMenu.menuId(), urlMenu == null ? null : urlMenu.path(),
                 file -> feRun == null || file == null ? null : facts.findScreenByFile(feRun, file),
-                code -> labels == null ? null : labels.text(roots, code));
+                code -> labels == null ? null : labels.text(roots, code), file -> navDepth(file, nav));
+    }
+
+    /**
+     * How many screens a person passes from the menu to a screen file: 0 for a screen a menu opens, 1 for one a button
+     * or grid row of that screen opens, ... A screen is the one a URL of its folder renders when the file name ends with
+     * the URL's last segment ({@code CpclSatAplcntView.jsp} ← {@code view.do}); its openers are the screen evidence of
+     * that URL. {@link Integer#MAX_VALUE} when unknown.
+     */
+    public static int navDepth(String file, Map<String, List<Map<String, Object>>> nav) {
+        if (file == null || nav.isEmpty()) {
+            return Integer.MAX_VALUE;
+        }
+        Map<String, Integer> depth = new LinkedHashMap<>();
+        return navDepth(file, nav, depth, 0);
+    }
+
+    private static int navDepth(String file, Map<String, List<Map<String, Object>>> nav, Map<String, Integer> seen, int level) {
+        if (seen.containsKey(file)) {
+            return seen.get(file);
+        }
+        seen.put(file, Integer.MAX_VALUE);
+        if (level > 5) {
+            return Integer.MAX_VALUE;
+        }
+        String name = file.substring(file.lastIndexOf('/') + 1).replaceAll("\\.[A-Za-z]+$", "").toLowerCase(Locale.ROOT);
+        int bestLen = 0;
+        List<List<Map<String, Object>>> openers = new ArrayList<>();
+        for (Map.Entry<String, List<Map<String, Object>>> e : nav.entrySet()) {
+            String u = e.getKey();
+            String seg = u.substring(u.lastIndexOf('/') + 1).replaceAll("\\.[A-Za-z]+$", "").toLowerCase(Locale.ROOT);
+            if (seg.length() < 3 || !name.endsWith(seg)) {
+                continue;
+            }
+            if (seg.length() > bestLen) {
+                bestLen = seg.length();
+                openers.clear();
+            }
+            if (seg.length() == bestLen) {
+                openers.add(e.getValue());
+            }
+        }
+        int best = Integer.MAX_VALUE;
+        for (List<Map<String, Object>> list : openers) {
+            for (Map<String, Object> o : list) {
+                Object f = o.get("file");
+                String t = o.get("trigger") == null ? "" : String.valueOf(o.get("trigger"));
+                if (f == null && t.startsWith("메뉴:")) {
+                    best = 0;
+                } else if (f != null && !file.equals(f)) {
+                    int d = navDepth(String.valueOf(f), nav, seen, level + 1);
+                    if (d != Integer.MAX_VALUE) {
+                        best = Math.min(best, d + 1);
+                    }
+                }
+            }
+        }
+        seen.put(file, best);
+        return best;
     }
 
     private static final java.util.regex.Pattern LABEL = java.util.regex.Pattern.compile("\\[([^\\]]+)]");
@@ -382,7 +462,20 @@ public class FactCollector {
     public static TestGenFacts.ScreenEvidence screenEvidence(Long feRunId, String trigger, String screenFile, List<Map<String, Object>> evidence,
                                                             String urlMenuId, String urlMenu, java.util.function.Function<String, Map<String, Object>> screenOf,
                                                             java.util.function.Function<String, String> message) {
+        return screenEvidence(feRunId, trigger, screenFile, evidence, urlMenuId, urlMenu, screenOf, message, file -> Integer.MAX_VALUE);
+    }
+
+    /**
+     * @param depthOf screens a person passes from the menu to a screen file ({@link #navDepth}): of the screens whose button
+     *                calls the entry, the one nearest to the menu is the trigger (a list → its view's [삭제], not the
+     *                modify screen only that view opens)
+     */
+    public static TestGenFacts.ScreenEvidence screenEvidence(Long feRunId, String trigger, String screenFile, List<Map<String, Object>> evidence,
+                                                            String urlMenuId, String urlMenu, java.util.function.Function<String, Map<String, Object>> screenOf,
+                                                            java.util.function.Function<String, String> message,
+                                                            java.util.function.ToIntFunction<String> depthOf) {
         String menuPath = null;
+        int pickDepth = Integer.MAX_VALUE;
         Map<String, Object> pick = null;
         for (Map<String, Object> e : evidence) {
             if (!"LINKED".equals(e.get("status"))) {
@@ -393,8 +486,12 @@ public class FactCollector {
                 if (menuPath == null) {
                     menuPath = t.substring(3).strip();
                 }
-            } else if (pick == null && e.get("file") != null) {
-                pick = e;
+            } else if (e.get("file") != null) {
+                int d = depthOf.applyAsInt(String.valueOf(e.get("file")));
+                if (pick == null || d < pickDepth) {
+                    pick = e;
+                    pickDepth = d;
+                }
             }
         }
         boolean menuTrigger = menuPath != null;

@@ -136,6 +136,13 @@
           return a;
         } },
         { title: '시나리오명', field: 'scenarioName', minWidth: 220 },
+        { title: '요구사항 ID', field: 'reqId', width: 170, formatter: (c) => {
+          const v = c.getValue();
+          if (!v) return el('span', 'muted', '미연결');
+          const span = el('span', null, v);
+          span.title = v;
+          return span;
+        } },
         { title: 'RUN', field: 'analysisRunId', width: 70, hozAlign: 'right', formatter: (c) => (c.getValue() ? '#' + c.getValue() : '-') },
         { title: '구분', field: 'testKind', width: 90, formatter: (c) => {
           const v = c.getValue();
@@ -389,15 +396,18 @@
       if (i.tagName === 'SELECT') i.disabled = !ed; else i.readOnly = !ed;
     }
     ['h-name', 'h-desc', 'h-proc', 'h-owner'].forEach((id) => ($(id).readOnly = !ed));
+    $('hh-reqPick').disabled = !ed;
+    showReqNames();
     $('h-save').disabled = !ed;
-    $('h-note').textContent = ed ? '' : '읽기 전용';
+    note(ed ? '' : '읽기 전용 — 편집 중(DRAFT) 상태에서만 저장할 수 있습니다', 'muted');
 
     $('t-edit').disabled = s.status !== 'READY';
     $('t-confirm').disabled = !ed;
     $('t-review-req').disabled = !ed || s.reviewStatus === 'REQUESTED';
     $('t-review').disabled = !ed || s.reviewStatus !== 'REQUESTED';
     $('t-add').disabled = !ed;
-    $('t-regen').disabled = s.status === 'RETIRED';
+    $('t-regen').disabled = false;
+    $('t-regen').textContent = s.status === 'RETIRED' ? '복원·재생성' : '재생성';
     $('t-delete').disabled = s.status === 'RETIRED';
     $('t-delete').textContent = s.specVersion > 0 ? '폐기' : '삭제';
 
@@ -759,6 +769,12 @@
 
   // ================================================================== toolbar
 
+  function note(text, cls) {
+    const n = $('h-note');
+    n.textContent = text;
+    n.className = 'tg-readonly-note ' + (cls === 'ok' ? 'tg-ok' : cls === 'warn' ? 'tg-warn' : 'muted');
+  }
+
   async function saveHeader() {
     if (!Tg.needUser()) return;
     const s = d.scenario;
@@ -772,11 +788,17 @@
       if ((hd[k] == null ? '' : String(hd[k])) !== v) header[k] = v === '' ? null : v;
     }
     if (Object.keys(header).length) body.header = header;
-    if (Object.keys(body).length === 1) return;
+    const changed = Object.keys(body).filter((k) => k !== 'lockVersion' && k !== 'header').length + Object.keys(header).length;
+    if (!changed) {
+      note('바뀐 내용이 없어 저장하지 않았습니다', 'muted');
+      return;
+    }
     try {
       const r = await Api.put('/api/v1/scenarios/' + enc(s.scenarioId), body);
       lockVersion = r.lockVersion;
-      reload();
+      await reload();
+      note('시나리오 정보 ' + changed + '개 항목을 저장했습니다 (' + new Date().toLocaleTimeString() + ')'
+        + (header.reqId !== undefined ? ' · TC 요구사항 ID도 함께 바뀜' : '') + (s.reviewStatus && s.reviewStatus !== 'NONE' ? ' · 리뷰 상태 초기화' : ''), 'ok');
     } catch (e) {
       await Tg.showError(e, '저장 실패');
       if (e.status === 409) reload();
@@ -896,6 +918,146 @@
     }
   }
 
+  /**
+   * Long text field (처리 절차, 업무 설명, 업무 절차) in a large popup. Editable when the field is; [적용] copies the text
+   * back to the field and [저장] still stores it.
+   */
+  async function expandField(id) {
+    const src = $(id);
+    if (!src) return;
+    const label = src.closest('label').querySelector('span').firstChild.textContent.trim();
+    const body = el('div');
+    const ta = el('textarea', 'tg-expand-text');
+    ta.value = src.value;
+    ta.readOnly = src.readOnly;
+    ta.maxLength = src.maxLength > 0 ? src.maxLength : 4000;
+    ta.dataset.testid = 'sc-expand-text';
+    const info = el('p', 'muted');
+    const count = () => { info.textContent = ta.value.split('\n').length + '줄 · ' + ta.value.length + ' / ' + ta.maxLength + '자' + (ta.readOnly ? ' · 읽기 전용' : ''); };
+    ta.addEventListener('input', count);
+    count();
+    body.append(ta, info);
+    const acts = ta.readOnly ? [['복사', 'copy'], ['닫기', false]] : [['복사', 'copy'], ['취소', false], ['적용', true, 'sc-expand-ok']];
+    for (;;) {
+      const r = await Tg.dialog(label + (d && d.scenario ? ' — ' + d.scenario.scenarioId : ''), body, acts, null, true);
+      if (r === 'copy') {
+        try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand('copy'); }
+        continue;
+      }
+      if (r === true && src.value !== ta.value) {
+        src.value = ta.value;
+        note(label + '을(를) 고쳤습니다. [시나리오 정보 저장]을 눌러야 반영됩니다.', 'warn');
+      }
+      return;
+    }
+  }
+
+  // ---------------------------------------------------------------- requirement IDs of the scenario header
+
+  const REQ_SCOPE = { BACKEND: '백엔드', FRONTEND: '화면', CSV: 'CSV' };
+  let reqCache = { project: null, list: null };
+
+  async function requirementList() {
+    const project = $('f-project').value;
+    if (!project) return [];
+    if (reqCache.project !== project || !reqCache.list) {
+      try {
+        reqCache = { project, list: await Api.get('/api/v1/projects/' + enc(project) + '/requirements') };
+      } catch (e) {
+        return [];
+      }
+    }
+    return reqCache.list;
+  }
+
+  function reqIds(text) {
+    return (text || '').split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+  }
+
+  /** Names of the requirement IDs typed in the header, unknown IDs marked. */
+  async function showReqNames() {
+    const box = $('hh-reqNames');
+    const ids = reqIds($('hh-reqId').value);
+    box.textContent = '';
+    if (!ids.length) {
+      box.textContent = '연결된 요구사항 없음 — [선택]으로 지정하거나, 요구사항 추적성에서 [요구사항 다시 연결]';
+      return;
+    }
+    const list = await requirementList();
+    const byId = new Map(list.map((r) => [r.reqId, r]));
+    box.textContent = ids.map((id) => {
+      const r = byId.get(id);
+      return r ? id + ' ' + r.reqName + ' [' + (REQ_SCOPE[r.reqScope] || r.reqScope) + ']' : id + ' (요구사항 목록에 없음)';
+    }).join(' · ');
+  }
+
+  /** Requirement picker: search the list, tick the requirements of this scenario; [저장] stores them. */
+  async function pickRequirements() {
+    const list = await requirementList();
+    if (!list.length) {
+      Tg.info('요구사항 선택', '등록된 요구사항이 없습니다. 시스템 관리 > 요구사항 정의서에서 적재하거나 요구사항 추적성에서 CSV를 등록하세요.');
+      return;
+    }
+    const chosen = new Set(reqIds($('hh-reqId').value));
+    const body = el('div', 'tg-form');
+    const bar = el('div', 'toolbar');
+    const q = input('search', '', { placeholder: 'ID · 이름 · 업무 영역 · 메뉴 ID · URL', size: 40 });
+    q.dataset.testid = 'sc-reqpick-q';
+    const scope = select([['', '전체'], ['BACKEND', '백엔드'], ['FRONTEND', '화면'], ['CSV', 'CSV']], '');
+    const onlySel = input('checkbox');
+    const ol = el('label', null);
+    ol.append(onlySel, document.createTextNode(' 선택한 것만'));
+    bar.append(q, scope, ol);
+    const note = el('p', 'muted');
+    const wrap = el('div', 'wb-scroll');
+    wrap.style.maxHeight = '55vh';
+    body.append(bar, note, wrap);
+    // the scenario's own menu / URL words first, so the likely requirements are on top
+    const hint = [d.scenario.flowKey, (d.scenario.header || {}).menuPath, (d.scenario.header || {}).screenPath, d.scenario.scenarioName]
+      .filter(Boolean).join(' ').toLowerCase();
+    const near = (r) => (r.matchPattern || '').split('|').some((p) => p.trim().length >= 2 && hint.includes(p.trim().toLowerCase()));
+    function draw() {
+      wrap.textContent = '';
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = list.filter((r) => (!scope.value || r.reqScope === scope.value) && (!onlySel.checked || chosen.has(r.reqId))
+        && words.every((w) => [r.reqId, r.reqName, r.bizArea, r.matchPattern].join(' ').toLowerCase().includes(w)))
+        .sort((a, b) => (chosen.has(b.reqId) - chosen.has(a.reqId)) || (near(b) - near(a)) || a.reqId.localeCompare(b.reqId));
+      note.textContent = '선택 ' + chosen.size + '건 · 표시 ' + Math.min(rows.length, 300) + ' / ' + rows.length + '건 (선택한 것, 이 시나리오와 메뉴·URL이 겹치는 것 순)';
+      const t = el('table', 'tg-rtm');
+      const hr = el('tr');
+      ['', '요구사항 ID', '요구사항명', '구분', '업무 영역', '세부'].forEach((h) => hr.appendChild(el('th', null, h)));
+      t.appendChild(hr);
+      for (const r of rows.slice(0, 300)) {
+        const tr = el('tr');
+        const cb = input('checkbox');
+        cb.checked = chosen.has(r.reqId);
+        cb.dataset.testid = 'sc-reqpick-' + r.reqId;
+        cb.addEventListener('change', () => {
+          if (cb.checked) chosen.add(r.reqId); else chosen.delete(r.reqId);
+          note.textContent = note.textContent.replace(/^선택 \d+건/, '선택 ' + chosen.size + '건');
+        });
+        const c0 = el('td');
+        c0.appendChild(cb);
+        const name = el('td', null, r.reqName || '');
+        if (near(r)) name.appendChild(el('span', 'badge b-confirmed', '관련'));
+        tr.append(c0, el('td', null, r.reqId), name, el('td', null, REQ_SCOPE[r.reqScope] || r.reqScope || ''), el('td', null, r.bizArea || ''),
+          el('td', null, r.detailCount == null ? '' : r.detailCount + '건'));
+        t.appendChild(tr);
+      }
+      wrap.appendChild(t);
+    }
+    let tm = null;
+    q.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(draw, 200); });
+    scope.addEventListener('change', draw);
+    onlySel.addEventListener('change', draw);
+    draw();
+    const ok = await Tg.dialog('요구사항 선택 — ' + d.scenario.scenarioId, body, [['취소', false], ['적용', true, 'sc-reqpick-ok']], null, true);
+    if (!ok) return;
+    $('hh-reqId').value = [...chosen].join(', ');
+    showReqNames();
+    note('요구사항 ID를 바꿨습니다. [시나리오 정보 저장]을 눌러야 반영됩니다 (TC는 따로 지정하지 않았으면 함께 바뀜).', 'warn');
+  }
+
   async function requirementsDialog() {
     const project = $('f-project').value;
     if (!project) return;
@@ -913,11 +1075,25 @@
       try {
         const r = await Api.upload('/api/v1/projects/' + enc(project) + '/requirements', fd);
         Tg.info('요구사항 등록', r.loaded + '건 · ' + r.note);
+        reqCache = { project: null, list: null };
         load();
       } catch (e) {
         Tg.showError(e, '요구사항 등록 실패');
       }
     }));
+    bar.appendChild(button('요구사항 다시 연결', 'btn-sm btn-sec', async () => {
+      if (!Tg.needUser()) return;
+      if (!confirm('기존 시나리오' + (run ? '(RUN #' + run + ')' : '') + '에 현재 요구사항 목록의 연결 규칙(메뉴 ID·URL·컨트롤러·JSP)을 다시 적용할까요?\n사람이 직접 입력한 요구사항 ID는 그대로 둡니다. 재생성은 하지 않습니다.')) return;
+      try {
+        const r = await Api.post('/api/v1/projects/' + enc(project) + '/requirements/relink' + (run ? '?analysisRunId=' + run : ''), {});
+        Tg.info('요구사항 다시 연결', '시나리오 ' + r.scenarios + '건 중 변경 ' + r.changed + '건 · 연결됨 ' + r.linked + '건 · 직접 입력 유지 ' + r.manualKept + '건 · TC ' + r.testCases + '건 갱신');
+        reqCache = { project: null, list: null };
+        load();
+        if (listTable) listTable.setData();
+      } catch (e) {
+        Tg.showError(e, '요구사항 다시 연결 실패');
+      }
+    }, 'sc-req-relink'));
     bar.appendChild(button('추적성 매트릭스 Excel', 'btn-sm btn-sec', () =>
       downloadXlsx('/api/v1/projects/' + enc(project) + '/rtm.xlsx' + (run ? '?analysisRunId=' + run : ''))));
     body.appendChild(bar);
@@ -965,6 +1141,8 @@
     const body = el('div', 'tg-form');
     body.appendChild(el('p', null, '최신 확정 흐름' + (d.latestFlow ? ' (v' + d.latestFlow.versionNo + ')' : '') + '으로 다시 생성하고 병합합니다.'));
     body.appendChild(el('p', 'muted', '사람이 수정한 필드·쿼리·추가 단계·직접 추가한 TC는 보존됩니다. 사라진 TC는 확정 이력이 있으면 폐기, 없으면 삭제됩니다. 시나리오는 DRAFT가 됩니다.'));
+    const retired = d.scenario.status === 'RETIRED';
+    if (retired) body.appendChild(el('p', 'sy-msg warn', '폐기된 시나리오입니다. 같은 ID(' + d.scenario.scenarioId + ')로 복원해 편집 중 상태로 다시 생성합니다.'));
     const ai = select([['', '설정값 사용'], ['ON', 'AI 사용'], ['OFF', '규칙만']], '');
     Tg.describeAi(ai);
     const max = input('number', '', { min: 1, max: 20, placeholder: '기본 8' });
@@ -972,6 +1150,7 @@
     const ok = await Tg.dialog('재생성 — ' + d.scenario.scenarioId, body, [['취소', false], ['재생성', true, 'sc-regen-ok']]);
     if (!ok) return;
     const req = { lockVersion };
+    if (d.scenario.status === 'RETIRED') req.reviveRetired = true;
     if (ai.value) req.aiMode = ai.value;
     if (max.value) req.maxCases = Number(max.value);
     try {
@@ -1318,6 +1497,12 @@
     $('sc-biz').addEventListener('click', bizDialog);
     $('sc-meta').addEventListener('click', metaDialog);
     $('sc-req').addEventListener('click', requirementsDialog);
+    $('hh-reqPick').addEventListener('click', pickRequirements);
+    document.querySelectorAll('.tg-expand').forEach((b) => b.addEventListener('click', (e) => {
+      e.preventDefault(); // the button sits in a label: do not focus the small textarea
+      expandField(b.dataset.expand);
+    }));
+    $('hh-reqId').addEventListener('change', showReqNames);
     $('sc-xlsx').addEventListener('click', () => {
       const run = Number($('f-run').value) || null;
       downloadXlsx('/api/v1/projects/' + enc($('f-project').value) + '/spec-export.xlsx' + (run ? '?analysisRunId=' + run : ''));

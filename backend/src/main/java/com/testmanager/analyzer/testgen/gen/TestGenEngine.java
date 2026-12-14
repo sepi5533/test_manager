@@ -97,6 +97,12 @@ public final class TestGenEngine {
         }
         HeaderBuilder.Profile profile = HeaderBuilder.profile(f, plan, scope);
         DataPrepBuilder.Prep prep = DataPrepBuilder.build(plan, scope, schema);
+        if (prep == null) {
+            String why = DataPrepBuilder.missingReason(plan, scope, schema);
+            if (why != null) {
+                warnings.add("W8:" + why);
+            }
+        }
 
         // G1 skeleton
         Spec.Scenario sc = ScenarioBuilder.build(f, plan, biz.bizCode(), owner);

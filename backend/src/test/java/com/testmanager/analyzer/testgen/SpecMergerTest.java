@@ -34,6 +34,23 @@ class SpecMergerTest {
     }
 
     @Test
+    void requirementIdSetByPersonIsKeptAndTcsFollowIt() {
+        Spec.Scenario old = stored();
+        old.getHeader().put("reqId", "BE-Vacct, FE-VAC_000001"); // typed by a person; ORIGIN_JSON keeps the generated null
+        old.getCases().forEach(c -> c.getHeader().put("reqId", "BE-Vacct, FE-VAC_000001"));
+        old.getCases().get(0).getHeader().put("reqId", "FE-ONLY-THIS"); // TC-level override
+        Spec.Scenario gen = regenerated(TestGenFixtures.vacctIssue());
+        AtomicInteger next = new AtomicInteger(100);
+        Spec.Scenario m = SpecMerger.merge(old, gen, () -> {
+            int n = next.incrementAndGet();
+            return new String[] {IdAllocator.tcId("VACCT", "VACCT_001", n), String.valueOf(n)};
+        }).scenario();
+        assertThat(m.getHeader()).containsEntry("reqId", "BE-Vacct, FE-VAC_000001");
+        assertThat(m.getCases().get(0).getHeader()).containsEntry("reqId", "FE-ONLY-THIS");
+        assertThat(m.getCases().subList(1, m.getCases().size())).allSatisfy(c -> assertThat(c.getHeader()).containsEntry("reqId", "BE-Vacct, FE-VAC_000001"));
+    }
+
+    @Test
     void personEditsAreKeptAndIdsStay() {
         Spec.Scenario old = stored();
         old.setScenarioName("가상계좌 발급 (수정)");

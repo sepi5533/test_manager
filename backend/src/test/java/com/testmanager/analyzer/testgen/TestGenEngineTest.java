@@ -238,6 +238,32 @@ class TestGenEngineTest {
         assertThat(com.testmanager.analyzer.testgen.gen.StepPlanner.evidenceAction(r, true)).isEqualTo("목록 행 클릭");
     }
 
+    /** cpms 신고 대상자 삭제: [사용중지] is on the view (list row → view.do) and on the modify screen only the view opens. */
+    @Test
+    void triggerScreenNearestToTheMenuIsPicked() {
+        String list = "WEB-INF/jsp/a/AList.jsp", view = "WEB-INF/jsp/a/AView.jsp", modify = "WEB-INF/jsp/a/AModify.jsp";
+        Map<String, List<Map<String, Object>>> nav = new java.util.LinkedHashMap<>();
+        nav.put("/a/list.do", List.of(Map.of("status", "LINKED", "trigger", "메뉴: 업무 > 목록"),
+                Map.of("status", "LINKED", "file", view, "trigger", "AView.jsp [목록] 버튼")));
+        nav.put("/a/view.do", List.of(Map.of("status", "LINKED", "file", list, "trigger", "AList.jsp <tr>")));
+        nav.put("/a/modify.do", List.of(Map.of("status", "LINKED", "file", view, "trigger", "AView.jsp [수정] 버튼")));
+        assertThat(com.testmanager.analyzer.testgen.fact.FactCollector.navDepth(list, nav)).isZero();
+        assertThat(com.testmanager.analyzer.testgen.fact.FactCollector.navDepth(view, nav)).isEqualTo(1);
+        assertThat(com.testmanager.analyzer.testgen.fact.FactCollector.navDepth(modify, nav)).isEqualTo(2);
+
+        List<Map<String, Object>> delete = List.of(
+                Map.of("status", "LINKED", "file", modify, "line", 34, "trigger", "AModify.jsp [삭제] 버튼"),
+                Map.of("status", "LINKED", "file", view, "line", 77, "trigger", "AView.jsp [삭제] 버튼"));
+        TestGenFacts.ScreenEvidence e = com.testmanager.analyzer.testgen.fact.FactCollector.screenEvidence(9L, "AModify.jsp [삭제] 버튼",
+                modify, delete, null, null, file -> null, code -> null,
+                file -> com.testmanager.analyzer.testgen.fact.FactCollector.navDepth(file, nav));
+        assertThat(e.screenFile()).isEqualTo(view);
+        assertThat(e.line()).isEqualTo(77);
+        // without navigation the first screen stays the trigger
+        assertThat(com.testmanager.analyzer.testgen.fact.FactCollector.screenEvidence(9L, "AModify.jsp [삭제] 버튼",
+                modify, delete, null, null, file -> null, code -> null).screenFile()).isEqualTo(modify);
+    }
+
     @Test
     void validatorFindsErrors() {
         AnalyzerProperties p = new AnalyzerProperties();

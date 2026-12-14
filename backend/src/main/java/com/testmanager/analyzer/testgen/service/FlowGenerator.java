@@ -41,8 +41,13 @@ import lombok.extern.slf4j.Slf4j;
 public class FlowGenerator {
 
     /** Settings shared by the flows of one job. */
+    /** @param reviveRetired REGENERATE also brings back a retired scenario (same ID, DRAFT) instead of skipping it */
     public record Job(long genRunId, String projectCode, String mode, String user, TestGenAi ai, Integer maxCases,
-                      Long expectedLockVersion) {
+                      Long expectedLockVersion, boolean reviveRetired) {
+
+        public Job(long genRunId, String projectCode, String mode, String user, TestGenAi ai, Integer maxCases, Long expectedLockVersion) {
+            this(genRunId, projectCode, mode, user, ai, maxCases, expectedLockVersion, false);
+        }
     }
 
     /** Outcome of a flow: DONE / SKIPPED / FAILED. */
@@ -135,8 +140,8 @@ public class FlowGenerator {
         if ("NEW".equals(job.mode())) {
             return "이미 시나리오가 있음 (" + existing.getScenarioId() + ") — 재생성 모드에서만 갱신";
         }
-        if ("RETIRED".equals(existing.getStatus())) {
-            return "폐기된 시나리오 (" + existing.getScenarioId() + ")";
+        if ("RETIRED".equals(existing.getStatus()) && !job.reviveRetired()) {
+            return "폐기된 시나리오 (" + existing.getScenarioId() + ") — [폐기된 시나리오 복원] 옵션을 켜고 재생성하면 같은 ID로 다시 만듭니다";
         }
         if (job.expectedLockVersion() != null) {
             return job.expectedLockVersion() == existing.getLockVersion() ? null

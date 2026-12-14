@@ -51,7 +51,8 @@
     <sql id="scenarioFilter">
         WHERE s.PROJECT_CODE = #{projectCode}
         <if test="q != null and q != ''">
-            AND (UPPER(s.SCENARIO_NAME) LIKE '%' || UPPER(#{q}) || '%' OR s.SCENARIO_ID LIKE '%' || UPPER(#{q}) || '%')
+            AND (UPPER(s.SCENARIO_NAME) LIKE '%' || UPPER(#{q}) || '%' OR s.SCENARIO_ID LIKE '%' || UPPER(#{q}) || '%'
+                 OR UPPER(JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(1000))) LIKE '%' || UPPER(#{q}) || '%')
         </if>
         <if test="bizCode != null and bizCode != ''">AND s.BIZ_CODE = #{bizCode}</if>
         <if test="status != null and status != ''">AND s.STATUS = #{status}</if>
@@ -77,7 +78,8 @@
                (SELECT COUNT(*) FROM TEST_DATA_AND_QUERY q JOIN TEST_CASE_SPEC c ON c.TC_ID = q.TC_ID
                  WHERE c.SCENARIO_ID = s.SCENARIO_ID AND c.STATUS &lt;&gt; 'RETIRED') AS "queryCount",
                JSON_VALUE(s.VALIDATION_JSON, '$.errorCount' RETURNING NUMBER) AS "errorCount",
-               JSON_VALUE(s.VALIDATION_JSON, '$.warningCount' RETURNING NUMBER) AS "warningCount"
+               JSON_VALUE(s.VALIDATION_JSON, '$.warningCount' RETURNING NUMBER) AS "warningCount",
+               JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(1000)) AS "reqId"
           FROM TEST_SCENARIO_MASTER s
         <include refid="scenarioFilter"/>
          ORDER BY s.BIZ_CODE, s.SCENARIO_NO

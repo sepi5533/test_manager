@@ -144,7 +144,7 @@ public final class SpecValidator {
             w.add(new Finding("W1", "업무명 코드 " + s.getBizCode() + "는 " + ("FALLBACK".equals(biz) ? "대체값" : "기본 추론값") + " — 규칙 등록 권장",
                     null, null, null));
         }
-        // W2 / W3 / W6 from generation
+        // W2 / W3 / W6 / W8 (no target data preparation) from generation
         if (s.getOrigin().get("genWarnings") instanceof List<?> gl) {
             for (Object o : gl) {
                 String t = String.valueOf(o);
@@ -152,7 +152,7 @@ public final class SpecValidator {
                 String code = colon > 0 ? t.substring(0, colon) : "W4";
                 // W2 of a single verify point is checked per step above; the flow-level W2 (scope, planner) is shown as is
                 boolean flowW2 = "W2".equals(code) && !t.startsWith("W2:검증 포인트 S");
-                if (code.matches("W[36]") || flowW2) {
+                if (code.matches("W[368]") || flowW2) {
                     w.add(new Finding(code, colon > 0 ? t.substring(colon + 1) : t, null, null, null));
                 }
             }

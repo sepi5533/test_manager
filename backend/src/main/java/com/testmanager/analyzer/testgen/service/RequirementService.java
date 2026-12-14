@@ -40,7 +40,8 @@ public class RequirementService {
 
     public List<Map<String, Object>> list(String projectCode) {
         return jdbc.queryForList("SELECT REQ_ID AS \"reqId\", REQ_NAME AS \"reqName\", BIZ_AREA AS \"bizArea\", REQ_DESC AS \"reqDesc\", "
-                + "PRIORITY AS \"priority\", MATCH_PATTERN AS \"matchPattern\", SOURCE_REF AS \"sourceRef\" FROM TB_TEST_REQUIREMENT "
+                + "PRIORITY AS \"priority\", MATCH_PATTERN AS \"matchPattern\", SOURCE_REF AS \"sourceRef\", "
+                + "NVL(REQ_SCOPE, 'CSV') AS \"reqScope\", DETAIL_CNT AS \"detailCount\" FROM TB_TEST_REQUIREMENT "
                 + "WHERE PROJECT_CODE = :p ORDER BY REQ_ID", Map.of("p", projectCode));
     }
 
@@ -93,7 +94,12 @@ public class RequirementService {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        jdbc.update("DELETE FROM TB_TEST_REQUIREMENT WHERE PROJECT_CODE = :p", Map.of("p", projectCode));
+        // only the CSV rows are replaced; requirements loaded from the definition folders (REQ_SCOPE) stay
+        jdbc.update("DELETE FROM TB_TEST_REQUIREMENT WHERE PROJECT_CODE = :p AND REQ_SCOPE IS NULL", Map.of("p", projectCode));
+        Set<String> fromDocs = new LinkedHashSet<>(jdbc.queryForList("SELECT REQ_ID FROM TB_TEST_REQUIREMENT WHERE PROJECT_CODE = :p",
+                Map.of("p", projectCode), String.class));
+        List<String> skipped = new ArrayList<>();
+        rows.removeIf(m -> fromDocs.contains(m.get("REQ_ID")) && skipped.add(m.get("REQ_ID")));
         for (Map<String, String> m : rows) {
             jdbc.update("INSERT INTO TB_TEST_REQUIREMENT (PROJECT_CODE, REQ_ID, REQ_NAME, BIZ_AREA, REQ_DESC, PRIORITY, MATCH_PATTERN, "
                     + "SOURCE_REF, REG_ID) VALUES (:p, :id, :nm, :area, :ds, :pr, :mp, :src, :u)",
@@ -101,7 +107,113 @@ public class RequirementService {
                             .addValue("area", m.get("BIZ_AREA")).addValue("ds", m.get("REQ_DESC")).addValue("pr", m.get("PRIORITY"))
                             .addValue("mp", m.get("MATCH_PATTERN")).addValue("src", m.get("SOURCE_REF")).addValue("u", user));
         }
-        return Map.of("loaded", rows.size(), "note", "다음 TC 생성(재생성)부터 연결 규칙으로 시나리오 요구사항 ID가 자동 연결됩니다");
+        return Map.of("loaded", rows.size(), "skipped", skipped, "note", "다음 TC 생성(재생성)부터 연결 규칙으로 시나리오 요구사항 ID가 자동 연결됩니다"
+                + (skipped.isEmpty() ? "" : " (정의서에서 적재된 ID와 겹쳐 건너뜀 " + skipped.size() + "건)"));
+    }
+
+    /**
+     * Links the existing scenarios to the current requirement list without regenerating them (guide chapter 3,
+     * 요구사항 ID): the requirement IDs whose patterns match the scenario's entry class (flow key), entry URL, menu
+     * IDs of its TCs, menu path, screen path and name. A requirement ID a person typed (it differs from the generated
+     * value kept in ORIGIN_JSON) is left as it is. TCs whose requirement ID is empty or still the scenario's previous
+     * one follow the scenario. analysisRunId limits it to the scenarios of that RUN's flows.
+     */
+    @Transactional
+    public Map<String, Object> relink(String projectCode, Long analysisRunId, String user) {
+        if (user == null || user.isBlank()) {
+            throw new AnalyzerException(ErrorCode.API_001, "X-User 필요");
+        }
+        List<Map<String, Object>> reqs = list(projectCode);
+        MapSqlParameterSource p = new MapSqlParameterSource("p", projectCode).addValue("run", analysisRunId);
+        List<Map<String, Object>> scen = jdbc.queryForList("SELECT s.SCENARIO_ID AS \"id\", s.SCENARIO_NAME AS \"name\", s.FLOW_KEY AS \"flowKey\", "
+                + "u.URL_PATH AS \"url\", JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(1000)) AS \"reqId\", "
+                + "CASE WHEN JSON_EXISTS(s.ORIGIN_JSON, '$.header.reqId') THEN 1 ELSE 0 END AS \"hasOrigin\", "
+                + "JSON_VALUE(s.ORIGIN_JSON, '$.header.reqId' RETURNING VARCHAR2(1000)) AS \"originReqId\", "
+                + "JSON_VALUE(s.HEADER_JSON, '$.menuPath' RETURNING VARCHAR2(1000)) AS \"menuPath\", "
+                + "JSON_VALUE(s.HEADER_JSON, '$.screenPath' RETURNING VARCHAR2(1000)) AS \"screenPath\", "
+                + "(SELECT LISTAGG(DISTINCT c.MENU_ID, ' ') FROM TEST_CASE_SPEC c WHERE c.SCENARIO_ID = s.SCENARIO_ID) AS \"menus\" "
+                + "FROM TEST_SCENARIO_MASTER s LEFT JOIN TB_USER_FLOW u ON u.UFLOW_ID = s.FLOW_ID "
+                + "WHERE s.PROJECT_CODE = :p AND s.STATUS <> 'RETIRED' "
+                + (analysisRunId == null ? "" : "AND u.BASE_RUN_ID = :run ") + "ORDER BY s.SCENARIO_ID", p);
+        int changed = 0;
+        int kept = 0;
+        int cases = 0;
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> s : scen) {
+            String id = String.valueOf(s.get("id"));
+            String cur = blankToNull(s.get("reqId"));
+            boolean hasOrigin = s.get("hasOrigin") instanceof Number n && n.intValue() == 1;
+            String origin = blankToNull(s.get("originReqId"));
+            boolean manual = hasOrigin ? !java.util.Objects.equals(cur, origin) : cur != null;
+            String flowKey = s.get("flowKey") == null ? "" : String.valueOf(s.get("flowKey"));
+            String fqn = flowKey.contains("#") ? flowKey.substring(0, flowKey.indexOf('#')) : flowKey;
+            String hay = String.join("\n", str(s.get("url")), str(s.get("menus")), str(s.get("name")), fqn, str(s.get("menuPath")),
+                    str(s.get("screenPath")));
+            List<String> ids = com.testmanager.analyzer.testgen.gen.HeaderBuilder.matchRequirements(hay, reqs);
+            String next = ids.isEmpty() ? null : String.join(", ", ids);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("scenarioId", id);
+            row.put("before", cur);
+            if (manual) {
+                kept++;
+                row.put("after", cur);
+                row.put("result", "MANUAL_KEPT");
+                rows.add(row);
+                continue;
+            }
+            row.put("after", next);
+            if (java.util.Objects.equals(cur, next)) {
+                row.put("result", "SAME");
+                rows.add(row);
+                continue;
+            }
+            MapSqlParameterSource u = new MapSqlParameterSource("id", id).addValue("v", next).addValue("u", user);
+            jdbc.update("UPDATE TEST_SCENARIO_MASTER SET HEADER_JSON = JSON_TRANSFORM(HEADER_JSON, SET '$.reqId' = :v), MOD_ID = :u, "
+                    + "MOD_DT = SYSTIMESTAMP WHERE SCENARIO_ID = :id", u);
+            jdbc.update("UPDATE TEST_SCENARIO_MASTER SET ORIGIN_JSON = JSON_TRANSFORM(ORIGIN_JSON, SET '$.header.reqId' = :v) "
+                    + "WHERE SCENARIO_ID = :id AND JSON_EXISTS(ORIGIN_JSON, '$.header')", u);
+            cases += followScenario(id, cur, next, true);
+            changed++;
+            row.put("result", "CHANGED");
+            rows.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("scenarios", scen.size());
+        out.put("changed", changed);
+        out.put("manualKept", kept);
+        out.put("linked", rows.stream().filter(r -> r.get("after") != null).count());
+        out.put("testCases", cases);
+        out.put("rows", rows);
+        return out;
+    }
+
+    /**
+     * TCs of the scenario whose requirement ID is empty or equal to the scenario's previous value take the new one
+     * (a TC-level override is kept). generated = the value comes from matching (also written to ORIGIN_JSON), not from a
+     * person. Returns the TCs changed.
+     */
+    public int followScenario(String scenarioId, String before, String after, boolean generated) {
+        MapSqlParameterSource p = new MapSqlParameterSource("id", scenarioId).addValue("v", after).addValue("b", before == null ? NONE : before);
+        int n = jdbc.update("UPDATE TEST_CASE_SPEC SET HEADER_JSON = JSON_TRANSFORM(HEADER_JSON, SET '$.reqId' = :v) WHERE SCENARIO_ID = :id "
+                + "AND STATUS <> 'RETIRED' AND HEADER_JSON IS NOT NULL AND NVL(JSON_VALUE(HEADER_JSON, '$.reqId' RETURNING VARCHAR2(1000)), :b) = :b", p);
+        if (!generated) {
+            return n; // a person set it: the TCs keep the generated value in ORIGIN_JSON, so regeneration keeps the person's value
+        }
+        jdbc.update("UPDATE TEST_CASE_SPEC SET ORIGIN_JSON = JSON_TRANSFORM(ORIGIN_JSON, SET '$.header.reqId' = :v) WHERE SCENARIO_ID = :id "
+                + "AND JSON_EXISTS(ORIGIN_JSON, '$.header') "
+                + "AND NVL(JSON_VALUE(ORIGIN_JSON, '$.header.reqId' RETURNING VARCHAR2(1000)), :b) = :b", p);
+        return n;
+    }
+
+    /** Stands for "no requirement ID" in NVL comparisons (Oracle reads '' as NULL). */
+    private static final String NONE = "~NONE~";
+
+    private static String blankToNull(Object o) {
+        return o == null || String.valueOf(o).isBlank() ? null : String.valueOf(o).strip();
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
     }
 
     private static String column(String h) {

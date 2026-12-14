@@ -69,6 +69,13 @@ public class TestGenController {
         return requirements.replace(code, file.getInputStream(), file.getSize(), user);
     }
 
+    /** Re-links existing scenarios to the requirement list without regeneration (person-set IDs are kept). */
+    @PostMapping("/api/v1/projects/{code}/requirements/relink")
+    public Map<String, Object> relinkRequirements(@PathVariable String code, @RequestParam(required = false) Long analysisRunId,
+                                                  @RequestHeader(value = U, required = false) String user) {
+        return requirements.relink(code, analysisRunId, user);
+    }
+
     @GetMapping("/api/v1/projects/{code}/rtm")
     public List<Map<String, Object>> rtm(@PathVariable String code, @RequestParam(required = false) Long analysisRunId) {
         return requirements.matrix(code, analysisRunId);

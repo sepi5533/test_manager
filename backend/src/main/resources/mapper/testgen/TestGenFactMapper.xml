@@ -100,6 +100,12 @@
          FETCH FIRST 1 ROW ONLY
     </select>
 
+    <select id="selectEndpointLinksUnder" resultMap="screenLinkRow">
+        SELECT URL_PATH AS "urlPath", JSON_SERIALIZE(EVIDENCE_JSON RETURNING CLOB) AS "evidenceJson"
+          FROM TB_FE_ENDPOINT_LINK
+         WHERE FE_RUN_ID = #{feRunId} AND LINK_STATUS = 'LINKED' AND URL_PATH LIKE #{dir} || '%'
+    </select>
+
     <!-- source file of a class: the file of its own methods (an inherited method keeps the declaring class's file) -->
     <select id="findClassFile" resultType="string">
         SELECT MAX(FILE_PATH) FROM TB_SRC_METHOD

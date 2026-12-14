@@ -107,7 +107,14 @@ const TgRun = (() => {
       modRow.append(el('p', 'muted', '생성할 업무 모듈을 고르세요. 한 번에 한두 모듈씩 생성하면 AI 부하와 대기 시간이 작아집니다. '
         + '모듈은 흐름 진입점의 패키지(없으면 URL 접두어)로 정합니다.'), modList.box);
     }
-    body.append(field('범위', scope), runRow, menuRow, backRow, modRow, sinceRow, field('모드', mode), field('AI', ai), field('시나리오당 최대 TC 수', max));
+    const revive = input('checkbox');
+    revive.dataset.testid = 'tg-run-revive';
+    const reviveRow = el('label', 'muted');
+    reviveRow.append(revive, document.createTextNode(' 폐기된 시나리오도 복원해서 재생성 (같은 ID, 편집 중 상태로)'));
+    const syncRevive = () => { reviveRow.hidden = mode.value !== 'REGENERATE'; if (reviveRow.hidden) revive.checked = false; };
+    mode.addEventListener('change', syncRevive);
+    syncRevive();
+    body.append(field('범위', scope), runRow, menuRow, backRow, modRow, sinceRow, field('모드', mode), reviveRow, field('AI', ai), field('시나리오당 최대 TC 수', max));
     body.appendChild(el('p', 'muted', '재생성은 담당자가 수정한 값을 보존하며 병합합니다. 확정(READY) 시나리오는 DRAFT로 바뀝니다.'));
     const sync = () => {
       const byRun = scope.value === 'MENU' || scope.value === 'BACKEND';
@@ -163,6 +170,7 @@ const TgRun = (() => {
     if (scope.value === 'CHANGED_SINCE') req.changedSince = since.value.length === 16 ? since.value + ':00' : since.value;
     if (ai.value) req.aiMode = ai.value;
     if (max.value) req.maxCases = Number(max.value);
+    if (revive.checked) req.reviveRetired = true;
     try {
       const r = await Api.post('/api/v1/projects/' + encodeURIComponent(projectCode) + '/test-gen-runs', req);
       await progress(r.genRunId, opts.onDone);

@@ -71,7 +71,9 @@ public final class SpecMerger {
         keepHead(oldSpec, m, "scenarioName", Spec.Scenario::getScenarioName, Spec.Scenario::setScenarioName);
         keepHead(oldSpec, m, "bizDesc", Spec.Scenario::getBizDesc, Spec.Scenario::setBizDesc);
         keepHead(oldSpec, m, "procProcedure", Spec.Scenario::getProcProcedure, Spec.Scenario::setProcProcedure);
+        Object genReqId = m.getHeader() == null ? null : m.getHeader().get("reqId");
         keepHeader(oldSpec.getHeader(), oldSpec.getOrigin().get("header"), m.getHeader());
+        Object reqId = m.getHeader() == null ? null : m.getHeader().get("reqId");
         m.setReviewStatus("NONE");
 
         Map<String, Spec.Case> oldByKey = new LinkedHashMap<>();
@@ -81,6 +83,9 @@ public final class SpecMerger {
         List<Spec.Case> out = new ArrayList<>();
         for (Spec.Case n : gen.getCases()) {
             Spec.Case o = oldByKey.remove(n.getTcKey());
+            if (n.getHeader() != null && !java.util.Objects.equals(genReqId, reqId) && java.util.Objects.equals(n.getHeader().get("reqId"), genReqId)) {
+                n.getHeader().put("reqId", reqId); // the scenario keeps a requirement ID a person set: its TCs follow it
+            }
             if (o == null) {
                 String[] id = newTcId.get();
                 n.setTcId(id[0]);

@@ -330,12 +330,23 @@ public class TcRunner {
         }
         Map<String, Object> request = new LinkedHashMap<>();
         List<String> trail = new ArrayList<>();
-        Map<String, Object> r = b.gotoUrl(seq, entry != null ? entry : screen);
+        // the menu as the system's own menu link opens it (goMenu(url, menuId) → POST selectedMenuId): the system keys the
+        // screen's button permissions to the selected menu, a bare GET leaves them for no menu and removes the buttons
+        Map<String, String> menuForm = menuForm(target);
+        Map<String, Object> r = menuForm.isEmpty() || entry == null ? b.gotoUrl(seq, entry != null ? entry : screen)
+                : b.postForm(seq, entry, menuForm);
+        if (!menuForm.isEmpty() && entry != null && num(r.get("status")) == 405) {
+            r = b.gotoUrl(seq, entry + query(entry, menuForm));
+        }
         evidence(seq, r);
         request.put("entryUrl", entry != null ? entry : screen);
-        trail.add(entry != null ? "메뉴 " + entry : "화면 " + screen);
+        if (!menuForm.isEmpty() && entry != null) {
+            request.put("menuForm", menuForm);
+        }
+        trail.add(entry != null ? "메뉴 " + entry + (menuForm.isEmpty() ? "" : " (" + menuForm + ")") : "화면 " + screen);
         if (Boolean.TRUE.equals(r.get("ok")) && entry != null && screen != null && !sameUrl(entry, screen)) {
-            Map<String, String> params = screenParams();
+            Map<String, String> params = new LinkedHashMap<>(menuForm);
+            params.putAll(screenParams());
             if (params.isEmpty()) {
                 r = b.gotoUrl(seq, screen);
             } else {
@@ -360,6 +371,21 @@ public class TcRunner {
         record(st, "PASS", "RUNNER", "화면 진입: " + String.join(" → ", trail) + (r.get("title") != null ? " (" + r.get("title") + ")" : ""),
                 request, observed(r), null, null, System.currentTimeMillis() - t0);
         return false;
+    }
+
+    /** {menuParam: menuId} when the environment names the parameter its menus send (env variable menuParam), else empty. */
+    private Map<String, String> menuForm(Map<String, Object> target) {
+        Object name = env.vars() == null ? null : env.vars().get("menuParam");
+        String menuId = str(ui.get("menuId"));
+        if (menuId == null) {
+            menuId = target.get("menuId") == null ? str(spec.get("menuId")) : str(target.get("menuId"));
+        }
+        if (name == null || String.valueOf(name).isBlank() || menuId == null) {
+            return Map.of();
+        }
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put(String.valueOf(name).strip(), menuId);
+        return m;
     }
 
     private static String query(String url, Map<String, String> params) {

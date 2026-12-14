@@ -65,3 +65,5 @@ table.sy-grid td.nw, table.sy-grid th { white-space: nowrap; }
 .sy-guide ul { margin: 0.2rem 0 0.4rem 1.2rem; padding: 0; }
 .sy-guide table.sy-grid { margin-bottom: 0.4rem; }
 .sy-help { background: #f9fafb; border-left: 3px solid var(--border); padding: 0.4rem 0.6rem; }
+.sy-req-scope { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.9rem 0.8rem; margin: 0.8rem 0; }
+.sy-req-scope h3 { display: flex; gap: 0.5rem; align-items: center; }

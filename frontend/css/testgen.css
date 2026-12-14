@@ -144,3 +144,6 @@ body.tg-resizing { cursor: col-resize; user-select: none; }
 .tg-rtm { border-collapse: collapse; font-size: 0.8rem; width: 100%; }
 .tg-rtm th, .tg-rtm td { border: 1px solid #e2e8f0; padding: 0.2rem 0.4rem; text-align: left; vertical-align: top; }
 .tg-prep { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; }
+.tg-expand { margin-left: 0.4rem; padding: 0 0.45rem; font-size: 0.75rem; }
+.tg-expand-text { width: 100%; box-sizing: border-box; height: 65vh; font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; line-height: 1.45; white-space: pre; overflow: auto; }
+.tg-readonly-note.tg-warn { color: #b45309; }

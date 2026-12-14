@@ -81,6 +81,24 @@ class WorkbenchTest {
     }
 
     @Test
+    void explorerFilePickerListsOnlyChosenExtensions() throws Exception {
+        Path root = Files.createDirectories(tmp.resolve("docs-root"));
+        Files.createDirectories(root.resolve("backend_request"));
+        Files.writeString(root.resolve("list.PDF"), "x");
+        Files.writeString(root.resolve("guide.md"), "# g");
+        Files.writeString(root.resolve("data.bin"), "b");
+        AnalyzerProperties p = new AnalyzerProperties();
+        p.getSource().setAllowedLocalRoots(List.of(root.toString()));
+        SourceBrowserService b = new SourceBrowserService(p, new MockEnvironment());
+
+        @SuppressWarnings("unchecked")
+        List<SourceBrowserService.FileEntry> files = (List<SourceBrowserService.FileEntry>) b.list(root.toString(), "pdf, .md").get("fileEntries");
+        assertThat(files).extracting(SourceBrowserService.FileEntry::name).containsExactly("guide.md", "list.PDF");
+        assertThat(files.get(1).size()).isEqualTo(1L);
+        assertThat(b.list(root.toString())).doesNotContainKey("fileEntries");
+    }
+
+    @Test
     void explorerWithoutRootsNeedsLocalProfileOrFlag() {
         AnalyzerProperties p = new AnalyzerProperties();
         assertThatThrownBy(() -> new SourceBrowserService(p, new MockEnvironment()).list(null)).isInstanceOf(AnalyzerException.class);

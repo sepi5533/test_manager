@@ -1,7 +1,9 @@
 /**
  * Source explorer dialog of the work-order screen: browses server directories through
  * GET /api/v1/workbench/source-browser (names only, under analyzer.source.allowed-local-roots) and
- * resolves with the chosen absolute path, or null. SourceExplorer.open(initialPath, { hint }).
+ * resolves with the chosen absolute path, or null. SourceExplorer.open(initialPath, { hint, title }).
+ * File picker mode: SourceExplorer.open(initialFile, { files: ['pdf', 'md'] }) also lists the files of those
+ * extensions (names and sizes only) and resolves with the chosen file path.
  */
 const SourceExplorer = (() => {
   const { el, button } = Tg;
@@ -13,7 +15,15 @@ const SourceExplorer = (() => {
     return s;
   }
 
+  function size(n) {
+    if (n == null || n < 0) return '';
+    return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  }
+
   function open(initial, opts = {}) {
+    const fileMode = Array.isArray(opts.files) && opts.files.length > 0;
+    let start = initial || null;
+    if (fileMode && start && /\.[A-Za-z0-9]{1,6}$/.test(start)) start = start.replace(/[\\/][^\\/]*$/, '') || null;
     return new Promise((resolve) => {
       const body = el('div', 'se');
       const bar = el('div', 'toolbar');
@@ -36,14 +46,17 @@ const SourceExplorer = (() => {
         list.textContent = '';
         list.appendChild(el('p', 'muted', '불러오는 중…'));
         try {
-          current = await Api.get('/api/v1/workbench/source-browser' + (path ? '?path=' + encodeURIComponent(path) : ''));
+          const q = [];
+          if (path) q.push('path=' + encodeURIComponent(path));
+          if (fileMode) q.push('files=' + encodeURIComponent(opts.files.join(',')));
+          current = await Api.get('/api/v1/workbench/source-browser' + (q.length ? '?' + q.join('&') : ''));
         } catch (e) {
           list.textContent = '';
           err.textContent = (e.code ? '[' + e.code + '] ' : '') + e.message;
           if (path && !current) load(null);
           return;
         }
-        chosen = current.path;
+        chosen = fileMode ? null : current.path;
         pathInput.value = current.path || '';
         up.disabled = !current.parent;
         info.textContent = '';
@@ -71,7 +84,29 @@ const SourceExplorer = (() => {
           row.addEventListener('dblclick', () => load(e.path));
           list.appendChild(row);
         }
-        if (!(current.entries || []).length) list.appendChild(el('p', 'muted', '하위 폴더 없음'));
+        for (const fe of fileMode ? current.fileEntries || [] : []) {
+          const row = el('div', 'se-row se-file');
+          row.dataset.testid = 'se-file-' + fe.name;
+          row.appendChild(el('span', 'se-icon', '📄'));
+          row.appendChild(el('span', 'se-name', fe.name));
+          row.appendChild(el('span', 'muted', size(fe.size)));
+          row.title = fe.path;
+          row.addEventListener('click', () => {
+            list.querySelectorAll('.se-row.on').forEach((r) => r.classList.remove('on'));
+            row.classList.add('on');
+            chosen = fe.path;
+            pathInput.value = fe.path;
+          });
+          row.addEventListener('dblclick', () => {
+            chosen = fe.path;
+            pathInput.value = fe.path;
+            dlgOk && dlgOk.click();
+          });
+          list.appendChild(row);
+        }
+        if (!(current.entries || []).length && !(fileMode && (current.fileEntries || []).length)) {
+          list.appendChild(el('p', 'muted', fileMode ? '하위 폴더·파일 없음 (' + opts.files.join(', ') + ')' : '하위 폴더 없음'));
+        }
         if (current.truncated) list.appendChild(el('p', 'muted', '폴더가 많아 일부만 표시합니다. 경로를 직접 입력하세요.'));
       }
 
@@ -81,16 +116,22 @@ const SourceExplorer = (() => {
           load(pathInput.value.trim() || null);
         }
       });
-      Tg.dialog('분석 대상 소스 선택', body, [['취소', false], ['이 폴더 선택', true, 'se-choose']], () => {
-        const p = pathInput.value.trim() || chosen;
+      let dlgOk = null;
+      if (fileMode) body.appendChild(el('p', 'muted', '파일: ' + opts.files.map((x) => '*.' + x).join(', ') + ' · 폴더는 더블클릭으로 이동, 파일은 클릭 후 [이 파일 선택] 또는 더블클릭'));
+      Tg.dialog(opts.title || (fileMode ? '파일 선택' : '분석 대상 소스 선택'), body,
+        [['취소', false], [fileMode ? '이 파일 선택' : '이 폴더 선택', true, 'se-choose']], () => {
+        const typed = pathInput.value.trim();
+        const typedFile = fileMode && opts.files.some((x) => typed.toLowerCase().endsWith('.' + x.toLowerCase()));
+        const p = fileMode ? (typedFile ? typed : chosen) : typed || chosen;
         if (!p) {
-          err.textContent = '폴더를 선택하세요';
+          err.textContent = fileMode ? '파일을 선택하세요' : '폴더를 선택하세요';
           return false;
         }
         chosen = p;
         return true;
       }, true).then((ok) => resolve(ok ? chosen : null));
-      load(initial || null);
+      setTimeout(() => { dlgOk = document.querySelector('[data-testid="se-choose"]'); }, 0);
+      load(start);
     });
   }
 

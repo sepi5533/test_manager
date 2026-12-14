@@ -41,6 +41,9 @@ public interface TestGenFactMapper {
 
     Map<String, Object> findScreenByFile(@Param("feRunId") long feRunId, @Param("filePath") String filePath);
 
+    /** Screen links of the URLs under a folder (urlPath, evidenceJson) of a frontend RUN: how one screen opens another. */
+    List<Map<String, Object>> selectEndpointLinksUnder(@Param("feRunId") long feRunId, @Param("dir") String dir);
+
     String findSystemType(@Param("projectCode") String projectCode);
 
     List<Map<String, Object>> selectMenuPrograms(@Param("runIds") Collection<Long> runIds, @Param("methodId") long methodId);

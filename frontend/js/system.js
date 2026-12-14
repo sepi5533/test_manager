@@ -19,6 +19,7 @@
     { id: 'rules', title: '분석 규칙', render: renderRules },
     { id: 'probe', title: '자동 탐지', render: renderProbe },
     { id: 'docs', title: '문서·정답', render: renderDocs },
+    { id: 'reqdocs', title: '요구사항 정의서', render: renderReqDocs },
   ];
   const LABEL = {
     systemType: { WEB_SSR: '서버 렌더링 웹 (JSP 등)', WEB_SPA: '화면·API 분리 (SPA)', API: 'API 전용', BATCH: '배치', MIXED: '혼합', EAI: 'EAI 연계 (화면 없음)', FEP: 'FEP 대외 전문 (화면 없음)', INTERFACE: '기타 대외 인터페이스 (화면 없음)' },
@@ -1385,6 +1386,176 @@
       b.appendChild(pre);
     }
     Tg.dialog(d.title, b, [['닫기', true]], null, true);
+  }
+
+  // ================================================================== requirement definition documents (backend / frontend)
+
+  const REQ_SCOPE = { BACKEND: '백엔드 (프로그램 정의서)', FRONTEND: '프론트엔드 (화면 정의서)' };
+
+  async function renderReqDocs(body) {
+    const code = current.systemCode;
+    let d;
+    try {
+      d = await Api.get('/api/v1/systems/' + enc(code) + '/req-docs');
+    } catch (e) {
+      body.appendChild(el('p', 'tg-err', e.message));
+      return;
+    }
+    body.appendChild(el('p', 'wb-desc', '요구사항 정의서를 백엔드(프로그램 단위)와 프론트엔드(화면 단위)로 나눠 지정합니다. 폴더는 하위 폴더까지 읽고, '
+      + '파일 패턴(* ? 와일드카드, | 로 여러 개)에 맞는 Markdown 문서 하나를 요구사항 하나(BE-프로그램 / FE-메뉴ID)로 요구사항 목록에 적재합니다. '
+      + '문서의 메뉴 ID·URL(백엔드는 컨트롤러 이름도)이 연결 규칙이 되어, 다음 TC 생성부터 시나리오에 요구사항 ID가 자동으로 붙습니다. '
+      + '적재는 해당 구분의 요구사항만 교체하며 CSV로 등록한 요구사항(' + (d.csvRequirements || 0) + '건)은 그대로 둡니다.'));
+    for (const s of d.scopes) body.appendChild(reqScopeCard(code, s));
+  }
+
+  function reqScopeCard(code, s) {
+    const box = el('div', 'sy-req-scope');
+    box.dataset.testid = 'sy-req-' + s.scope;
+    const head = el('h3', null, REQ_SCOPE[s.scope] || s.scope);
+    head.appendChild(el('span', 'badge', '적재 ' + (s.loadedRequirements || 0) + '건'));
+    if (s.useYn === 'N') head.appendChild(el('span', 'badge b-stale', '사용 안 함'));
+    box.appendChild(head);
+    if (s.lastLoadedAt) {
+      box.appendChild(el('p', 'muted', '마지막 적재: ' + dt(s.lastLoadedAt) + ' · 문서 ' + (s.lastLoadedDocs || 0) + '개 · 세부 요구사항 '
+        + (s.lastLoadedItems || 0) + '건 · ' + (s.lastLoadedBy || '')));
+    } else if (!s.saved) {
+      box.appendChild(el('p', 'sy-msg warn', '⚠ 아직 위치가 저장되지 않았습니다.'));
+    }
+    const f = el('div', 'sy-form');
+    const list = input('text', s.listFilePath || '', { maxLength: 1000,
+      placeholder: s.scope === 'BACKEND' ? '예: F:\\...\\docs\\program_request_list.pdf' : '예: F:\\...\\docs\\screen_requst_list.pdf' });
+    list.dataset.testid = 'sy-req-list-' + s.scope;
+    const folder = input('text', s.folderPath || '', { maxLength: 1000,
+      placeholder: s.scope === 'BACKEND' ? '예: F:\\...\\docs\\backend_request' : '예: F:\\...\\docs\\screen_request' });
+    folder.dataset.testid = 'sy-req-folder-' + s.scope;
+    const pattern = input('text', s.filePattern || '', { maxLength: 500 });
+    pattern.dataset.testid = 'sy-req-pattern-' + s.scope;
+    const use = select([['Y', '사용'], ['N', '사용 안 함']], s.useYn || 'Y');
+    const listBox = el('div', 'wb-path');
+    listBox.append(list, button('찾아보기', 'btn-sm btn-sec', async () => {
+      const p = await SourceExplorer.open(list.value.trim() || folder.value.trim() || null, {
+        title: '정의서 목록 파일 선택', files: ['pdf', 'md', 'txt', 'docx', 'xlsx', 'csv'] });
+      if (p) list.value = p;
+    }, 'sy-req-list-browse-' + s.scope));
+    const folderBox = el('div', 'wb-path');
+    folderBox.append(folder, button('찾아보기', 'btn-sm btn-sec', async () => {
+      const p = await SourceExplorer.open(folder.value.trim() || parentDir(list.value.trim()) || null, {
+        title: '정의서 폴더 선택', hint: s.scope === 'BACKEND' ? '백엔드(프로그램) 정의서가 들어 있는 최상위 폴더를 고르세요 (예: backend_request). 하위 폴더까지 읽습니다.'
+          : '화면 정의서가 들어 있는 최상위 폴더를 고르세요 (예: screen_request). 하위 폴더까지 읽습니다.' });
+      if (p) folder.value = p;
+    }, 'sy-req-folder-browse-' + s.scope));
+    const ff = field('정의서 폴더 (하위 폴더 포함)', folderBox);
+    ff.classList.add('full');
+    f.append(field('정의서 목록 파일 (PDF·MD·TXT·DOCX, 보기용)', listBox), field('사용 여부', use), ff, field('파일 패턴', pattern));
+    box.appendChild(f);
+    const out = el('p', 'sy-msg');
+    const result = el('div');
+    const acts = el('div', 'wb-actions');
+    const api = '/api/v1/systems/' + enc(code) + '/req-docs/' + s.scope;
+    acts.append(
+      button('저장', null, async () => {
+        if (!Tg.needUser()) return;
+        try {
+          await Api.put(api, { listFilePath: list.value.trim(), folderPath: folder.value.trim(), filePattern: pattern.value.trim(), useYn: use.value });
+          render();
+        } catch (e) {
+          msg(out, 'err', e.message);
+        }
+      }, 'sy-req-save-' + s.scope),
+      button('미리보기', 'btn-sec', async () => {
+        msg(out, 'muted', '정의서 폴더를 읽는 중…');
+        result.textContent = '';
+        try {
+          const r = await Api.get(api + '/scan');
+          msg(out, 'ok', '문서 ' + r.docCount + '개 · 세부 요구사항 ' + r.detailCount + '건 · 패턴 ' + r.filePattern);
+          drawReqScan(result, code, s.scope, r);
+        } catch (e) {
+          msg(out, 'err', e.message);
+        }
+      }, 'sy-req-scan-' + s.scope),
+      button('요구사항 적재', 'btn-sec', async () => {
+        if (!Tg.needUser() || !confirm(REQ_SCOPE[s.scope] + ' 요구사항(현재 ' + (s.loadedRequirements || 0) + '건)을 정의서 폴더 내용으로 교체할까요?')) return;
+        msg(out, 'muted', '적재 중…');
+        try {
+          const r = await Api.post(api + '/load', {});
+          Tg.info('요구사항 적재', r.loaded + '건 적재 (이전 ' + r.removed + '건 교체, 세부 요구사항 ' + r.detailCount + '건) · ' + r.note
+            + (r.conflicts.length ? ' / ID 충돌로 건너뜀: ' + r.conflicts.join(', ') : ''));
+          render();
+        } catch (e) {
+          msg(out, 'err', e.message);
+        }
+      }, 'sy-req-load-' + s.scope));
+    if (s.listFilePath) {
+      acts.appendChild(button('목록 보기', 'btn-sec', () => showReqText(code, s.scope, null, '정의서 목록')));
+    }
+    if (s.loadedRequirements) {
+      acts.appendChild(button('적재 삭제', 'btn-sec', async () => {
+        if (!Tg.needUser() || !confirm(REQ_SCOPE[s.scope] + ' 요구사항 ' + s.loadedRequirements + '건을 삭제할까요? (정의서 파일은 그대로)')) return;
+        try {
+          await Api.del(api + '/load');
+          render();
+        } catch (e) {
+          msg(out, 'err', e.message);
+        }
+      }));
+    }
+    box.append(acts, out, result);
+    return box;
+  }
+
+  function parentDir(p) {
+    return p ? p.replace(/[\\/][^\\/]*$/, '') : '';
+  }
+
+  function drawReqScan(box, code, scope, r) {
+    const ch = Object.entries(r.chapters || {});
+    if (ch.length) box.appendChild(el('p', 'muted', '폴더별: ' + ch.map(([k, v]) => k + ' ' + v).join(' · ')));
+    if (r.problems && r.problems.length) {
+      const ul = el('ul', 'sy-msg warn');
+      r.problems.slice(0, 20).forEach((p) => ul.appendChild(el('li', null, p)));
+      if (r.problems.length > 20) ul.appendChild(el('li', null, '… 외 ' + (r.problems.length - 20) + '건'));
+      box.appendChild(ul);
+    }
+    if (r.skipped && r.skipped.length) {
+      box.appendChild(el('p', 'muted', '패턴에 맞지 않아 제외: ' + r.skipped.slice(0, 10).join(', ') + (r.skipped.length > 10 ? ' …' : '')));
+    }
+    const t = el('table', 'sy-grid');
+    const h = el('tr');
+    ['요구사항 ID', '이름', '업무 영역', '메뉴 ID', 'URL', '세부 요구사항', '우선순위', ''].forEach((x) => h.appendChild(el('th', null, x)));
+    t.appendChild(h);
+    for (const doc of r.docs) {
+      const tr = el('tr');
+      const types = Object.entries(doc.detailByType || {}).map(([k, v]) => k + ' ' + v).join(' · ');
+      [doc.reqId, doc.name, doc.bizArea || '', (doc.menuIds || []).join(', '), (doc.urls || []).slice(0, 4).join(', ') + ((doc.urls || []).length > 4 ? ' …' : ''),
+        doc.detailCount + (types ? ' (' + types + ')' : ''), doc.priority || '']
+        .forEach((v, i) => tr.appendChild(el('td', i === 4 ? 'path' : null, String(v))));
+      const a = el('td', 'acts');
+      a.appendChild(button('보기', 'btn-sm btn-sec', () => showReqText(code, scope, doc.relPath, doc.reqId + ' ' + doc.name)));
+      tr.appendChild(a);
+      t.appendChild(tr);
+    }
+    const wrap = el('div', 'wb-scroll');
+    wrap.style.maxHeight = '50vh';
+    wrap.appendChild(t);
+    box.appendChild(wrap);
+  }
+
+  async function showReqText(code, scope, path, title) {
+    let d;
+    try {
+      d = await Api.get('/api/v1/systems/' + enc(code) + '/req-docs/' + scope + '/text' + (path ? '?path=' + enc(path) : ''));
+    } catch (e) {
+      Tg.showError(e, '문서 조회 실패');
+      return;
+    }
+    const b = el('div');
+    b.appendChild(el('p', 'muted', d.path + ' · ' + d.textLength + '자'));
+    const pre = el('pre', 'sy-pre', d.text);
+    pre.style.maxHeight = '60vh';
+    pre.style.overflow = 'auto';
+    pre.style.whiteSpace = 'pre-wrap';
+    b.appendChild(pre);
+    Tg.dialog(title, b, [['닫기', true]], null, true);
   }
 
   // ================================================================== 6 menu source (system_info_manager 5.2)

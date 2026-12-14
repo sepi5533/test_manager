@@ -23,6 +23,27 @@ class StandardItemsTest {
     }
 
     @Test
+    void requirementsFromDefinitionDocumentsMatchByControllerMenuAndScreenFile() {
+        List<Map<String, Object>> reqs = List.of(
+                Map.of("reqId", "BE-CpclSatAplcnt", "matchPattern", ".CpclSatAplcntController|/cpcl/sataplcnt/list.do"),
+                Map.of("reqId", "BE-CpclSatAplcntMng", "matchPattern", ".CpclSatAplcntMngController"),
+                Map.of("reqId", "FE-CNF_060401", "matchPattern", "CNF_060401|/CpclSatAplcntList.jsp"),
+                Map.of("reqId", "FE-CpclSatAplcntModify_common", "matchPattern", "/CpclSatAplcntModify.jsp"),
+                Map.of("reqId", "FE-OTHER", "matchPattern", "CNF_060402"));
+        TestGenFacts f = new TestGenFacts();
+        f.setUrlPath("/cpcl/sataplcnt/delete.do");
+        f.setEntryClassFqn("com.tyli.cpms.cpcl.sataplcnt.CpclSatAplcntController");
+        f.setScreenEvidence(new TestGenFacts.ScreenEvidence(82L, "BUTTON", "WEB-INF/jsp/cpcl/sataplcnt/CpclSatAplcntModify.jsp", 10,
+                null, null, null, null, null, null, null, null, false));
+        assertThat(HeaderBuilder.matchRequirements(f, reqs, "신고 대상자 관리 · 삭제", "CNF_060401"))
+                .containsExactly("BE-CpclSatAplcnt", "FE-CNF_060401", "FE-CpclSatAplcntModify_common");
+        // relink of a stored scenario: flow key class, TC menu IDs, screen path text
+        assertThat(HeaderBuilder.matchRequirements("com.tyli.cpms.cpcl.sataplcnt.CpclSatAplcntMngController\nCNF_060402", reqs))
+                .containsExactly("BE-CpclSatAplcntMng", "FE-OTHER");
+        assertThat(HeaderBuilder.matchRequirements((String) null, reqs)).isEmpty();
+    }
+
+    @Test
     void priorityCapAndCategory() {
         assertThat(HeaderBuilder.priority(CaseCandidateDeriver.NORMAL, "H")).isEqualTo("H");
         assertThat(HeaderBuilder.priority(CaseCandidateDeriver.EXCEPTION, "L")).isEqualTo("L");
@@ -34,6 +55,16 @@ class StandardItemsTest {
         assertThat(HeaderBuilder.category("X:abc123def456:EXT_FAIL", "EXCEPTION")).isEqualTo("EXT_FAIL");
         assertThat(HeaderBuilder.category("E:acctNo:REQUIRED", "EXCEPTION")).isEqualTo("INPUT_ERROR");
         assertThat(HeaderBuilder.category("B:amount:MAX", "BOUNDARY")).isEqualTo("BOUNDARY");
+    }
+
+    @Test
+    void dataPrepKeyFallsBackToColumnName() {
+        assertThat(DataPrepBuilder.camel("APLCNT_USER_ID")).isEqualTo("aplcntUserId");
+        assertThat(DataPrepBuilder.camel("T.SORT_SN")).isEqualTo("sortSn");
+        com.testmanager.analyzer.testgen.data.ParamSchema schema = com.testmanager.analyzer.testgen.data.ParamSchema.fromJson(Map.of(
+                "properties", Map.of("aplcntUserId", Map.of("type", "string"), "aplcntRmArr", Map.of("type", "array"))));
+        assertThat(DataPrepBuilder.byColumnName(schema, "APLCNT_USER_ID")).isEqualTo("aplcntUserId");
+        assertThat(DataPrepBuilder.byColumnName(schema, "DEPT_CD")).isNull();
     }
 
     @Test

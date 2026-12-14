@@ -108,8 +108,8 @@ public class WorkbenchController {
     }
 
     @GetMapping("/api/v1/workbench/source-browser")
-    public Map<String, Object> browse(@RequestParam(required = false) String path) {
-        return browser.list(path);
+    public Map<String, Object> browse(@RequestParam(required = false) String path, @RequestParam(required = false) String files) {
+        return browser.list(path, files);
     }
 
     @GetMapping("/api/v1/workbench/target-db")

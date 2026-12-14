@@ -73,6 +73,9 @@ public final class DataPrepBuilder {
             for (DmlStructure.ColumnValue w : d.where()) {
                 if (w.kind() == DmlStructure.Kind.BIND && w.path() != null) {
                     String path = schema.resolve(w.path());
+                    if (path == null) {
+                        path = byColumnName(schema, w.column()); // #{vo.key} not in the schema: APLCNT_USER_ID -> aplcntUserId
+                    }
                     if (path != null && !path.contains("[")) {
                         keys.putIfAbsent(path, w.column());
                     }
@@ -99,6 +102,66 @@ public final class DataPrepBuilder {
                     p.step.stepSeq());
         }
         return null;
+    }
+
+    /**
+     * Why no data preparation was built although the scenario changes a core table (UPDATE / DELETE), or null when
+     * none is needed or one was built. Shown as validation warning W8: the TC would run on example key values.
+     */
+    public static String missingReason(QueryPlanner.Plan plan, VerifyScope.Result scope, ParamSchema schema) {
+        if (build(plan, scope, schema) != null) {
+            return null;
+        }
+        for (QueryPlanner.Point p : plan.points()) {
+            DmlStructure d = p.structure;
+            if (d == null || !d.usable() || "SIDE".equals(scope.role(d.table()))
+                    || !("UPDATE".equals(d.dmlType()) || "DELETE".equals(d.dmlType()))) {
+                continue;
+            }
+            List<String> cols = new ArrayList<>();
+            for (DmlStructure.ColumnValue w : d.where()) {
+                if (w.kind() == DmlStructure.Kind.BIND) {
+                    cols.add(w.column() + (w.path() == null ? "" : "=#{" + w.path() + "}"));
+                }
+            }
+            return VerifyScope.norm(d.table()) + " " + d.dmlType() + " 대상 행을 자동 선택하지 못함 ("
+                    + (cols.isEmpty() ? "WHERE 키 바인딩 없음" : "키 " + String.join(", ", cols) + "가 입력값과 연결되지 않음")
+                    + ") — TC의 [테스트 데이터 준비]에 대상 행 SELECT를 지정하지 않으면 예시 키 값으로 실행됨";
+        }
+        return null;
+    }
+
+    /** Schema input whose last name is the camel case of the column (APLCNT_USER_ID -> aplcntUserId), when unique. */
+    static String byColumnName(ParamSchema schema, String column) {
+        if (column == null || schema == null) {
+            return null;
+        }
+        String camel = camel(column);
+        String hit = null;
+        for (ParamSchema.Node n : schema.nodes()) {
+            if (n.lastName().equalsIgnoreCase(camel) && !n.path().contains("[")) {
+                if (hit != null) {
+                    return null;
+                }
+                hit = n.path();
+            }
+        }
+        return hit;
+    }
+
+    static String camel(String column) {
+        String c = column.contains(".") ? column.substring(column.lastIndexOf('.') + 1) : column;
+        StringBuilder sb = new StringBuilder();
+        boolean up = false;
+        for (char ch : c.toLowerCase(Locale.ROOT).toCharArray()) {
+            if (ch == '_') {
+                up = sb.length() > 0;
+            } else {
+                sb.append(up ? Character.toUpperCase(ch) : ch);
+                up = false;
+            }
+        }
+        return sb.toString();
     }
 
     private static boolean safe(String literal) {

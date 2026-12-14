@@ -165,14 +165,28 @@ public final class HeaderBuilder {
         return f.getScreenEvidence() == null ? null : f.getScreenEvidence().menuId();
     }
 
-    /** Requirement IDs whose MATCH_PATTERN parts (| separated) occur in the URL, menu ID, scenario name or entry class. */
+    /**
+     * Requirement IDs whose MATCH_PATTERN parts (| separated) occur in the URL, menu ID, scenario name, entry class or
+     * screen file (JSP of the screen evidence / UI call).
+     */
     static List<String> matchRequirements(TestGenFacts f, List<Map<String, Object>> reqs, String name, String menuId) {
-        List<String> out = new ArrayList<>();
         if (reqs == null || reqs.isEmpty()) {
+            return new ArrayList<>();
+        }
+        TestGenFacts.ScreenEvidence ev = f.getScreenEvidence();
+        String screen = ev == null ? null : ev.screenFile();
+        String ui = f.getUiCalls().isEmpty() ? null : f.getUiCalls().get(0).screenKey();
+        return matchRequirements(String.join("\n", nz(f.getUrlPath()), nz(menuId), nz(name), nz(f.getEntryClassFqn()), nz(f.menuPath()),
+                nz(screen == null ? null : "/" + screen), nz(ui)), reqs);
+    }
+
+    /** Requirement IDs whose MATCH_PATTERN parts occur in the text (case ignored, parts shorter than 2 skipped). */
+    public static List<String> matchRequirements(String text, List<Map<String, Object>> reqs) {
+        List<String> out = new ArrayList<>();
+        if (reqs == null || reqs.isEmpty() || text == null) {
             return out;
         }
-        String hay = String.join("\n", nz(f.getUrlPath()), nz(menuId), nz(name), nz(f.getEntryClassFqn()), nz(f.menuPath()))
-                .toLowerCase(Locale.ROOT);
+        String hay = text.toLowerCase(Locale.ROOT);
         for (Map<String, Object> r : reqs) {
             Object pat = r.get("matchPattern");
             if (pat == null || String.valueOf(pat).isBlank()) {

@@ -38,7 +38,12 @@ public class TestGenRunService {
 
     /** API 1 body. */
     public record RunRequest(String scope, List<Long> uflowIds, String changedSince, String mode, String aiMode, Integer maxCases,
-                             Long expectedLockVersion, Long unitRunId, String unitId, List<String> moduleCodes) {
+                             Long expectedLockVersion, Long unitRunId, String unitId, List<String> moduleCodes, Boolean reviveRetired) {
+
+        public RunRequest(String scope, List<Long> uflowIds, String changedSince, String mode, String aiMode, Integer maxCases,
+                          Long expectedLockVersion, Long unitRunId, String unitId, List<String> moduleCodes) {
+            this(scope, uflowIds, changedSince, mode, aiMode, maxCases, expectedLockVersion, unitRunId, unitId, moduleCodes, null);
+        }
 
         public RunRequest(String scope, List<Long> uflowIds, String changedSince, String mode, String aiMode, Integer maxCases,
                           Long expectedLockVersion, Long unitRunId, String unitId) {
@@ -202,7 +207,8 @@ public class TestGenRunService {
         try {
             mapper.startRun(genRunId, targets.size());
             TestGenAi ai = ai(aiOn, stats, projectCode);
-            FlowGenerator.Job job = new FlowGenerator.Job(genRunId, projectCode, mode, user, ai, req.maxCases(), req.expectedLockVersion());
+            FlowGenerator.Job job = new FlowGenerator.Job(genRunId, projectCode, mode, user, ai, req.maxCases(), req.expectedLockVersion(),
+                    Boolean.TRUE.equals(req.reviveRetired()));
             Map<String, Integer> totals = new LinkedHashMap<>();
             for (Long uflowId : targets) {
                 if ("Y".equals(mapper.findRunCancel(genRunId))) {
