@@ -224,6 +224,11 @@ public final class PlaywrightBridge implements UiDriver {
     }
 
     @Override
+    public Map<String, Object> research(int seq, List<Map<String, Object>> filters, List<String> find) throws UiFailure {
+        return send("research", seq, Map.of("filters", filters, "find", find), stepWait() * 2);
+    }
+
+    @Override
     public void close() {
         if (!process.isAlive()) {
             return;

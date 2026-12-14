@@ -480,6 +480,8 @@ public class TcRunner {
         int ok = 0;
         int scalar = 0;
         List<String> missing = new ArrayList<>();
+        List<String> disabled = new ArrayList<>();
+        Set<String> opened = screenParams().keySet();
         if (r.get("fields") instanceof List<?> rs) {
             for (Object o : rs) {
                 Map<String, Object> fr = (Map<String, Object>) o;
@@ -487,15 +489,21 @@ public class TcRunner {
                     continue;
                 }
                 scalar++;
+                String key = str(fr.get("key"));
                 if (Boolean.TRUE.equals(fr.get("ok"))) {
                     ok++;
-                } else {
-                    missing.add(str(fr.get("key")));
+                    ctx.notSent.remove(key);
+                    continue;
+                }
+                (Boolean.TRUE.equals(fr.get("disabled")) ? disabled : missing).add(key);
+                if (!opened.contains(key)) {
+                    ctx.notSent.add(key); // the screen sends its own value (or none): not the test input
                 }
             }
         }
         String msg = "화면 입력 " + ok + "/" + scalar + "개" + (missing.isEmpty() ? "" : " · 화면에 없는 항목: "
-                + String.join(", ", missing.subList(0, Math.min(8, missing.size()))) + (missing.size() > 8 ? " 외 " + (missing.size() - 8) + "개" : ""));
+                + String.join(", ", missing.subList(0, Math.min(8, missing.size()))) + (missing.size() > 8 ? " 외 " + (missing.size() - 8) + "개" : ""))
+                + (disabled.isEmpty() ? "" : " · 비활성 항목(전송 안 됨): " + String.join(", ", disabled));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("fields", r.get("fields"));
         resp.put("screenshot", r.get("screenshot"));
@@ -584,8 +592,10 @@ public class TcRunner {
         obs.put("title", r.get("title"));
         obs.put("screenshot", r.get("screenshot"));
         Map<String, Object> j = UiJudge.judge(obs, nz(spec.get("expectedKind"), "REFLECTED"), env.errorPatterns());
+        String again = "PASS".equals(j.get("verdict")) ? research(b, seq, obs) : "";
         if ("HIGH".equals(j.get("confidence")) && autoConfirm()) {
-            record(st, str(j.get("verdict")), "RUNNER", "화면 확인(규칙): " + j.get("reason"), null, obs, j, null, System.currentTimeMillis() - t0);
+            record(st, str(j.get("verdict")), "RUNNER", "화면 확인(규칙): " + j.get("reason") + again, null, obs, j, null,
+                    System.currentTimeMillis() - t0);
             return false;
         }
         Map<String, Object> g = guide(st, "기대 결과를 확인하고 판정하세요 (브라우저 캡처 참고)");
@@ -593,6 +603,82 @@ public class TcRunner {
         g.put("ruleSuggest", j);
         record(st, "WAITING_USER", "USER", str(g.get("instruction")), g, obs, null, null, System.currentTimeMillis() - t0);
         return true;
+    }
+
+    /**
+     * After a processed action: the list again with the state the action wrote as its search condition (UPDATE … SET
+     * DEL_AT = 'Y' → srchDelAt = Y), so the evidence shows the processed row a default list hides. Evidence only.
+     * @return text for the step message, "" when the screen has no such condition
+     */
+    @SuppressWarnings("unchecked")
+    private String research(UiDriver b, int seq, Map<String, Object> obs) {
+        List<Map<String, Object>> filters = new ArrayList<>();
+        Set<String> find = new LinkedHashSet<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (Map<String, Object> s : steps()) {
+            if (!"VERIFY_DB".equals(s.get("action")) || !(s.get("queries") instanceof List<?> qs)) {
+                continue;
+            }
+            for (Object o : qs) {
+                Map<String, Object> q = (Map<String, Object>) o;
+                if (!"UPDATE".equals(str(q.get("dmlType")))) {
+                    continue;
+                }
+                boolean any = false;
+                for (Map.Entry<String, Object> e : map(map(q.get("expected")).get("columns")).entrySet()) {
+                    Object lit = map(map(e.getValue()).get("eq")).get("literal");
+                    String col = e.getKey();
+                    if (lit == null || String.valueOf(lit).length() > 20 || !seen.add(col)) {
+                        continue;
+                    }
+                    String c = com.testmanager.analyzer.testgen.sql.VerifySqlSynthesizer.camel(col);
+                    filters.add(Map.of("names", List.of("srch" + c, "search" + c, "sch" + c), "value", String.valueOf(lit)));
+                    any = true;
+                }
+                if (any) {
+                    for (Object src : map(q.get("binds")).values()) {
+                        try {
+                            Object v = ExpressionResolver.source(src, ctx);
+                            if (v != null && String.valueOf(v).length() >= 3) {
+                                find.add(String.valueOf(v));
+                            }
+                        } catch (RuntimeException e) {
+                            // a key that does not resolve is just not looked for
+                        }
+                    }
+                }
+            }
+        }
+        if (filters.isEmpty()) {
+            return "";
+        }
+        try {
+            Map<String, Object> r = b.research(seq, filters, new ArrayList<>(find));
+            if (!(r.get("applied") instanceof List<?> applied) || applied.isEmpty()) {
+                return "";
+            }
+            evidence(seq, r);
+            List<String> conds = new ArrayList<>();
+            for (Object a : applied) {
+                Map<String, Object> m = (Map<String, Object>) a;
+                conds.add(m.get("name") + "=" + m.get("value"));
+            }
+            Map<String, Object> info = new LinkedHashMap<>();
+            info.put("conditions", conds);
+            info.put("searched", r.get("searched"));
+            info.put("found", r.get("found"));
+            info.put("screenshot", r.get("screenshot"));
+            obs.put("research", info);
+            if (!Boolean.TRUE.equals(r.get("searched"))) {
+                return " · 처리 상태 재조회 실패(" + String.join(", ", conds) + "): " + nz(r.get("error"), "검색하지 못함");
+            }
+            List<?> found = r.get("found") instanceof List<?> f ? f : List.of();
+            return " · 처리 상태로 재조회(" + String.join(", ", conds) + "): "
+                    + (find.isEmpty() ? "화면 캡처" : found.isEmpty() ? "대상 " + String.join(", ", find) + " 목록에 없음"
+                            : "대상 " + found.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " 확인");
+        } catch (UiDriver.UiFailure | RuntimeException e) {
+            return " · 처리 상태 재조회 실패: " + e.getMessage();
+        }
     }
 
     private boolean autoConfirm() {
@@ -1262,7 +1348,7 @@ public class TcRunner {
                 return rec;
             }
             judged = delta ? ExpectedJudge.delta(rows.rows(), base) : rows.rows();
-            v = ExpectedJudge.judge(map(q.get("expected")), new ExpectedJudge.Rows(rows.columns(), judged), ctx);
+            v = ExpectedJudge.judge(sentOnly(map(q.get("expected")), rec), new ExpectedJudge.Rows(rows.columns(), judged), ctx);
             if (v.pass() || v.blockReason() != null || attempts >= retry) {
                 break;
             }
@@ -1281,7 +1367,11 @@ public class TcRunner {
         sample.put("rows", judged.subList(0, Math.min(judged.size(), Math.max(1, cfg.getEvidenceRows()))).stream()
                 .map(r -> r.stream().map(Masker::text).toList()).toList());
         rec.put("rows", sample);
-        rec.put("judge", v.items());
+        List<Object> items = new ArrayList<>(v.items());
+        if (rec.get("notJudged") != null) {
+            items.add(Map.of("target", "note", "pass", true, "note", rec.get("notJudged")));
+        }
+        rec.put("judge", items);
         if (v.blockReason() != null) {
             rec.put("status", "BLOCK");
             rec.put("error", v.blockReason());
@@ -1305,6 +1395,42 @@ public class TcRunner {
         }
         rec.put("elapsedMs", System.currentTimeMillis() - t0);
         return rec;
+    }
+
+    /**
+     * The expected values without the columns compared with an input the screen did not send (ctx.notSent): the row
+     * then holds what the screen itself had (a disabled field, a value kept in the session), not the test input.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> sentOnly(Map<String, Object> expected, Map<String, Object> rec) {
+        if (ctx.notSent.isEmpty() || !(expected.get("columns") instanceof Map<?, ?> cols)) {
+            return expected;
+        }
+        Map<String, Object> kept = new LinkedHashMap<>();
+        List<String> skipped = new ArrayList<>();
+        for (Map.Entry<String, Object> e : ((Map<String, Object>) cols).entrySet()) {
+            String param = null;
+            if (e.getValue() instanceof Map<?, ?> rule) {
+                for (Object v : rule.values()) {
+                    if (v instanceof Map<?, ?> src && src.get("param") != null) {
+                        param = String.valueOf(src.get("param"));
+                    }
+                }
+            }
+            String last = param == null ? null : param.contains(".") ? param.substring(param.lastIndexOf('.') + 1) : param;
+            if (param != null && (ctx.notSent.contains(param) || ctx.notSent.contains(last))) {
+                skipped.add(e.getKey() + "(" + param + ")");
+            } else {
+                kept.put(e.getKey(), e.getValue());
+            }
+        }
+        if (skipped.isEmpty()) {
+            return expected;
+        }
+        rec.put("notJudged", "화면에서 전송되지 않은 입력값이라 비교 제외: " + String.join(", ", skipped));
+        Map<String, Object> out = new LinkedHashMap<>(expected);
+        out.put("columns", kept);
+        return out;
     }
 
     private Map<String, Object> binds(Map<String, Object> q) {

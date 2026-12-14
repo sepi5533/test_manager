@@ -40,6 +40,14 @@ public interface UiDriver extends AutoCloseable {
     /** Current URL, title, dialogs since the last call, visible message texts, screenshot. */
     Map<String, Object> observe(int seq) throws UiFailure;
 
+    /**
+     * Sets search conditions on the current page (filters: {names[], value}), clicks its search button and captures the
+     * result; {@code found}: which of {@code find} the page shows. Evidence only.
+     */
+    default Map<String, Object> research(int seq, List<Map<String, Object>> filters, List<String> find) throws UiFailure {
+        return Map.of("ok", true, "applied", List.of(), "searched", false);
+    }
+
     @Override
     void close();
 }

@@ -3,6 +3,7 @@ package com.testmanager.analyzer.testgen;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,34 @@ class TestGenSqlTest {
         assertThat(P.parse("INSERT ALL INTO TB_A (A) VALUES (#{a}) INTO TB_B (B) VALUES (#{b}) SELECT 1 FROM DUAL").status())
                 .isNotEqualTo("FAILED");                      // JSqlParser gap → fallback tokenizer
         assertThat(P.parse("this is not sql").usable()).isFalse();
+    }
+
+    /** cpms 신고 대상자 이력: today's row by the clock key, and the closed rows by the date the statement writes. */
+    @Test
+    void historyMergeKeepsClockKeysInTheVerifyWhere() {
+        DmlStructure open = P.parse("MERGE INTO TB_CPCL_SAT_APLCNT_HIST T1 USING DUAL T2 "
+                + "ON (T1.HIST_BGNDE = TO_CHAR(SYSDATE, 'YYYYMMDD') AND T1.APLCNT_USER_ID = #{aplcntUserId}) "
+                + "WHEN MATCHED THEN UPDATE SET DEL_AT = #{delAt}, APLCNT_RM = #{aplcntRm} "
+                + "WHEN NOT MATCHED THEN INSERT (APLCNT_USER_ID, HIST_BGNDE, HIST_ENDDE, DEL_AT, APLCNT_RM, RGS_DT) "
+                + "VALUES (#{aplcntUserId}, TO_CHAR(SYSDATE, 'YYYYMMDD'), '99991231', #{delAt}, #{aplcntRm}, SYSDATE)");
+        VerifySqlSynthesizer.Query q = VerifySqlSynthesizer.synthesize(open, opt(true, Set.of()));
+        assertThat(q.sql()).contains("HIST_BGNDE = TO_CHAR(SYSDATE, 'YYYYMMDD')").contains("APLCNT_USER_ID = :aplcntUserId");
+        assertThat(q.expected().get("rowCount")).isEqualTo(Map.of("op", "=", "value", 1));
+        assertThat(q.guard().ok()).isTrue();
+
+        DmlStructure close = P.parse("MERGE INTO TB_CPCL_SAT_APLCNT_HIST T1 USING DUAL T2 "
+                + "ON (T1.HIST_BGNDE != TO_CHAR(SYSDATE, 'YYYYMMDD') AND T1.APLCNT_USER_ID = #{aplcntUserId}) "
+                + "WHEN MATCHED THEN UPDATE SET HIST_ENDDE = TO_CHAR(SYSDATE-1, 'YYYYMMDD') WHERE HIST_ENDDE = '99991231'");
+        VerifySqlSynthesizer.Query c = VerifySqlSynthesizer.synthesize(close, opt(true, Set.of()));
+        assertThat(c.sql()).contains("APLCNT_USER_ID = :aplcntUserId").contains("HIST_ENDDE = TO_CHAR(SYSDATE - 1, 'YYYYMMDD')")
+                .startsWith("SELECT HIST_ENDDE, APLCNT_USER_ID");
+        assertThat(c.expected().get("rowCount")).isEqualTo(Map.of("op", ">=", "value", 1));
+        assertThat(c.guard().ok()).isTrue();
+        // a column value from another column or a bind is never put in the WHERE as text
+        assertThat(VerifySqlSynthesizer.dateExpr(new DmlStructure.ColumnValue("X", DmlStructure.Kind.EXPR, null, null,
+                "TO_CHAR(T2.REG_DT, 'YYYYMMDD')"))).isFalse();
+        assertThat(VerifySqlSynthesizer.dateExpr(new DmlStructure.ColumnValue("X", DmlStructure.Kind.GENERATED, null, null,
+                "SYSDATE"))).isFalse();
     }
 
     @Test

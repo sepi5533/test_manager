@@ -38,6 +38,8 @@ public class ExecContext {
     public boolean loggedIn;
     /** An action step failed or was blocked: later action steps are skipped (7.1). */
     public String actionOutcome = null;
+    /** Input keys the browser could not put in the request (no element, disabled field): DB checks do not compare them. */
+    public final java.util.Set<String> notSent = new java.util.LinkedHashSet<>();
 
     public Map<String, Object> toMap() {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -54,6 +56,7 @@ public class ExecContext {
         m.put("baselineTaken", baselineTaken);
         m.put("loggedIn", loggedIn);
         m.put("actionOutcome", actionOutcome);
+        m.put("notSent", new java.util.ArrayList<>(notSent));
         return m;
     }
 
@@ -90,6 +93,9 @@ public class ExecContext {
         c.baselineTaken = Boolean.TRUE.equals(m.get("baselineTaken"));
         c.loggedIn = Boolean.TRUE.equals(m.get("loggedIn"));
         c.actionOutcome = m.get("actionOutcome") == null ? null : String.valueOf(m.get("actionOutcome"));
+        if (m.get("notSent") instanceof List<?> ns) {
+            ns.forEach(k -> c.notSent.add(String.valueOf(k)));
+        }
         return c;
     }
 

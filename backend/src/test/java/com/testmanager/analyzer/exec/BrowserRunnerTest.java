@@ -75,6 +75,16 @@ class BrowserRunnerTest {
             return new LinkedHashMap<>(Map.of("ok", true, "dialogs", List.of(), "messages", List.of(), "url", "http://t/after"));
         }
 
+        final List<List<Map<String, Object>>> researched = new ArrayList<>();
+
+        @Override
+        public Map<String, Object> research(int seq, List<Map<String, Object>> filters, List<String> find) {
+            calls.add("research " + find);
+            researched.add(filters);
+            return new LinkedHashMap<>(Map.of("ok", true, "applied", List.of(Map.of("name", "srchDelAt", "value", "Y")), "searched", true,
+                    "found", find, "screenshot", "ev/04_research.png"));
+        }
+
         @Override
         public void close() {
             closed = true;
@@ -158,6 +168,27 @@ class BrowserRunnerTest {
         AnalyzerProperties p = new AnalyzerProperties();
         TcRunner r = new TcRunner(spec, "AUTO", env(), ExecAi.create(p, null, "OFF"), p.getExec(), Map.of(), sink, () -> false);
         return r.withUi((base, cookies, hosts, dir) -> d, Map.of("entryUrl", "/cpcl/sataplcnt/list.do", "screenUrl", "/cpcl/sataplcnt/modify.do"));
+    }
+
+    /** cpms 사용중지: the list hides stopped rows by default; the verify step searches again with srchDelAt = Y. */
+    @Test
+    void processedRowIsSearchedAgainWithTheStateTheActionWrote() {
+        FakeDriver d = new FakeDriver(List.of(Map.of("type", "confirm", "message", "사용을 중지하시겠습니까?"),
+                Map.of("type", "alert", "message", "정상적으로 삭제되었습니다.")),
+                Map.of("status", 302, "url", "http://t/cpcl/sataplcnt/delete.do", "method", "POST"));
+        MemSink sink = new MemSink();
+        Map<String, Object> spec = spec("REFLECTED", "N:normal");
+        List<Map<String, Object>> steps = new ArrayList<>((List<Map<String, Object>>) spec.get("steps"));
+        steps.set(1, Map.of("seq", 2, "action", "UI_INPUT", "desc", "입력", "input", Map.of("aplcntUserId", "MIGREADU01")));
+        steps.add(Map.of("seq", 5, "action", "VERIFY_DB", "desc", "DB", "queries", List.of(Map.of("querySeq", 1, "dmlType", "UPDATE",
+                "sql", "SELECT DEL_AT FROM TB_CPCL_SAT_APLCNT WHERE APLCNT_USER_ID = :aplcntUserId",
+                "binds", Map.of("aplcntUserId", Map.of("param", "aplcntUserId")),
+                "expected", Map.of("columns", Map.of("DEL_AT", Map.of("eq", Map.of("literal", "Y")), "UPD_DT", Map.of("notNull", true)))))));
+        spec.put("steps", steps);
+        runner(spec, d, sink).run(null, 1);
+        assertThat(d.calls).contains("research [MIGREADU01]");
+        assertThat(d.researched.get(0)).containsExactly(Map.of("names", List.of("srchDelAt", "searchDelAt", "schDelAt"), "value", "Y"));
+        assertThat(String.valueOf(sink.step(4).get("message"))).contains("처리 상태로 재조회(srchDelAt=Y)").contains("MIGREADU01 확인");
     }
 
     @Test

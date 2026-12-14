@@ -157,7 +157,7 @@ public final class VerifySqlSynthesizer {
     private static Query merge(DmlStructure d, Options o, Binder b) {
         List<ColumnValue> keys = new ArrayList<>();
         for (ColumnValue on : d.where()) {
-            if (fixed(on)) {
+            if (fixed(on) || dateExpr(on)) {
                 keys.add(on);
             } else {
                 d.columns().stream().filter(c -> c.column().equals(on.column()) && fixed(c)).findFirst().ifPresent(keys::add);
@@ -173,22 +173,37 @@ public final class VerifySqlSynthesizer {
         }
         Map<String, Object> cols = new LinkedHashMap<>();
         List<String> select = new ArrayList<>();
+        // a date written by the statement (history closing: HIST_ENDDE = TO_CHAR(SYSDATE-1, ..)) is checked in the WHERE:
+        // the rows of the key that now carry it; other rows of the key (older history) are not the ones changed
+        List<ColumnValue> written = new ArrayList<>();
+        Set<String> keyCols = new LinkedHashSet<>(keys.stream().map(ColumnValue::column).toList());
         for (ColumnValue cv : d.columns()) {
             Map<String, Object> rule = columnRule(cv, o, b);
             if (rule != null && select.size() < MAX_COLUMNS) {
                 select.add(cv.column());
                 cols.put(cv.column(), rule);
+            } else if (rule == null && dateExpr(cv) && !keyCols.contains(cv.column()) && written.stream().noneMatch(w -> w.column().equals(cv.column()))) {
+                written.add(cv);
             }
+        }
+        boolean closes = cols.isEmpty() && !written.isEmpty();
+        if (closes) {
+            written.forEach(w -> select.add(w.column()));
+            where = where + "\n   AND " + predicates(written, b);
         }
         if (select.isEmpty()) {
             keys.forEach(k -> select.add(k.column()));
         }
+        keys.stream().map(ColumnValue::column).filter(k -> !select.contains(k)).forEach(select::add);
         Map<String, Object> exp = new LinkedHashMap<>();
-        exp.put("rowCount", Map.of("op", "=", "value", 1));
+        exp.put("rowCount", closes ? Map.of("op", ">=", "value", 1) : Map.of("op", "=", "value", 1));
         exp.put("columns", cols);
         String sql = "SELECT " + String.join(", ", select) + "\n  FROM " + d.table() + "\n WHERE " + where;
-        return finish(d.table(), sql, b, d.table() + "에 대상 행(" + names(keys) + ")이 1건 존재하고 값이 입력값과 같다.", exp, conf, o,
-                Map.of(), null);
+        String text = closes
+                ? d.table() + "의 대상 행(" + names(keys) + ")에서 " + names(written) + " 값이 처리 시점 기준 값(" 
+                        + String.join(", ", written.stream().map(ColumnValue::text).toList()) + ")으로 바뀐 행이 1건 이상 있다."
+                : d.table() + "에 대상 행(" + names(keys) + ")이 1건 존재하고 값이 입력값과 같다.";
+        return finish(d.table(), sql, b, text, exp, conf, o, Map.of(), null);
     }
 
     // ------------------------------------------------------------------ key selection (9.3)
@@ -220,6 +235,36 @@ public final class VerifySqlSynthesizer {
 
     private static List<ColumnValue> whereKeys(List<ColumnValue> where) {
         return where.stream().filter(VerifySqlSynthesizer::fixed).toList();
+    }
+
+    private static final java.util.regex.Pattern WORD = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
+    private static final Set<String> DATE_WORDS = Set.of("TO_CHAR", "TO_DATE", "TRUNC", "ADD_MONTHS", "SYSDATE", "SYSTIMESTAMP",
+            "CURRENT_DATE", "CURRENT_TIMESTAMP", "TO_NUMBER");
+
+    /**
+     * A value computed from the clock only, as a day/month key ({@code TO_CHAR(SYSDATE, 'YYYYMMDD')}, {@code TRUNC(SYSDATE)}):
+     * the verify query can repeat it (same day). A bare SYSDATE (a time stamp) is not – it never compares equal later.
+     */
+    public static boolean dateExpr(ColumnValue c) {
+        if (c.path() != null || c.text() == null || (c.kind() != Kind.EXPR && c.kind() != Kind.GENERATED)) {
+            return false;
+        }
+        String t = c.text().strip();
+        String u = t.toUpperCase(Locale.ROOT);
+        if (!(u.startsWith("TO_CHAR(") || u.startsWith("TRUNC(")) || t.length() > 120 || t.matches(".*[:#$;?].*") || t.contains("--")) {
+            return false;
+        }
+        String noStrings = t.replaceAll("'[^']*'", "''");
+        java.util.regex.Matcher m = WORD.matcher(noStrings);
+        boolean clock = false;
+        while (m.find()) {
+            String w = m.group().toUpperCase(Locale.ROOT);
+            if (!DATE_WORDS.contains(w)) {
+                return false;
+            }
+            clock |= !w.startsWith("TO_") && !"TRUNC".equals(w) && !"ADD_MONTHS".equals(w);
+        }
+        return clock;
     }
 
     private static boolean fixed(ColumnValue c) {
@@ -327,7 +372,7 @@ public final class VerifySqlSynthesizer {
     private static String predicates(List<ColumnValue> keys, Binder b) {
         List<String> p = new ArrayList<>();
         for (ColumnValue k : keys) {
-            p.add(k.column() + " = :" + b.bind(k));
+            p.add(dateExpr(k) ? k.column() + " = " + k.text() : k.column() + " = :" + b.bind(k));
         }
         return String.join("\n   AND ", p);
     }
@@ -336,7 +381,7 @@ public final class VerifySqlSynthesizer {
         return String.join(", ", cols.stream().map(ColumnValue::column).toList());
     }
 
-    static String camel(String column) {
+    public static String camel(String column) {
         StringBuilder sb = new StringBuilder();
         boolean up = true;
         for (char ch : column.toLowerCase(Locale.ROOT).toCharArray()) {

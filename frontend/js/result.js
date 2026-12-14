@@ -890,7 +890,7 @@
     if (q.errorMsg) w.appendChild(el('p', 'tg-err', q.errorMsg));
     if (Array.isArray(q.judge) && q.judge.length) {
       const ul = el('ul', 'ex-judge');
-      q.judge.forEach((j) => ul.appendChild(el('li', j.pass ? 'ok' : 'ng', (j.pass ? '✔ ' : '✘ ') + j.target + ' ' + j.op + ' 기대 ' + JSON.stringify(j.expected)
+      q.judge.forEach((j) => ul.appendChild(j.target === 'note' ? el('li', 'muted', 'ℹ ' + j.note) : el('li', j.pass ? 'ok' : 'ng', (j.pass ? '✔ ' : '✘ ') + j.target + ' ' + j.op + ' 기대 ' + JSON.stringify(j.expected)
         + ' / 실제 ' + JSON.stringify(j.actual) + (j.note ? ' (' + j.note + ')' : ''))));
       w.appendChild(ul);
     }

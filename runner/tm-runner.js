@@ -53,8 +53,13 @@ function hostOf(u) {
   }
 }
 
+const ATTACHED = new WeakSet();
+
 function attachPage(page) {
   S.page = page;
+  // the first page comes both from newPage() and from the context's 'page' event: one listener per page
+  if (ATTACHED.has(page)) return;
+  ATTACHED.add(page);
   page.on('dialog', (d) => {
     S.dialogs.push({ type: d.type(), message: d.message() });
     d.accept().catch(() => {});
@@ -217,6 +222,13 @@ async function fill(c) {
         disabled: !!n.disabled, readOnly: !!n.readOnly }));
       const visible = await hit.el.isVisible().catch(() => false);
       const v = f.value == null ? '' : String(f.value);
+      if (info.disabled && info.type !== 'hidden') {
+        // a disabled field is not submitted: writing into it would show a value the server never gets
+        r.disabled = true;
+        r.error = '비활성 항목 (전송되지 않음)';
+        results.push(r);
+        continue;
+      }
       if (info.tag === 'select') {
         await hit.el.selectOption(v).catch(async () => hit.el.selectOption({ label: v }));
         r.how = 'select';
@@ -224,7 +236,7 @@ async function fill(c) {
         const on = !(v === '' || v === 'N' || v === 'false' || v === '0');
         if (on) await hit.el.check({ force: !visible }); else await hit.el.uncheck({ force: !visible }).catch(() => {});
         r.how = 'check';
-      } else if (!visible || info.type === 'hidden' || info.disabled || info.readOnly) {
+      } else if (!visible || info.type === 'hidden' || info.readOnly) {
         await hit.el.evaluate((n, val) => {
           n.value = val;
           n.dispatchEvent(new Event('input', { bubbles: true }));
@@ -343,6 +355,53 @@ async function observe(c) {
   return { ok: true, dialogs: takeDialogs(), screenshot: await shot(c.seq, 'verify'), ...(await snapshot()) };
 }
 
+/**
+ * Re-query after the action with the state the action wrote (DEL_AT = 'Y' → search condition srchDelAt = Y): a list that
+ * hides stopped rows by default then shows the processed row. filters: [{names[], value}], find: texts to look for.
+ * Evidence only – the verdict is not changed.
+ */
+async function research(c) {
+  takeDialogs();
+  const applied = [];
+  for (const f of c.filters || []) {
+    for (const n of f.names || []) {
+      const el = S.page.locator("[name='" + n + "'], #" + n).first();
+      if (!(await el.count().catch(() => 0))) continue;
+      const tag = await el.evaluate((x) => x.tagName.toLowerCase()).catch(() => '');
+      try {
+        if (tag === 'select') {
+          await el.selectOption(String(f.value)).catch(async () => el.selectOption({ label: String(f.value) }));
+        } else {
+          await el.evaluate((x, v) => { x.value = v; x.dispatchEvent(new Event('change', { bubbles: true })); }, String(f.value));
+        }
+        applied.push({ name: n, value: f.value });
+        break;
+      } catch (e) {
+        log('research filter', n, e.message.split('\n')[0]);
+      }
+    }
+  }
+  if (!applied.length) return { ok: true, applied, searched: false };
+  const exprs = (c.search || []).concat(['.btn_search', "button:has-text('검색')", "a:has-text('검색')", "input[type=button][value='검색']",
+    "input[type=submit][value='검색']", "getByRole('button', { name: '검색' })"]);
+  const hit = await firstMatch(exprs, true);
+  if (!hit) return { ok: true, applied, searched: false, error: '검색 버튼을 찾지 못함', screenshot: await shot(c.seq, 'research') };
+  try {
+    await Promise.all([
+      S.page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 5000 }).catch(() => {}), // ajax search: no navigation
+      hit.el.click({ timeout: c.timeoutMs || S.timeoutMs }),
+    ]);
+  } catch (e) {
+    return { ok: true, applied, searched: false, error: '검색 클릭 실패: ' + e.message.split('\n')[0] };
+  }
+  await S.page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+  await S.page.waitForTimeout(500);
+  const body = await S.page.evaluate(() => document.body ? document.body.innerText : '').catch(() => '');
+  const found = (c.find || []).filter((t) => t && body.includes(String(t)));
+  return { ok: true, applied, searched: true, locator: hit.expr, found, dialogs: takeDialogs(), screenshot: await shot(c.seq, 'research'),
+    ...(await snapshot()) };
+}
+
 async function handle(c) {
   switch (c.cmd) {
     case 'init': return { ok: true, ...(await init(c)) };
@@ -350,6 +409,7 @@ async function handle(c) {
     case 'fill': return { ok: true, ...(await fill(c)) };
     case 'click': return click(c);
     case 'observe': return observe(c);
+    case 'research': return research(c);
     case 'close':
       if (S.browser) await S.browser.close().catch(() => {});
       S.browser = null;
