@@ -36,6 +36,18 @@ public final class UserFlowValidator {
         }
     }
 
+    /**
+     * A step worth a verification point: a data change (INSERT / UPDATE / DELETE / MERGE SQL), an external call (HTTP, MQ),
+     * or one the rules marked. Same rule as flow-model.js verifiable().
+     */
+    static boolean verifiable(UfRow r) {
+        String sql = r.getSqlType() == null ? "" : r.getSqlType().toUpperCase(java.util.Locale.ROOT);
+        return r.getSqlKey() != null && sql.matches("INSERT|UPDATE|DELETE|MERGE")
+                || "HTTP".equals(r.getCallKind()) || "MQ_SEND".equals(r.getCallKind())
+                || "HTTP".equals(r.getStepType()) || "MQ_SEND".equals(r.getStepType())
+                || "Y".equals(r.getRuleVerify());
+    }
+
     private UserFlowValidator() {
     }
 
@@ -154,8 +166,12 @@ public final class UserFlowValidator {
                 warnings.add(Issue.of("W1", included.get(i).getOriginSeq(), null, "하위 단계가 상위 단계보다 앞에 있음"));
             }
         }
-        if (!included.isEmpty() && included.stream().noneMatch(r -> "Y".equals(r.getVerify()))) {
-            warnings.add(Issue.of("W2", null, null, "검증 포인트가 하나도 없음 (4단계 검증 SQL이 생성되지 않음)"));
+        // W2 only when there is something to verify: a flow that only reads or opens a screen has no DB change to check
+        List<UfRow> candidates = included.stream().filter(UserFlowValidator::verifiable).toList();
+        if (!candidates.isEmpty() && included.stream().noneMatch(r -> "Y".equals(r.getVerify()))) {
+            List<String> seqs = candidates.stream().limit(5).map(r -> String.valueOf(r.getOriginSeq())).toList();
+            warnings.add(Issue.of("W2", null, null, "DB 변경·대외 연계 단계 " + candidates.size() + "개(원 " + String.join(", ", seqs)
+                    + (candidates.size() > 5 ? " 외" : "") + ")에 검증 포인트가 없음 — 4단계는 이 단계들을 검증 대상으로 자동 사용"));
         }
         for (UfRow r : included) {
             if ("LOW".equalsIgnoreCase(r.getConfidence()) && Uf.same(r.getDesc(), r.getAiDesc())) {

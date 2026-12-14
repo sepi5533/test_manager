@@ -166,6 +166,21 @@ test('validate: confirm errors and warnings', () => {
   assert.ok([...v.errors, ...v.warnings].some((e) => e.originSeq === 7), JSON.stringify(v));
 });
 
+test('W2 only for flows with a data change or external step', () => {
+  assert.equal(M.verifiable({ sqlKey: 'm.save', sqlType: 'INSERT' }), true);
+  assert.equal(M.verifiable({ sqlKey: 'm.list', sqlType: 'SELECT' }), false);
+  assert.equal(M.verifiable({ callKind: 'HTTP' }), true);
+  assert.equal(M.verifiable({ stepType: 'CONTROLLER' }), false);
+  const w2 = (rows) => M.validate(rows, [], '제목', {}).warnings.filter((w) => w.code === 'W2');
+  const base = { reviewed: 'Y', verify: 'N', bizTerm: 'x', desc: 'x', stepName: 's', excluded: false };
+  // a screen-open flow: nothing to verify, no warning
+  assert.equal(w2([{ ...base, originSeq: 1, stepType: 'CONTROLLER' }, { ...base, originSeq: 2, sqlKey: 'm.list', sqlType: 'SELECT' }]).length, 0);
+  // a save flow with its INSERT unchecked: warned, naming the step
+  const w = w2([{ ...base, originSeq: 1, stepType: 'CONTROLLER' }, { ...base, originSeq: 2, sqlKey: 'm.save', sqlType: 'INSERT', verifyNote: '해제' }]);
+  assert.equal(w.length, 1);
+  assert.ok(w[0].message.includes('원 2'), w[0].message);
+});
+
 test('payload, saved and load round trip', () => {
   const a = M.create(fixture());
   a.exclude([4], 'LOG', '로그');

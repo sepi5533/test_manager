@@ -45,6 +45,9 @@
     return r.suggest === 'REVIEW' || r.conflict === 'Y' || flags.includes('NEW') || flags.includes('MOD');
   }
 
+  /** A step worth a verification point: a data change SQL, an external call, or one the rules marked. */
+  const verifiable = (r) => (r.sqlKey != null && /^(INSERT|UPDATE|DELETE|MERGE)$/i.test(String(r.sqlType || '')))
+    || ['HTTP', 'MQ_SEND'].includes(r.callKind) || ['HTTP', 'MQ_SEND'].includes(r.stepType) || r.ruleVerify === 'Y';
   const isDbOrExt = (r) => ['MAPPER', 'JPA_REPO', 'JDBC', 'HTTP', 'MQ_SEND'].includes(r.callKind);
 
   function suggestOf(r) {
@@ -237,7 +240,12 @@
       }
       if (p != null && pos.get(p) > i) warnings.push(issue('W1', r.originSeq, null, '하위 단계가 상위 단계보다 앞에 있음'));
     });
-    if (included.length && !included.some((r) => r.verify === 'Y')) warnings.push(issue('W2', null, null, '검증 포인트가 하나도 없음 (4단계 검증 SQL이 생성되지 않음)'));
+    // W2 only when there is something to verify (same rule as UserFlowValidator.verifiable)
+    const candidates = included.filter(verifiable);
+    if (candidates.length && !included.some((r) => r.verify === 'Y')) {
+      const seqs = candidates.slice(0, 5).map((r) => r.originSeq).join(', ') + (candidates.length > 5 ? ' 외' : '');
+      warnings.push(issue('W2', null, null, 'DB 변경·대외 연계 단계 ' + candidates.length + '개(원 ' + seqs + ')에 검증 포인트가 없음 — 4단계는 이 단계들을 검증 대상으로 자동 사용'));
+    }
     for (const r of included) {
       if (String(r.confidence || '').toUpperCase() === 'LOW' && same(r.desc, r.aiDesc)) warnings.push(issue('W3', r.originSeq, 'desc', 'AI 신뢰도 낮은 단계의 설명을 검토하지 않음'));
     }
@@ -758,5 +766,5 @@
     };
   }
 
-  return { create, toStructure, label, validate, needsReview, suggestOf, normalizePhases, REASONS, REASON_LABEL, method };
+  return { create, toStructure, label, validate, needsReview, suggestOf, verifiable, normalizePhases, REASONS, REASON_LABEL, method };
 });

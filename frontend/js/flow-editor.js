@@ -445,7 +445,8 @@
       dl.appendChild(el('dd', null, String(val)));
     };
     kv('포함 / 제외', c.included + ' / ' + c.excluded);
-    kv('검증 포인트', c.verify);
+    const readOnly = !c.verify && !model.rows().some((r) => !r.excluded && FlowModel.verifiable(r));
+    kv('검증 포인트', readOnly ? '없음 — 조회·화면 열기 흐름 (DB 변경·대외 연계 단계가 없어 DB 검증 대상 없음)' : c.verify);
     kv('수정한 단계', c.edited);
     if (data.latestConfirmed) kv('대체될 확정본', 'v' + data.latestConfirmed.versionNo);
     const rep = data.draft && data.draft.rebaseReport;

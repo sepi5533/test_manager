@@ -204,6 +204,15 @@ class UserFlowUnitTest {
         rows.add(6, eight);
         ValidationResult v = validate(rows, raw.phases(), UserFlowValidator.Mode.CONFIRM);
         assertThat(codes(v.warnings())).contains("W1:8", "W2");
+        // W2 needs a step to verify: a flow that only reads / opens a screen gets none
+        List<UfRow> readOnly = new ArrayList<>(rows);
+        readOnly.forEach(r -> {
+            r.setSqlType(r.getSqlType() == null ? null : "SELECT");
+            r.setCallKind(null);
+            r.setStepType("SERVICE");
+            r.setRuleVerify("N");
+        });
+        assertThat(codes(validate(readOnly, raw.phases(), UserFlowValidator.Mode.CONFIRM).warnings())).doesNotContain("W2");
         // W3: low confidence and description untouched
         row(rows, 3).setConfidence("LOW");
         assertThat(codes(validate(rows, raw.phases(), UserFlowValidator.Mode.CONFIRM).warnings())).contains("W3:3");
