@@ -6,14 +6,14 @@
 
     <update id="updateStepAi">
         UPDATE RAW_METHOD_MATRIX
-           SET AI_DESC = #{f.aiDesc,jdbcType=CLOB},
+           SET AI_EVIDENCE_JSON = #{f.aiEvidenceJson,jdbcType=CLOB},
+               AI_DESC = #{f.aiDesc,jdbcType=CLOB},
                AI_VERIFY_YN = #{f.aiVerifyYn,jdbcType=CHAR},
                AI_MODEL = #{f.aiModel,jdbcType=VARCHAR},
                AI_PROMPT_VER = #{f.aiPromptVer,jdbcType=VARCHAR},
                AI_BIZ_TERM = #{f.aiBizTerm,jdbcType=VARCHAR},
                AI_VERIFY_REASON = #{f.aiVerifyReason,jdbcType=VARCHAR},
                AI_VERIFY_NOTE = #{f.aiVerifyNote,jdbcType=VARCHAR},
-               AI_EVIDENCE_JSON = #{f.aiEvidenceJson,jdbcType=CLOB},
                AI_CONFIDENCE = #{f.aiConfidence,jdbcType=VARCHAR},
                AI_SOURCE = #{f.aiSource,jdbcType=VARCHAR},
                VERIFY_SUGGEST = #{f.verifySuggest,jdbcType=VARCHAR},
@@ -40,10 +40,10 @@
     <delete id="deletePhasesOfFlow">DELETE FROM TB_AI_FLOW_PHASE WHERE FLOW_ID = #{flowId}</delete>
 
     <insert id="insertSummary">
-        INSERT INTO TB_AI_FLOW_SUMMARY (FLOW_ID, RUN_ID, FLOW_TITLE, FLOW_SUMMARY, UI_CONTEXT_JSON, MERMAID_TEXT,
+        INSERT INTO TB_AI_FLOW_SUMMARY (FLOW_ID, RUN_ID, FLOW_TITLE, UI_CONTEXT_JSON, FLOW_SUMMARY, MERMAID_TEXT,
                                         AI_MODEL, AI_PROMPT_VER, AI_SOURCE, STATUS)
-        VALUES (#{f.flowId}, #{runId}, #{f.title,jdbcType=VARCHAR}, #{f.summary,jdbcType=CLOB},
-                #{f.uiContextJson,jdbcType=CLOB}, #{f.mermaid,jdbcType=CLOB}, #{f.aiModel,jdbcType=VARCHAR},
+        VALUES (#{f.flowId}, #{runId}, #{f.title,jdbcType=VARCHAR}, #{f.uiContextJson,jdbcType=CLOB},
+                #{f.summary,jdbcType=CLOB}, #{f.mermaid,jdbcType=CLOB}, #{f.aiModel,jdbcType=VARCHAR},
                 #{f.aiPromptVer,jdbcType=VARCHAR}, #{f.aiSource}, #{f.status})
     </insert>
 

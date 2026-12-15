@@ -61,11 +61,19 @@ public class MenuTitles {
 
     /** Menu of {@code urlPath} in the tree of {@code menuRunId}, or null. */
     public Menu menuForUrl(Long menuRunId, String urlPath) {
-        if (menuRunId == null || urlPath == null || urlPath.isBlank()) {
+        return menuForUrl(menuRunId, urlPath, null);
+    }
+
+    /**
+     * Menu of a flow: by its URL, else (methodId given) the menu whose screens call the entry method - React apps,
+     * where the menu URL is a page route and not the API the flow serves.
+     */
+    public Menu menuForUrl(Long menuRunId, String urlPath, Long methodId) {
+        if (menuRunId == null || ((urlPath == null || urlPath.isBlank()) && methodId == null)) {
             return null;
         }
-        String url = urlPath.split(",")[0].trim();
-        Map<String, Object> m = mapper.findMenuByUrl(menuRunId, url);
+        String url = urlPath == null ? null : urlPath.split(",")[0].trim();
+        Map<String, Object> m = mapper.findMenuByUrl(menuRunId, url, methodId);
         return m == null ? null : menu(menuRunId, (String) m.get("menuId"));
     }
 

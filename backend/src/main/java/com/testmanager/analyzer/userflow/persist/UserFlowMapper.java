@@ -52,7 +52,8 @@ public interface UserFlowMapper {
     List<Map<String, Object>> selectMenuTree(@Param("menuRunId") long menuRunId);
 
     /** Menu whose entry URL shares the module path of {@code urlPath} (exact URL first, then the longest prefix). */
-    Map<String, Object> findMenuByUrl(@Param("menuRunId") long menuRunId, @Param("urlPath") String urlPath);
+    Map<String, Object> findMenuByUrl(@Param("menuRunId") long menuRunId, @Param("urlPath") String urlPath,
+                                      @Param("methodId") Long methodId);
 
     Map<String, Object> findMethodSource(@Param("methodId") long methodId);
 

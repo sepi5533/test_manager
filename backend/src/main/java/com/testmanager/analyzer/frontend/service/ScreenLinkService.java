@@ -88,6 +88,7 @@ public class ScreenLinkService {
         } catch (IOException e) {
             throw new AnalyzerException(ErrorCode.API_001, "화면 소스 읽기 실패: " + e.getMessage());
         }
+        links = ScreenLinkAnalyzer.withScreenCalls(links, screenCalls(p));
         jdbc.update("DELETE FROM TB_FE_ENDPOINT_LINK WHERE FE_RUN_ID = :fe", p);
         List<MapSqlParameterSource> batch = new ArrayList<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
@@ -112,6 +113,38 @@ public class ScreenLinkService {
         out.put("beRunId", beRunId);
         out.put("endpoints", links.size());
         out.put("counts", counts);
+        return out;
+    }
+
+    /**
+     * Matched calls of the parsed React screens of the frontend RUN (the text scan reads JSP/JS only). The trigger
+     * names the screen and the button or event that fires the call; a call without an event runs on screen load.
+     */
+    private List<ScreenLinkAnalyzer.ScreenCall> screenCalls(MapSqlParameterSource p) {
+        List<ScreenLinkAnalyzer.ScreenCall> out = new ArrayList<>();
+        jdbc.query("""
+                SELECT c.TARGET_METHOD_ID, s.FILE_PATH, c.FILE_PATH, c.LINE_NO, NVL(s.ROUTE_PATH, s.COMPONENT_NAME),
+                       s.COMPONENT_NAME, e.EVENT_TYPE, e.HANDLER_NAME, NVL(el.DISPLAY_TEXT, el.LABEL_TEXT)
+                  FROM TB_FE_API_CALL c
+                  JOIN TB_FE_SCREEN s ON s.SCREEN_ID = c.SCREEN_ID
+                  LEFT JOIN TB_FE_EVENT e ON e.EVENT_ID = c.EVENT_ID
+                  LEFT JOIN TB_FE_ELEMENT el ON el.ELEMENT_ID = e.ELEMENT_ID
+                 WHERE c.RUN_ID = :fe AND c.MATCH_STATUS = 'MATCHED' AND c.TARGET_METHOD_ID IS NOT NULL
+                   AND s.TECH_TYPE = 'REACT'
+                 ORDER BY c.TARGET_METHOD_ID, CASE WHEN c.EVENT_ID IS NULL THEN 1 ELSE 0 END, c.CALL_ID""", p, rs -> {
+            String screen = "화면 " + rs.getString(5) + (rs.getString(6) == null ? "" : " (" + rs.getString(6) + ")");
+            String label = rs.getString(9);
+            String how;
+            if (label != null && !label.isBlank()) {
+                how = "'" + label.strip() + "' " + (rs.getString(7) == null ? "이벤트" : rs.getString(7));
+            } else if (rs.getString(8) != null) {
+                how = rs.getString(8) + "()" + (rs.getString(7) == null ? "" : " " + rs.getString(7));
+            } else {
+                how = "화면 진입 시 호출";
+            }
+            out.add(new ScreenLinkAnalyzer.ScreenCall(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4),
+                    screen + " · " + how));
+        });
         return out;
     }
 

@@ -49,17 +49,20 @@
         )
     </insert>
 
+    <!-- DYNAMIC_TAGS_JSON is bound before the CLOB columns: Oracle needs a non-LOB bind over 4000 bytes
+         to come before LOB binds (ORA-24816); a large tags JSON after the SQL texts arrived garbled (ORA-40441). -->
     <insert id="insertSql">
         INSERT INTO TB_SQL_STMT (
             SQL_STMT_ID, RUN_ID, SQL_KEY, SQL_SOURCE, STMT_TYPE, NAMESPACE, STMT_ID, FILE_PATH, BEGIN_LINE,
-            END_LINE, PARAMETER_TYPE, RESULT_TYPE, RAW_SQL, STATIC_SQL, NORMALIZED_SQL, RAW_HASH, NORM_HASH,
-            DYNAMIC_YN, HAS_DOLLAR_YN, DYNAMIC_TAGS_JSON
+            END_LINE, PARAMETER_TYPE, RESULT_TYPE, DYNAMIC_TAGS_JSON, RAW_SQL, STATIC_SQL, NORMALIZED_SQL,
+            RAW_HASH, NORM_HASH, DYNAMIC_YN, HAS_DOLLAR_YN
         ) VALUES (
             #{f.sqlStmtId}, #{runId}, #{f.sqlKey}, #{f.sqlSource}, #{f.stmtType}, #{f.namespace,jdbcType=VARCHAR},
             #{f.stmtId,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.beginLine}, #{f.endLine},
-            #{f.parameterType,jdbcType=VARCHAR}, #{f.resultType,jdbcType=VARCHAR}, #{f.rawSql,jdbcType=CLOB},
-            #{f.staticSql,jdbcType=CLOB}, #{f.normalizedSql,jdbcType=CLOB}, #{f.rawHash,jdbcType=CHAR},
-            #{f.normHash,jdbcType=CHAR}, #{f.dynamic,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.hasDollar,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.dynamicTagsJson,jdbcType=CLOB}
+            #{f.parameterType,jdbcType=VARCHAR}, #{f.resultType,jdbcType=VARCHAR}, #{f.dynamicTagsJson,jdbcType=CLOB},
+            #{f.rawSql,jdbcType=CLOB}, #{f.staticSql,jdbcType=CLOB}, #{f.normalizedSql,jdbcType=CLOB},
+            #{f.rawHash,jdbcType=CHAR}, #{f.normHash,jdbcType=CHAR},
+            #{f.dynamic,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.hasDollar,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}
         )
     </insert>
 

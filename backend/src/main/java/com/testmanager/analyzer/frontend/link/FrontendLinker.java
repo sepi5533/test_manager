@@ -25,6 +25,7 @@ import com.testmanager.analyzer.frontend.model.ScreenFact;
 import com.testmanager.analyzer.frontend.model.ScreenRelFact;
 import com.testmanager.analyzer.frontend.model.UserDecision;
 import com.testmanager.analyzer.frontend.model.ViewResolveFact;
+import com.testmanager.analyzer.frontend.react.ReactAdapter;
 import com.testmanager.analyzer.model.IssueCollector;
 import com.testmanager.analyzer.model.MethodFact;
 
@@ -184,6 +185,7 @@ public class FrontendLinker {
                 m.setEntryUrlNorm(Texts.cut(UrlNormalizer.normalize(m.getEntryUrl(), allContextPaths(facts)).norm(), 1000));
             }
         }
+        closure.setRouteAliases(routeAliases(facts));
         List<MenuFact> rowMenus = facts.menus.stream().filter(m -> m.isUse()
                 && (!settings.getMenu().isLeafOnly() || m.getEntryUrl() != null)).toList();
         Map<String, List<Long>> entries = closure.entryScreens(rowMenus);
@@ -274,6 +276,20 @@ public class FrontendLinker {
         st.put("feMenuPrograms", facts.menuPrograms.size());
         st.put("feMenusUnimplemented", facts.menuPrograms.stream().filter(r -> "UNIMPLEMENTED".equals(r.getMapStatus())).count());
         st.put("feDecisionsMissing", missing.size());
+    }
+
+    /** legacyPaths tables of the React configs, keyed like a menu's ENTRY_URL_NORM. */
+    @SuppressWarnings("unchecked")
+    private Map<String, String> routeAliases(FrontendFacts facts) {
+        Set<String> contexts = allContextPaths(facts);
+        Map<String, String> out = new HashMap<>();
+        for (var c : facts.configs.values()) {
+            if (c.getExtra().get(ReactAdapter.ROUTE_ALIASES) instanceof Map<?, ?> m) {
+                ((Map<String, String>) m).forEach((from, to) -> out.putIfAbsent(UrlNormalizer.normalize(from, contexts).norm(), to));
+            }
+        }
+        facts.stats.put("feRouteAliases", out.size());
+        return out;
     }
 
     private Set<String> allContextPaths(FrontendFacts facts) {

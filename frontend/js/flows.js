@@ -196,18 +196,26 @@
     put('메뉴 ID', m.menuId);
     let menu = null;
     let programs = [];
+    let route = null;
     if (menuRunId && m.menuId) {
       try {
         const rows = await Api.get('/api/v1/runs/' + menuRunId + '/fe/menus?q=' + encodeURIComponent(m.menuId));
         menu = (rows || []).find((x) => x.menuId === m.menuId) || null;
         programs = await Api.get('/api/v1/runs/' + menuRunId + '/fe/menus/' + encodeURIComponent(m.menuId) + '/programs');
+        // React: the menu URL may be a legacy .do address the app only maps from its own menu (legacyPaths);
+        // open the route of the menu's entry screen instead (a route without :params)
+        const screens = await Api.get('/api/v1/runs/' + menuRunId + '/fe/menus/' + encodeURIComponent(m.menuId) + '/screens');
+        const entry = (screens || []).find((x) => x.reachType === 'ENTRY' && x.screen && x.screen.techType === 'REACT'
+          && x.screen.routePath && !/[:*]/.test(x.screen.routePath));
+        route = entry ? entry.screen.routePath : null;
       } catch (e) {
         /* menu details are optional */
       }
     }
-    // entry URL of the menu, else the page-like URLs of its flows on this page (list / view / regist ...)
+    // entry route (React) or entry URL of the menu, else the page-like URLs of its flows on this page (list / view / regist ...)
     const urls = [];
-    if (menu && menu.entryUrl) urls.push([menu.entryUrl, '메뉴 진입 화면']);
+    if (route) urls.push([route, '메뉴 진입 화면']);
+    else if (menu && menu.entryUrl) urls.push([menu.entryUrl, '메뉴 진입 화면']);
     else if (table) {
       const key = m.menuId || m.first || '';
       for (const r of table.getData()) {
@@ -218,7 +226,8 @@
         if (u && !/^ajax|excel|delete|insert|update|save/i.test(last)) urls.push([u, r.title || last]);
       }
     }
-    put('진입 URL', urls.length ? urls[0][0] : null);
+    put('진입 URL', route && menu && menu.entryUrl && menu.entryUrl !== route ? menu.entryUrl + '  →  ' + route + ' (화면 경로)'
+      : urls.length ? urls[0][0] : null);
     body.appendChild(dl);
 
     const list = await testEnvs();
@@ -291,7 +300,7 @@
       persistenceID: 'uf-flows-menu',
       columnDefaults: { headerSort: false, resizable: true },
       rowFormatter: (row) => row.getElement().classList.toggle('uf-menu-first', !!row.getData()._first),
-      height: 'calc(100vh - 250px)',
+      height: 'calc(100vh - 380px)',
       placeholder: '흐름 없음',
       pagination: true,
       paginationMode: 'remote',

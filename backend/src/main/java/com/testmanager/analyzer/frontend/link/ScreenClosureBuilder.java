@@ -59,6 +59,20 @@ public class ScreenClosureBuilder {
         calls.forEach(c -> callsOf.computeIfAbsent(c.getScreenId(), k -> new ArrayList<>()).add(c));
     }
 
+    /** Legacy menu URL (normalized) -> route path, from the app's legacyPaths tables (React migrations). */
+    private final Map<String, String> routeAliases = new HashMap<>();
+
+    public void setRouteAliases(Map<String, String> aliases) {
+        routeAliases.clear();
+        routeAliases.putAll(aliases);
+    }
+
+    /** URL a menu is compared with against routes: its legacyPaths target when the app maps the menu URL. */
+    private String routeUrl(MenuFact m) {
+        String norm = m.getEntryUrlNorm();
+        return norm == null ? null : routeAliases.getOrDefault(norm, norm);
+    }
+
     /** Pass 1: entry screens of every menu, so the boundary rule can recognise them. */
     public Map<String, List<Long>> entryScreens(List<MenuFact> menus) {
         Map<String, List<Long>> out = new LinkedHashMap<>();
@@ -158,7 +172,7 @@ public class ScreenClosureBuilder {
 
     private List<Long> entryOf(MenuFact m, HandlerMatcher.Match entry) {
         if ("ROUTE".equals(entry.status())) {
-            return screens.values().stream().filter(s -> s.getRoutePath() != null && routeMatches(s.getRoutePath(), m.getEntryUrlNorm()))
+            return screens.values().stream().filter(s -> s.getRoutePath() != null && routeMatches(s.getRoutePath(), routeUrl(m)))
                     .map(ScreenFact::getScreenId).toList();
         }
         if (!"MATCHED".equals(entry.status())) {
@@ -191,7 +205,7 @@ public class ScreenClosureBuilder {
     }
 
     private boolean isRouteMenu(MenuFact m) {
-        return screens.values().stream().anyMatch(s -> s.getRoutePath() != null && routeMatches(s.getRoutePath(), m.getEntryUrlNorm()));
+        return screens.values().stream().anyMatch(s -> s.getRoutePath() != null && routeMatches(s.getRoutePath(), routeUrl(m)));
     }
 
     /** react-router path ("/cosy/restde/:id", "/files/*") against a URL. */

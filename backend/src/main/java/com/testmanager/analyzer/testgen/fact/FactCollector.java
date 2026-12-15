@@ -286,7 +286,7 @@ public class FactCollector {
         }
         if (link != null && "LINKED".equals(link.get("status"))) {
             try {
-                f.setScreenEvidence(evidence(link, runId, fe, projectCode, f.getUrlPath()));
+                f.setScreenEvidence(evidence(link, runId, fe, projectCode, f.getUrlPath(), entry));
             } catch (RuntimeException e) {
                 f.getWarnings().add("W3:화면 연결 근거 읽기 실패 — " + e.getMessage());
             }
@@ -341,7 +341,8 @@ public class FactCollector {
     }
 
     /** Screen evidence of a LINKED entry: the trigger evidence, its screen, its button text and the menu. */
-    private TestGenFacts.ScreenEvidence evidence(Map<String, Object> link, long runId, Long linkedFe, String projectCode, String urlPath) {
+    private TestGenFacts.ScreenEvidence evidence(Map<String, Object> link, long runId, Long linkedFe, String projectCode, String urlPath,
+                                                long entryMethodId) {
         Long fe = link.get("feRunId") == null ? linkedFe : l(link.get("feRunId"));
         List<String> roots = new ArrayList<>();
         for (Long r : new Long[] {link.get("beRunId") == null ? runId : l(link.get("beRunId")), fe}) {
@@ -354,7 +355,7 @@ public class FactCollector {
         }
         com.testmanager.analyzer.userflow.MenuTitles.Menu urlMenu = null;
         if (menuTitles != null) {
-            urlMenu = menuTitles.menuForUrl(menuTitles.menuRunId(runId, projectCode), urlPath);
+            urlMenu = menuTitles.menuForUrl(menuTitles.menuRunId(runId, projectCode), urlPath, entryMethodId);
         }
         List<Map<String, Object>> ev = new ArrayList<>();
         for (Object o : JsonUtil.toList((String) link.get("evidenceJson"))) {

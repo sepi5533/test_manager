@@ -71,7 +71,45 @@ public final class ScreenLinkAnalyzer {
                        String screenFile, List<Evidence> evidence) {
     }
 
+    /**
+     * A call a parsed screen makes, already matched to an endpoint (React: TB_FE_API_CALL MATCHED). The text scan
+     * above only knows JSP/JS literals ending in .do; a React screen calls /api/v1/... from .tsx through api modules.
+     */
+    public record ScreenCall(long methodId, String screenFile, String callFile, int line, String trigger) {
+    }
+
     private ScreenLinkAnalyzer() {
+    }
+
+    /** Endpoints a parsed screen calls become LINKED, with the screen call as first evidence. */
+    public static List<Link> withScreenCalls(List<Link> links, List<ScreenCall> calls) {
+        Map<Long, List<ScreenCall>> byMethod = new LinkedHashMap<>();
+        for (ScreenCall c : calls) {
+            byMethod.computeIfAbsent(c.methodId(), k -> new ArrayList<>()).add(c);
+        }
+        List<Link> out = new ArrayList<>(links.size());
+        for (Link l : links) {
+            List<ScreenCall> cs = byMethod.get(l.methodId());
+            if (cs == null || cs.isEmpty()) {
+                out.add(l);
+                continue;
+            }
+            List<Evidence> ev = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            for (ScreenCall c : cs) {
+                if (seen.add(c.callFile() + ":" + c.line() + ":" + c.screenFile())) {
+                    ev.add(new Evidence(c.callFile(), c.line(), LINKED, null, c.trigger(), null));
+                }
+            }
+            int screenRefs = ev.size();
+            ev.addAll(l.evidence());
+            boolean wasLinked = LINKED.equals(l.status());
+            out.add(new Link(l.methodId(), l.urlPath(), LINKED, l.linkedRefs() + screenRefs, l.definedRefs(),
+                    wasLinked ? l.trigger() : cut(cs.get(0).trigger(), 500),
+                    wasLinked && l.screenFile() != null ? l.screenFile() : cs.get(0).screenFile(),
+                    List.copyOf(ev.subList(0, Math.min(MAX_EVIDENCE, ev.size())))));
+        }
+        return out;
     }
 
     // ------------------------------------------------------------ entry points

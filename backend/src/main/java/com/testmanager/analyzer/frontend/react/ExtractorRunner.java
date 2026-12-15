@@ -40,6 +40,13 @@ public class ExtractorRunner {
             return null;
         }
         Path ts = typescript(projectRoot);
+        if (ts != null && Files.isDirectory(ts) && !Files.isRegularFile(ts.resolve("lib").resolve("typescript.js"))) {
+            // TypeScript 7+ (native compiler) ships no JS compiler API (lib/typescript.js) for the extractor
+            issues.error(ErrorCode.FE_050, "TypeScript JS API(lib/typescript.js) 없음: " + ts
+                    + " — TypeScript 7 이상은 지원하지 않음. TypeScript 5.x를 따로 설치하고 FE_TYPESCRIPT_PATH"
+                    + " (analyzer.frontend.react.typescript-path)에 그 경로를 지정", null, null, null);
+            return null;
+        }
         if (ts == null) {
             issues.error(ErrorCode.FE_050, "typescript.js 없음: analyzer.frontend.react.typescript-path 설정 또는 node_modules/typescript 필요",
                     null, null, null);

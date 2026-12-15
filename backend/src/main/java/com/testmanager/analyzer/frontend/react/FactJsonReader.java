@@ -17,11 +17,11 @@ public final class FactJsonReader {
     /** Records of one extraction. */
     public record Facts(Map<String, Object> config, List<Map<String, Object>> screens, List<Map<String, Object>> rels,
                         List<Map<String, Object>> elements, List<Map<String, Object>> events,
-                        List<Map<String, Object>> calls) {
+                        List<Map<String, Object>> calls, Map<String, String> aliases) {
 
         public static Facts empty() {
             return new Facts(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
-                    new ArrayList<>(), new ArrayList<>());
+                    new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>());
         }
     }
 
@@ -43,6 +43,7 @@ public final class FactJsonReader {
                 case "element" -> f.elements().add(r);
                 case "event" -> f.events().add(r);
                 case "call" -> f.calls().add(r);
+                case "alias" -> f.aliases().putIfAbsent(s(r, "from"), s(r, "to")); // legacy menu URL -> route
                 default -> {
                 }
             }

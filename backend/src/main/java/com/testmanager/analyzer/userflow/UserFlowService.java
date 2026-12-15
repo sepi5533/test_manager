@@ -171,7 +171,8 @@ public class UserFlowService {
     /** Menu of the flow's URL in the linked FRONTEND RUN's menu tree, or null. */
     private MenuTitles.Menu urlMenu(FlowHead head) {
         try {
-            return menuTitles.menuForUrl(menuTitles.menuRunId(head.getRunId(), head.getProjectCode()), head.getUrlPath());
+            return menuTitles.menuForUrl(menuTitles.menuRunId(head.getRunId(), head.getProjectCode()), head.getUrlPath(),
+                    head.getEntryMethodId());
         } catch (RuntimeException e) {
             log.warn("menu lookup of flow {} failed: {}", head.getFlowId(), e.getMessage());
             return null;

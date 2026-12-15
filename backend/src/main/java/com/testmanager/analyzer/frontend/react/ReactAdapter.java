@@ -48,6 +48,9 @@ public class ReactAdapter implements FrontendAdapter {
     private final List<Pattern> commonPaths;
     private Path projectRoot;
     private String projectRel = "";
+    /** FrontendConfig extra key: legacy menu URL → route path, from the app's legacyPaths tables. */
+    public static final String ROUTE_ALIASES = "routeAliases";
+
     private FactJsonReader.Facts facts = FactJsonReader.Facts.empty();
 
     public ReactAdapter(AnalyzerProperties.Frontend settings) {
@@ -108,6 +111,9 @@ public class ReactAdapter implements FrontendAdapter {
         }
         c.setViewConfigSource(facts.config().isEmpty() ? "DEFAULT" : "VITE");
         c.getExtra().put("aliases", facts.config().get("aliases"));
+        if (!facts.aliases().isEmpty()) {
+            c.getExtra().put(ROUTE_ALIASES, new LinkedHashMap<>(facts.aliases())); // legacy menu URL -> route (legacyPaths)
+        }
         return c;
     }
 

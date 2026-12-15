@@ -39,7 +39,31 @@ try {
 
 const out = fs.openSync(OUT, 'w');
 const relSeen = new Map(); // from|to|line -> emitted rel (the element-bound one wins)
+// `cond ? '/a' : '/b'` evaluates to the alternation {/a|/b} (see evalStr); a call or route with alternatives is
+// written once per alternative, so `${own ? '/api/v1/x' : '/api/v1/admin/x'}/detail` reaches both handlers
+const ALT = /\{([^{}*|]*(?:\|[^{}*|]*)+)\}/;
+const MAX_ALTS = 8;
+function expandAlts(s) {
+  if (typeof s !== 'string' || !ALT.test(s)) return [s];
+  let acc = [s];
+  while (acc.some((x) => ALT.test(x))) {
+    const next = [];
+    for (const x of acc) {
+      const m = x.match(ALT);
+      if (!m) { next.push(x); continue; }
+      for (const alt of m[1].split('|')) next.push(x.slice(0, m.index) + alt + x.slice(m.index + m[0].length));
+    }
+    if (next.length > MAX_ALTS) return [s.replace(new RegExp(ALT.source, 'g'), '{*}')];
+    acc = next;
+  }
+  return acc.map((x) => x.replace(/([^:])\/{2,}/g, '$1/'));
+}
 const emit = (o) => {
+  if ((o.t === 'call' && ALT.test(o.url || '')) || (o.t === 'rel' && ALT.test(o.toRoute || ''))) {
+    const key = o.t === 'call' ? 'url' : 'toRoute';
+    for (const v of expandAlts(o[key])) emit(Object.assign({}, o, { [key]: v }));
+    return;
+  }
   if (o.t === 'rel') {
     const k = [o.from, o.to || o.toRoute, o.relType, o.line].join('|');
     if (relSeen.has(k)) return;
@@ -241,6 +265,14 @@ function evalStr(n, bind, depth) {
     const l = evalStr(n.left, bind, depth + 1);
     return l.includes(ANY) || l === '' ? evalStr(n.right, bind, depth + 1) : l;
   }
+  if (ts.isConditionalExpression(n)) {
+    // both branches known: an alternation the call emitter expands; else unknown
+    const a = evalStr(n.whenTrue, bind, depth + 1);
+    const b = evalStr(n.whenFalse, bind, depth + 1);
+    if (a === b) return a;
+    const plain = (x) => !x.includes('{') && !x.includes('|') && !x.includes('}');
+    return plain(a) && plain(b) ? '{' + a + '|' + b + '}' : ANY;
+  }
   if (ts.isPropertyAccessExpression(n)) {
     const t = n.getText();
     const m = t.match(/^import\.meta\.env\.(\w+)$/) || t.match(/^process\.env\.(\w+)$/);
@@ -369,7 +401,8 @@ function asApiCall(n, bind) {
 function mk(callType, method, urlNode, url, data, bind, node) {
   let d = data;
   if (d && ts.isCallExpression(d) && /JSON\.stringify$/.test(d.expression.getText()) && d.arguments.length) d = d.arguments[0];
-  return { callType, method, urlExpr: urlNode ? textOf(urlNode) : null, url, params: paramsOf(d, bind), file: rel(node.getSourceFile().fileName), line: lineOf(node), purpose: /download|excel|file/i.test(url) ? 'FILE' : 'DATA' };
+  const m = /[{|]/.test(method || '') ? ANY : method; // `x ? 'POST' : 'DELETE'`: method unknown, the URL decides
+  return { callType, method: m, urlExpr: urlNode ? textOf(urlNode) : null, url, params: paramsOf(d, bind), file: rel(node.getSourceFile().fileName), line: lineOf(node), purpose: /download|excel|file/i.test(url) ? 'FILE' : 'DATA' };
 }
 function mutationFnOf(expr) {
   // const mutation = useMutation({ mutationFn }) / const { mutate } = useMutation(...)
@@ -388,8 +421,10 @@ function mutationFnOf(expr) {
 
 // ------------------------------------------------------------------ routes → screens
 const screens = new Map(); // abs file -> screen
+const CATCH_ALL = /^\/?\*$/;
 function addScreen(file, route, kind, component) {
   if (!file) return null;
+  if (route && CATCH_ALL.test(route)) return null; // path="*": app shell or not-found page, not a business screen
   const key = path.resolve(file);
   let s = screens.get(key);
   if (!s) {
@@ -472,6 +507,37 @@ for (const f of files) {
       routeObjects(arr, '', null, f);
     }
     if ((ts.isJsxElement(n)) && n.openingElement.tagName.getText() === 'Routes') { routeJsx(n, '', null, f); return; }
+    // <Route> built outside <Routes>, e.g. a feature routes.tsx returning [<Route .../>, ...] that the app mounts at run time
+    if ((ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n)) && (ts.isJsxElement(n) ? n.openingElement : n).tagName.getText() === 'Route') { routeJsx(n, '', null, f); return; }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+}
+
+// ------------------------------------------------------------------ legacy URL → route tables
+// `legacyPaths = { '/cosy/restde/list.do': '/system-admin/holidays' }` (const or object property):
+// a migrated app maps the old menu URLs to its routes; the linker uses it to reach the screen of such a menu.
+const LEGACY_TABLE = /^legacy\w*Paths$/;
+for (const f of files) {
+  const sf = sourceOf(f);
+  if (!sf) continue;
+  const visit = (n) => {
+    let name = null;
+    let init = null;
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) { name = n.name.text; init = n.initializer; }
+    else if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name))) { name = n.name.text; init = n.initializer; }
+    while (init && (ts.isAsExpression(init) || ts.isParenthesizedExpression(init) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(init)))) init = init.expression;
+    if (name && LEGACY_TABLE.test(name) && init && ts.isObjectLiteralExpression(init)) {
+      for (const p of init.properties) {
+        if (!ts.isPropertyAssignment(p) || !(ts.isStringLiteral(p.name) || ts.isNoSubstitutionTemplateLiteral(p.name))) continue;
+        // value: literal, constant or template of constants (`${formsPath}/detail`); skip run-time values
+        const to = p.initializer ? evalStr(p.initializer) : '';
+        if (p.name.text.startsWith('/') && to.startsWith('/') && !to.includes(ANY)) {
+          emit({ t: 'alias', from: p.name.text, to, file: rel(f), line: lineOf(p) });
+        }
+      }
+      return;
+    }
     ts.forEachChild(n, visit);
   };
   visit(sf);

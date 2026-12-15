@@ -75,7 +75,7 @@
           LEFT JOIN TB_FE_ENDPOINT_LINK el ON el.FE_RUN_ID = #{linkRunId} AND el.METHOD_ID = f.ENTRY_METHOD_ID
           </if>
           <if test="menuRunId != null">
-          OUTER APPLY (<include refid="menuByUrl"><property name="url" value="f.URL_PATH"/></include>) um
+          OUTER APPLY (<include refid="menuOfFlow"><property name="url" value="f.URL_PATH"/><property name="method" value="f.ENTRY_METHOD_ID"/></include>) um
           </if>
          WHERE f.RUN_ID = #{runId} AND f.STEP_COUNT &gt; 0
     </sql>
@@ -90,6 +90,26 @@
          ORDER BY CASE WHEN ${url} = m.ENTRY_URL_NORM THEN 0 ELSE 1 END,
                   INSTR(m.ENTRY_URL_NORM, '/', -1) DESC, m.SORT_ORDER, m.MENU_ID
          FETCH FIRST 1 ROW ONLY
+    </sql>
+
+    <!--
+      menu of a flow: by URL (JSP: the menu URL is the controller URL), else through the screens (React: a menu's
+      screens call the entry method; the menu URL is a page route or a legacy .do URL the backend never serves).
+      ENTRY screens first, then the nearest, then menu order.
+    -->
+    <sql id="menuOfFlow">
+        SELECT MENU_ID, MENU_NAME FROM (
+            SELECT 0 AS PR, 0 AS DP, 0 AS SO, u.MENU_ID, u.MENU_NAME
+              FROM (<include refid="menuByUrl"><property name="url" value="${url}"/></include>) u
+            UNION ALL
+            SELECT 1, CASE WHEN ms.REACH_TYPE = 'ENTRY' THEN 0 ELSE 1 + NVL(ms.DEPTH, 0) END, NVL(m.SORT_ORDER, 0), m.MENU_ID, m.MENU_NAME
+              FROM TB_FE_API_CALL c
+              JOIN TB_FE_MENU_SCREEN ms ON ms.RUN_ID = c.RUN_ID AND ms.SCREEN_ID = c.SCREEN_ID
+              JOIN TB_FE_MENU m ON m.RUN_ID = ms.RUN_ID AND m.MENU_ID = ms.MENU_ID
+             WHERE c.RUN_ID = #{menuRunId} AND c.TARGET_METHOD_ID = ${method} AND c.MATCH_STATUS = 'MATCHED'
+               AND m.USE_YN = 'Y'
+        ) ORDER BY PR, DP, SO, MENU_ID
+        FETCH FIRST 1 ROW ONLY
     </sql>
 
     <select id="findMenuRunId" resultType="long">
@@ -107,7 +127,7 @@
 
     <select id="findMenuByUrl" resultType="map">
         SELECT x.MENU_ID AS "menuId", x.MENU_NAME AS "menuName"
-          FROM (<include refid="menuByUrl"><property name="url" value="#{urlPath}"/></include>) x
+          FROM (<include refid="menuOfFlow"><property name="url" value="#{urlPath}"/><property name="method" value="#{methodId,jdbcType=NUMERIC}"/></include>) x
     </select>
 
     <sql id="flowListFilter">
@@ -211,12 +231,12 @@
     <insert id="insertHeader" useGeneratedKeys="true" keyProperty="h.uflowId" keyColumn="UFLOW_ID">
         INSERT INTO TB_USER_FLOW (PROJECT_CODE, FLOW_KEY_HASH, FLOW_KEY, VERSION_NO, STATUS, ORIGIN_KIND, PARENT_UFLOW_ID,
                                   BASE_RUN_ID, BASE_FLOW_ID, RAW_STRUCT_FP, RAW_AI_FP, AI_MODEL, AI_PROMPT_VER, ENTRY_TYPE,
-                                  HTTP_METHOD, URL_PATH, UI_CONTEXT_JSON, FLOW_TITLE, FLOW_SUMMARY, REBASE_REPORT_JSON,
+                                  HTTP_METHOD, URL_PATH, UI_CONTEXT_JSON, REBASE_REPORT_JSON, FLOW_TITLE, FLOW_SUMMARY,
                                   LOCK_VERSION, CREATED_BY, MOD_ID)
         VALUES (#{h.projectCode}, #{h.flowKeyHash}, #{h.flowKey}, NULL, 'DRAFT', #{h.originKind}, #{h.parentUflowId},
                 #{h.baseRunId}, #{h.baseFlowId}, #{h.rawStructFp}, #{h.rawAiFp}, #{h.aiModel}, #{h.aiPromptVer},
-                #{h.entryType}, #{h.httpMethod}, #{h.urlPath}, #{h.uiContextJson,jdbcType=CLOB}, #{h.flowTitle},
-                #{h.flowSummary,jdbcType=CLOB}, #{h.rebaseReportJson,jdbcType=CLOB}, 0, #{h.createdBy}, #{h.modId})
+                #{h.entryType}, #{h.httpMethod}, #{h.urlPath}, #{h.uiContextJson,jdbcType=CLOB},
+                #{h.rebaseReportJson,jdbcType=CLOB}, #{h.flowTitle}, #{h.flowSummary,jdbcType=CLOB}, 0, #{h.createdBy}, #{h.modId})
     </insert>
 
     <update id="updateDraftHeader">
@@ -225,16 +245,16 @@
                BASE_FLOW_ID = #{h.baseFlowId}, RAW_STRUCT_FP = #{h.rawStructFp}, RAW_AI_FP = #{h.rawAiFp},
                AI_MODEL = #{h.aiModel}, AI_PROMPT_VER = #{h.aiPromptVer}, ENTRY_TYPE = #{h.entryType},
                HTTP_METHOD = #{h.httpMethod}, URL_PATH = #{h.urlPath}, UI_CONTEXT_JSON = #{h.uiContextJson,jdbcType=CLOB},
-               FLOW_TITLE = #{h.flowTitle}, FLOW_SUMMARY = #{h.flowSummary,jdbcType=CLOB},
                REBASE_REPORT_JSON = #{h.rebaseReportJson,jdbcType=CLOB},
+               FLOW_TITLE = #{h.flowTitle}, FLOW_SUMMARY = #{h.flowSummary,jdbcType=CLOB},
                LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{h.modId}, MOD_DT = SYSTIMESTAMP
          WHERE UFLOW_ID = #{h.uflowId} AND STATUS = 'DRAFT' AND LOCK_VERSION = #{expectedLockVersion}
     </update>
 
     <update id="confirmDraft">
         UPDATE TB_USER_FLOW
-           SET STATUS = 'CONFIRMED', VERSION_NO = #{h.versionNo}, MERMAID_TEXT = #{h.mermaidText,jdbcType=CLOB},
-               STATS_JSON = #{h.statsJson,jdbcType=CLOB}, CONFIRM_MEMO = #{h.confirmMemo},
+           SET STATUS = 'CONFIRMED', VERSION_NO = #{h.versionNo}, STATS_JSON = #{h.statsJson,jdbcType=CLOB},
+               MERMAID_TEXT = #{h.mermaidText,jdbcType=CLOB}, CONFIRM_MEMO = #{h.confirmMemo},
                CONFIRMED_BY = #{h.confirmedBy}, CONFIRMED_AT = SYSTIMESTAMP, MOD_ID = #{h.confirmedBy},
                MOD_DT = SYSTIMESTAMP, LOCK_VERSION = LOCK_VERSION + 1
          WHERE UFLOW_ID = #{h.uflowId} AND STATUS = 'DRAFT' AND LOCK_VERSION = #{h.lockVersion}
