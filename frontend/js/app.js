@@ -1,10 +1,4 @@
 (() => {
-  // Highlight the current menu item.
-  const current = location.pathname.split('/').pop();
-  document.querySelectorAll('.app-nav a').forEach((a) => {
-    if (a.getAttribute('href').endsWith(current) && current) a.classList.add('active');
-  });
-
   const apiEl = document.getElementById('status-api');
   const dbEl = document.getElementById('status-db');
   if (!apiEl || !dbEl) return;

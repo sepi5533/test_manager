@@ -3,11 +3,11 @@
 .sy-side { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem; position: sticky; top: 0.5rem; }
 .sy-side-head { display: flex; gap: 0.4rem; }
 .sy-side-head input { flex: 1; min-width: 0; font: inherit; font-size: 0.88rem; padding: 0.3rem 0.4rem; border: 1px solid var(--border); border-radius: 4px; }
-.sy-list { list-style: none; margin: 0.6rem 0; padding: 0; max-height: calc(100vh - 230px); overflow: auto; }
+.sy-list { list-style: none; margin: 0.6rem 0; padding: 0; max-height: calc(100vh - 360px); overflow: auto; }
 .sy-list li { padding: 0.4rem 0.5rem; border-radius: 6px; cursor: pointer; font-size: 0.86rem; line-height: 1.35; }
-.sy-list li:hover { background: #eff6ff; }
+.sy-list li:hover { background: #F0F6FD; }
 .sy-list li.on { background: var(--primary); color: #fff; }
-.sy-list li.on .muted { color: #dbeafe; }
+.sy-list li.on .muted { color: #DEE7F1; }
 .sy-list li.off { opacity: 0.55; }
 .sy-list li b { display: block; }
 .sy-unused { font-size: 0.82rem; color: var(--muted); display: flex; gap: 0.3rem; align-items: center; }
@@ -30,11 +30,11 @@
 .sy-msg.ok { color: #15803d; font-weight: 600; }
 .sy-msg.warn { color: #b45309; font-weight: 600; }
 .sy-msg.err { color: #b91c1c; font-weight: 600; }
-.sy-chip { display: inline-block; background: #e0e7ff; color: #3730a3; border-radius: 999px; padding: 0 0.55rem; font-size: 0.8rem; margin: 0 0.25rem 0.2rem 0; }
+.sy-chip { display: inline-block; background: #DEE7F1; color: #004484; border-radius: 999px; padding: 0 0.55rem; font-size: 0.8rem; margin: 0 0.25rem 0.2rem 0; }
 .sy-star { color: #d97706; font-weight: 700; }
 table.sy-grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 table.sy-grid th, table.sy-grid td { border-bottom: 1px solid var(--border); padding: 0.35rem 0.45rem; text-align: left; vertical-align: top; }
-table.sy-grid th { background: #f9fafb; color: var(--muted); font-weight: 600; }
+table.sy-grid th { background: #F8F8F8; color: var(--muted); font-weight: 600; }
 table.sy-grid td.path { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; word-break: break-all; }
 table.sy-grid td.acts { white-space: nowrap; }
 table.sy-grid tr.off td { color: #9ca3af; }
@@ -55,7 +55,7 @@ table.sy-grid input[type=text] { font: inherit; font-size: 0.84rem; width: 100%;
 table.sy-grid td.nw, table.sy-grid th { white-space: nowrap; }
 /* phase 3: analysis wizard checkboxes, document text */
 .sy-check { display: block; margin: 0.15rem 0; font-size: 0.88rem; }
-.sy-pre { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; background: #f9fafb; border: 1px solid var(--border); padding: 0.5rem; }
+.sy-pre { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; background: #F8F8F8; border: 1px solid var(--border); padding: 0.5rem; }
 #sy-main td.sy-msg { margin: 0; }
 
 /* analysis rule writing guide */
@@ -64,6 +64,6 @@ table.sy-grid td.nw, table.sy-grid th { white-space: nowrap; }
 .sy-guide h4 { margin: 0.8rem 0 0.3rem; color: var(--muted); }
 .sy-guide ul { margin: 0.2rem 0 0.4rem 1.2rem; padding: 0; }
 .sy-guide table.sy-grid { margin-bottom: 0.4rem; }
-.sy-help { background: #f9fafb; border-left: 3px solid var(--border); padding: 0.4rem 0.6rem; }
+.sy-help { background: #F8F8F8; border-left: 3px solid var(--border); padding: 0.4rem 0.6rem; }
 .sy-req-scope { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.9rem 0.8rem; margin: 0.8rem 0; }
 .sy-req-scope h3 { display: flex; gap: 0.5rem; align-items: center; }

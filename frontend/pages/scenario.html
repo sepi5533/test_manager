@@ -4,24 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>시나리오 관리 - Test Manager</title>
+  <link rel="stylesheet" href="../css/newcss/contents.css">
   <link rel="stylesheet" href="../vendor/tabulator/tabulator_simple.min.css">
   <link rel="stylesheet" href="../css/common.css">
   <link rel="stylesheet" href="../css/flow-editor.css">
   <link rel="stylesheet" href="../css/testgen.css">
+  <link rel="stylesheet" href="../css/theme.css">
 </head>
 <body>
-  <header class="app-header">
-    <h1 class="app-title"><a href="../index.html">Test Manager</a></h1>
-    <nav class="app-nav" aria-label="주 메뉴">
-      <a href="system.html">시스템 관리</a>
-      <a href="workbench.html">작업 지시</a>
-      <a href="flows.html">프로세스 편집</a>
-      <a href="scenario.html">시나리오 관리</a>
-      <a href="result.html">테스트 실행·결과</a>
-      <a href="defect.html">결함 관리</a>
-      <a href="testdata.html">테스트 데이터 관리</a>
-    </nav>
-  </header>
+<div id="wrap">
+  <header id="header"></header>
+  <div id="container">
+    <aside id="aside-menu"></aside>
+    <div id="contents">
+      <div class="content-title"><h3>시나리오 관리</h3></div>
 
   <main class="app-main wide" data-page="scenario">
     <!-- list -->
@@ -49,6 +45,14 @@
           <option value="">전체</option><option value="DRAFT">편집 중</option><option value="READY">확정</option><option value="RETIRED">폐기</option></select></label>
         <label><input id="f-stale" type="checkbox" data-testid="sc-stale"> 흐름 변경(STALE)만</label>
         <span class="muted" id="f-user"></span>
+      </div>
+      <div class="uf-head" style="margin:0.4rem 0" data-testid="sc-bulk">
+        <span class="muted" id="sc-selnote" data-testid="sc-selnote"></span>
+        <span class="spacer"></span>
+        <button type="button" id="sc-bulk-validate" class="btn-sm btn-sec" data-testid="sc-bulk-validate"
+          title="선택한 시나리오(선택이 없으면 현재 페이지 전체)를 한 번에 검증">일괄 검증</button>
+        <button type="button" id="sc-bulk-confirm" class="btn-sm" data-testid="sc-bulk-confirm"
+          title="선택한 시나리오(선택이 없으면 현재 페이지 전체) 중 편집 중(DRAFT)을 한 번에 확정">일괄 확정</button>
       </div>
       <div id="sc-grid" data-testid="sc-grid"></div>
     </section>
@@ -139,10 +143,15 @@
       </div>
     </section>
   </main>
+    </div>
+  </div>
+  <footer id="footer"></footer>
+</div>
 
   <script src="../vendor/tabulator/tabulator.min.js"></script>
   <script src="../vendor/mermaid/mermaid.min.js"></script>
   <script src="../js/api.js"></script>
+  <script src="../js/layout.js"></script>
   <script src="../js/app.js"></script>
   <script src="../js/mermaid-render.js"></script>
   <script src="../js/flow-diagram.js"></script>

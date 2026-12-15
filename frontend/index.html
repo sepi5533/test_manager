@@ -4,23 +4,30 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Test Manager</title>
+  <link rel="stylesheet" href="css/newcss/contents.css">
   <link rel="stylesheet" href="css/common.css">
+  <link rel="stylesheet" href="css/theme.css">
 </head>
 <body>
-  <header class="app-header">
-    <h1 class="app-title"><a href="index.html">Test Manager</a></h1>
-    <nav class="app-nav" aria-label="주 메뉴">
-      <a href="pages/system.html">시스템 관리</a>
-      <a href="pages/workbench.html">작업 지시</a>
-      <a href="pages/flows.html">프로세스 편집</a>
-      <a href="pages/scenario.html">시나리오 관리</a>
-      <a href="pages/result.html">테스트 실행·결과</a>
-      <a href="pages/defect.html">결함 관리</a>
-      <a href="pages/testdata.html">테스트 데이터 관리</a>
-    </nav>
-  </header>
+<div id="wrap" class="main">
+  <header id="header"></header>
+  <div id="container">
+    <div id="contents">
+      <section class="home-visual">
+        <h2>분석 기반 <span>테스트 자동화</span></h2>
+        <p>소스 정적 분석으로 업무 흐름을 찾고, 흐름에서 시나리오·테스트 데이터를 만들어 실행과 결함 관리까지 이어갑니다.</p>
+      </section>
+      <section class="section-link" aria-label="바로가기">
+        <div class="link-box link1"><a href="pages/system.html" data-testid="home-link-system"><span class="no">01</span>시스템 관리<small>분석 대상 시스템 · 소스 · 메뉴 등록</small></a></div>
+        <div class="link-box link2"><a href="pages/workbench.html" data-testid="home-link-workbench"><span class="no">02</span>작업 지시<small>정적 분석 실행과 분석 결과 확인</small></a></div>
+        <div class="link-box link3"><a href="pages/flows.html" data-testid="home-link-flows"><span class="no">03</span>프로세스 편집<small>업무 흐름 확정 · 편집 · 버전</small></a></div>
+        <div class="link-box link4"><a href="pages/scenario.html" data-testid="home-link-scenario"><span class="no">04</span>시나리오 관리<small>테스트 시나리오 · 케이스 설계</small></a></div>
+        <div class="link-box link5"><a href="pages/testdata.html" data-testid="home-link-testdata"><span class="no">05</span>테스트 데이터 관리<small>케이스별 입력 데이터 · 조회 SQL</small></a></div>
+        <div class="link-box link6"><a href="pages/result.html" data-testid="home-link-result"><span class="no">06</span>테스트 실행·결과<small>자동 실행 · 판정 · 증적</small></a></div>
+        <div class="link-box link7"><a href="pages/defect.html" data-testid="home-link-defect"><span class="no">07</span>결함 관리<small>실패 케이스 결함 등록 · 조치</small></a></div>
+      </section>
 
-  <main class="app-main">
+  <main class="app-main home-main">
     <section class="card">
       <h2>환경 상태</h2>
       <dl class="status-list">
@@ -271,10 +278,13 @@
       <div id="set-env-result" class="set-result" data-testid="set-env-result" aria-live="polite"></div>
     </section>
   </main>
-
-  <footer class="app-footer">Test Manager</footer>
+    </div>
+  </div>
+  <footer id="footer"></footer>
+</div>
 
   <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
   <script src="js/app.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/testenv.js"></script>

@@ -4,24 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>프로세스 편집 - Test Manager</title>
+  <link rel="stylesheet" href="../css/newcss/contents.css">
   <link rel="stylesheet" href="../vendor/tabulator/tabulator_simple.min.css">
   <link rel="stylesheet" href="../css/common.css">
   <link rel="stylesheet" href="../css/flow-editor.css">
   <link rel="stylesheet" href="../css/testgen.css">
+  <link rel="stylesheet" href="../css/theme.css">
 </head>
 <body>
-  <header class="app-header">
-    <h1 class="app-title"><a href="../index.html">Test Manager</a></h1>
-    <nav class="app-nav" aria-label="주 메뉴">
-      <a href="system.html">시스템 관리</a>
-      <a href="workbench.html">작업 지시</a>
-      <a href="flows.html">프로세스 편집</a>
-      <a href="scenario.html">시나리오 관리</a>
-      <a href="result.html">테스트 실행·결과</a>
-      <a href="defect.html">결함 관리</a>
-      <a href="testdata.html">테스트 데이터 관리</a>
-    </nav>
-  </header>
+<div id="wrap">
+  <header id="header"></header>
+  <div id="container">
+    <aside id="aside-menu"></aside>
+    <div id="contents">
+      <div class="content-title"><h3>프로세스 편집</h3></div>
 
   <main class="app-main wide" data-page="flows">
     <section class="card">
@@ -47,9 +43,14 @@
       <div id="uf-flows-grid" data-testid="uf-flows-grid"></div>
     </section>
   </main>
+    </div>
+  </div>
+  <footer id="footer"></footer>
+</div>
 
   <script src="../vendor/tabulator/tabulator.min.js"></script>
   <script src="../js/api.js"></script>
+  <script src="../js/layout.js"></script>
   <script src="../js/app.js"></script>
   <script src="../js/testgen-common.js"></script>
   <script src="../js/testgen-run.js"></script>

@@ -160,7 +160,7 @@ const FlowGrid = (() => {
       const edited = ['bizTerm', 'desc', 'verify', 'phaseNo', 'order'].filter((f) => model.isModified(r, f));
       if (edited.length) {
         const m = el('span', null, ' ●');
-        m.style.color = '#2563eb';
+        m.style.color = '#0058AB';
         m.title = '수정됨: ' + edited.join(', ');
         box.appendChild(m);
       }
