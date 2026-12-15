@@ -592,6 +592,7 @@ public class TcRunner {
         obs.put("title", r.get("title"));
         obs.put("screenshot", r.get("screenshot"));
         Map<String, Object> j = UiJudge.judge(obs, nz(spec.get("expectedKind"), "REFLECTED"), env.errorPatterns());
+        settle(j, obs);
         String again = "PASS".equals(j.get("verdict")) ? research(b, seq, obs) : "";
         if ("HIGH".equals(j.get("confidence")) && autoConfirm()) {
             record(st, str(j.get("verdict")), "RUNNER", "화면 확인(규칙): " + j.get("reason") + again, null, obs, j, null,
@@ -603,6 +604,22 @@ public class TcRunner {
         g.put("ruleSuggest", j);
         record(st, "WAITING_USER", "USER", str(g.get("instruction")), g, obs, null, null, System.currentTimeMillis() - t0);
         return true;
+    }
+
+    /**
+     * A normal case that got a normal response with no message on the screen: nothing is left for a person to see when
+     * the function changes no data (open, view, download) or a DB check step decides afterwards. Raises the rule's
+     * MEDIUM pass to HIGH (auto-confirmed) in those two cases only; any message on the screen still goes to a person.
+     */
+    private void settle(Map<String, Object> j, Map<String, Object> obs) {
+        if (!"PASS".equals(j.get("verdict")) || !"MEDIUM".equals(j.get("confidence")) || Boolean.FALSE.equals(obs.get("requestSent"))
+                || !"REFLECTED".equals(nz(spec.get("expectedKind"), "REFLECTED"))
+                || j.get("neutral") instanceof List<?> n && !n.isEmpty()) {
+            return;
+        }
+        boolean db = steps().stream().anyMatch(s -> "VERIFY_DB".equals(s.get("action")) && s.get("queries") instanceof List<?> q && !q.isEmpty());
+        j.put("confidence", "HIGH");
+        j.put("reason", j.get("reason") + (db ? " — 반영 여부는 DB 확인 단계에서 판정" : " — 데이터를 바꾸지 않는 기능(화면 열기·조회·다운로드)"));
     }
 
     /**

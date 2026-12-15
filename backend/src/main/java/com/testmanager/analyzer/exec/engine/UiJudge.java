@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 public final class UiJudge {
 
     private static final Pattern ERROR_WORDS = Pattern.compile(
-            "오류|에러|실패|필수|입력하(세요|십시오|여\\s*주)|선택하(세요|십시오|여\\s*주)|확인하(세요|십시오|여\\s*주)|없습니다|않습니다|불가|잘못|초과|"
+            "오류|에러|실패|필수|입력하(세요|십시오|여\\s*주)|선택하(세요|십시오|여\\s*주)|확인하(세요|십시오|여\\s*주)|(입력|선택|확인)해\\s*주(세요|십시오)|없습니다|않습니다|불가|잘못|초과|"
                     + "부족|중복|권한|허용되지|유효하지|error|fail|invalid|required|denied|exception", Pattern.CASE_INSENSITIVE);
     private static final Pattern SUCCESS_WORDS = Pattern.compile(
             "완료|되었습니다|됐습니다|성공|저장(했|하였)|처리(했|하였)|정상\\s*처리|success|saved|completed", Pattern.CASE_INSENSITIVE);
@@ -110,7 +110,7 @@ public final class UiJudge {
                 reason = "처리 완료 메시지: " + quote(successes);
             } else if (!sent) {
                 verdict = "FAIL";
-                conf = "MEDIUM";
+                conf = neutral.isEmpty() ? "MEDIUM" : "HIGH"; // the screen answered why it did not send
                 reason = "요청이 전송되지 않음" + (neutral.isEmpty() ? "" : ": " + quote(neutral));
             } else {
                 verdict = "PASS";
@@ -125,6 +125,7 @@ public final class UiJudge {
         m.put("reason", reason);
         m.put("errors", errors);
         m.put("successes", successes);
+        m.put("neutral", neutral);
         m.put("source", "RULE");
         return m;
     }

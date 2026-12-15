@@ -213,7 +213,7 @@
       for (const e of d.evidence) {
         const a = el('a', null, e.fileName);
         a.href = Api.base + '/api/v1/evidence/' + e.evidenceId;
-        a.target = '_blank';
+        Tg.viewerLink(a);
         const p = el('p');
         p.append(a, el('span', 'muted', ' ' + e.regId + ' · ' + dt(e.regDt)));
         right.appendChild(p);

@@ -281,7 +281,9 @@ public class TestSpecService {
     }
 
     public Map<String, Object> validate(String scenarioId) {
-        return SpecValidator.validate(require(scenarioId)).toMap();
+        Map<String, Object> v = SpecValidator.validate(require(scenarioId)).toMap();
+        mapper.storeValidation(scenarioId, JsonUtil.toJson(v)); // the list's 오류/경고 columns show the latest check
+        return v;
     }
 
     // ================================================================== 10 confirm (13.3)

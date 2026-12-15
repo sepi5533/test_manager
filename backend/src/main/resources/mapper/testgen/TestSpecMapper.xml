@@ -93,27 +93,30 @@
     <insert id="insertScenario">
         INSERT INTO TEST_SCENARIO_MASTER (
             SCENARIO_ID, PROJECT_CODE, BIZ_CODE, SCENARIO_NO, SCENARIO_NAME, FLOW_KEY_HASH, FLOW_KEY, FLOW_ID, FLOW_VERSION_NO,
+            ORIGIN_JSON, VALIDATION_JSON, HEADER_JSON,
             BIZ_DESC, PROC_PROCEDURE, CALL_FLOW_TEXT, OWNER_ID, STATUS, STALE_YN, SPEC_VERSION, GEN_RUN_ID, PROMPT_VER, AI_MODEL,
-            SOURCE, ORIGIN_JSON, VALIDATION_JSON, LOCK_VERSION, REG_ID, MOD_ID, TEST_KIND, HEADER_JSON
+            SOURCE, LOCK_VERSION, REG_ID, MOD_ID, TEST_KIND
         ) VALUES (
             #{s.scenarioId}, #{s.projectCode}, #{s.bizCode}, #{s.scenarioNo}, #{s.scenarioName}, #{s.flowKeyHash}, #{s.flowKey},
-            #{s.flowId}, #{s.flowVersionNo}, #{s.bizDesc,jdbcType=CLOB}, #{s.procProcedure,jdbcType=CLOB},
+            #{s.flowId}, #{s.flowVersionNo},
+            #{s.originJson,jdbcType=CLOB}, #{s.validationJson,jdbcType=CLOB}, #{s.headerJson,jdbcType=CLOB},
+            #{s.bizDesc,jdbcType=CLOB}, #{s.procProcedure,jdbcType=CLOB},
             #{s.callFlowText,jdbcType=CLOB}, #{s.ownerId,jdbcType=VARCHAR}, #{s.status}, #{s.staleYn}, #{s.specVersion},
             #{s.genRunId,jdbcType=NUMERIC}, #{s.promptVer,jdbcType=VARCHAR}, #{s.aiModel,jdbcType=VARCHAR}, #{s.source},
-            #{s.originJson,jdbcType=CLOB}, #{s.validationJson,jdbcType=CLOB}, 0, #{s.regId}, #{s.modId}, #{s.testKind,jdbcType=VARCHAR},
-            #{s.headerJson,jdbcType=CLOB}
+            0, #{s.regId}, #{s.modId}, #{s.testKind,jdbcType=VARCHAR}
         )
     </insert>
 
     <update id="updateScenario">
         UPDATE TEST_SCENARIO_MASTER SET
             SCENARIO_NAME = #{s.scenarioName}, FLOW_ID = #{s.flowId}, FLOW_VERSION_NO = #{s.flowVersionNo},
+            ORIGIN_JSON = #{s.originJson,jdbcType=CLOB}, VALIDATION_JSON = #{s.validationJson,jdbcType=CLOB},
+            HEADER_JSON = #{s.headerJson,jdbcType=CLOB},
             BIZ_DESC = #{s.bizDesc,jdbcType=CLOB}, PROC_PROCEDURE = #{s.procProcedure,jdbcType=CLOB},
             CALL_FLOW_TEXT = #{s.callFlowText,jdbcType=CLOB}, OWNER_ID = #{s.ownerId,jdbcType=VARCHAR}, STATUS = #{s.status},
             STALE_YN = #{s.staleYn}, GEN_RUN_ID = #{s.genRunId,jdbcType=NUMERIC}, PROMPT_VER = #{s.promptVer,jdbcType=VARCHAR},
-            AI_MODEL = #{s.aiModel,jdbcType=VARCHAR}, SOURCE = #{s.source}, ORIGIN_JSON = #{s.originJson,jdbcType=CLOB},
-            VALIDATION_JSON = #{s.validationJson,jdbcType=CLOB}, LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{s.modId},
-            MOD_DT = SYSTIMESTAMP, TEST_KIND = #{s.testKind,jdbcType=VARCHAR}, HEADER_JSON = #{s.headerJson,jdbcType=CLOB},
+            AI_MODEL = #{s.aiModel,jdbcType=VARCHAR}, SOURCE = #{s.source}, LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{s.modId},
+            MOD_DT = SYSTIMESTAMP, TEST_KIND = #{s.testKind,jdbcType=VARCHAR},
             REVIEW_STATUS = #{s.reviewStatus}
          WHERE SCENARIO_ID = #{s.scenarioId} AND LOCK_VERSION = #{expectedLockVersion}
     </update>
@@ -160,6 +163,11 @@
         UPDATE TEST_SCENARIO_MASTER SET LOCK_VERSION = LOCK_VERSION + 1, MOD_ID = #{user}, MOD_DT = SYSTIMESTAMP
         <if test="validationJson != null">, VALIDATION_JSON = #{validationJson,jdbcType=CLOB}</if>
          WHERE SCENARIO_ID = #{scenarioId}
+    </update>
+
+    <update id="storeValidation">
+        UPDATE TEST_SCENARIO_MASTER SET VALIDATION_JSON = #{validationJson,jdbcType=CLOB}
+         WHERE SCENARIO_ID = #{scenarioId} AND STATUS &lt;&gt; 'RETIRED'
     </update>
 
     <update id="markStale">
@@ -306,13 +314,14 @@
 
     <insert id="insertQuery">
         INSERT INTO TEST_DATA_AND_QUERY (
-            TC_ID, STEP_SEQ, QUERY_SEQ, VERIFY_KIND, TARGET_TABLE, VERIFY_SQL, BIND_JSON, EXPECTED_RESULT, EXPECTED_JSON, SQL_KEY,
-            DML_TYPE, SQL_SOURCE, CONFIDENCE, GUARD_STATUS, GUARD_JSON, CHECK_STATUS, CHECK_MSG, ORIGIN_JSON, MOD_ID
+            TC_ID, STEP_SEQ, QUERY_SEQ, VERIFY_KIND, TARGET_TABLE, BIND_JSON, EXPECTED_JSON, GUARD_JSON, ORIGIN_JSON,
+            VERIFY_SQL, EXPECTED_RESULT, SQL_KEY, DML_TYPE, SQL_SOURCE, CONFIDENCE, GUARD_STATUS, CHECK_STATUS, CHECK_MSG, MOD_ID
         ) VALUES (
-            #{q.tcId}, #{q.stepSeq}, #{q.querySeq}, #{q.verifyKind}, #{q.targetTable,jdbcType=VARCHAR}, #{q.verifySql,jdbcType=CLOB},
-            #{q.bindJson,jdbcType=CLOB}, #{q.expectedResult,jdbcType=VARCHAR}, #{q.expectedJson,jdbcType=CLOB},
+            #{q.tcId}, #{q.stepSeq}, #{q.querySeq}, #{q.verifyKind}, #{q.targetTable,jdbcType=VARCHAR},
+            #{q.bindJson,jdbcType=CLOB}, #{q.expectedJson,jdbcType=CLOB}, #{q.guardJson,jdbcType=CLOB}, #{q.originJson,jdbcType=CLOB},
+            #{q.verifySql,jdbcType=CLOB}, #{q.expectedResult,jdbcType=VARCHAR},
             #{q.sqlKey,jdbcType=VARCHAR}, #{q.dmlType,jdbcType=VARCHAR}, #{q.sqlSource}, #{q.confidence}, #{q.guardStatus},
-            #{q.guardJson,jdbcType=CLOB}, #{q.checkStatus}, #{q.checkMsg,jdbcType=VARCHAR}, #{q.originJson,jdbcType=CLOB}, #{q.modId}
+            #{q.checkStatus}, #{q.checkMsg,jdbcType=VARCHAR}, #{q.modId}
         )
     </insert>
 

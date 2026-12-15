@@ -56,6 +56,9 @@ public interface TestSpecMapper {
     int touchScenario(@Param("scenarioId") String scenarioId, @Param("user") String user,
                       @Param("validationJson") String validationJson);
 
+    /** Stores a validation result without taking the edit lock (a check, not an edit). */
+    int storeValidation(@Param("scenarioId") String scenarioId, @Param("validationJson") String validationJson);
+
     int markStale(@Param("projectCode") String projectCode, @Param("flowKeyHash") String flowKeyHash, @Param("uflowId") long uflowId);
 
     int deleteScenario(@Param("scenarioId") String scenarioId);

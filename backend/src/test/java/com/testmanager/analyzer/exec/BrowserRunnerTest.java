@@ -236,5 +236,8 @@ class BrowserRunnerTest {
         Map<String, Object> done = UiJudge.judge(Map.of("status", 200, "dialogs", List.of(Map.of("type", "alert", "message", "삭제되었습니다"))),
                 "NOT_REFLECTED", List.of());
         assertThat(done).containsEntry("verdict", "FAIL");
+        Map<String, Object> blocked = UiJudge.judge(Map.of("requestSent", false,
+                "dialogs", List.of(Map.of("type", "alert", "message", "신고자를 선택해주세요"))), "REFLECTED", List.of());
+        assertThat(blocked).containsEntry("verdict", "FAIL").containsEntry("confidence", "HIGH");   // a required input is missing
     }
 }

@@ -227,9 +227,27 @@
     function drawTree() {
       tree.textContent = '';
       let shown = 0;
+      let menu = null;
+      let nth = 0;
+      let headed = null;
       for (const sc of data.scenarios) {
         const cases = sc.cases.filter((c) => visible(sc, c));
+        if (sc.menuKey !== menu) {
+          menu = sc.menuKey;
+          nth = 0;
+        }
+        nth++;
         if (!cases.length) continue;
+        if (sc.menuKey && headed !== sc.menuKey) {
+          headed = sc.menuKey;
+          // screen heading: its functions run in this order (조회 → 등록 → 수정 → 엑셀 → 삭제, or as saved)
+          const h = el('div', 'ex-menu');
+          h.dataset.menu = sc.menuKey;
+          const same = data.scenarios.filter((x) => x.menuKey === sc.menuKey);
+          h.append(el('span', 'grow', sc.menuPath), el('span', 'muted', same.length + '개 기능 · ' + (same.some((x) => x.execOrder != null) ? '지정 순서' : '기본 순서')));
+          if (same.length > 1) h.appendChild(button('실행 순서', 'btn-sm btn-sec', () => orderDialog(sc.menuKey, sc.menuPath), 'ex-order-' + same[0].scenarioId));
+          tree.appendChild(h);
+        }
         const d = el('details');
         d.open = data.scenarios.length <= 8 || !!q.value.trim();
         const s = el('summary');
@@ -244,8 +262,10 @@
           persist();
           drawTree();
         });
+        if (sc.menuKey) s.appendChild(el('span', 'ex-ord', String(nth)));
         s.append(all, el('span', 'grow', (sc.bizCode ? '[' + sc.bizCode + '] ' : '') + sc.scenarioName),
           badge(Tg.STATUS, sc.status), el('span', 'muted', cases.length + 'TC'));
+        if (sc.kind) s.appendChild(el('span', 'badge b-none', sc.kind));
         if (sc.stale) s.appendChild(el('span', 'badge b-stale', '소스 변경'));
         d.appendChild(s);
         for (const c of cases) {
@@ -282,6 +302,52 @@
           ? '조건에 맞는 TC가 없습니다.' : '테스트 케이스가 없습니다. 작업 지시 › 5~7단계(시나리오·케이스·데이터 생성)를 먼저 진행하세요.'));
       }
     }
+    async function reload() {
+      data = await Api.get(pj() + '/exec-targets' + runQ('?'));
+      drawTree();
+    }
+
+    /** Run order of one screen's functions: ▲▼ to move, [기본 순서] back to 조회 → 등록 → 수정 → 엑셀 → 삭제. */
+    async function orderDialog(menuKey, menuPath) {
+      if (!Tg.needUser()) return;
+      let g;
+      try {
+        g = (await Api.get(pj() + '/exec-order' + runQ('?'))).groups.find((x) => x.menuKey === menuKey);
+      } catch (e) {
+        Tg.showError(e, '실행 순서 불러오기 실패');
+        return;
+      }
+      if (!g) return;
+      const items = g.scenarios.slice();
+      const body = el('div', 'ex-order');
+      body.appendChild(el('p', 'muted', menuPath + ' — 한 번에 실행할 때 위에서부터 차례로 실행합니다. '
+        + '등록한 데이터를 수정·삭제가 이어서 쓰도록 등록 → 수정 → 삭제 순서를 권장합니다.'));
+      const list = el('ol', 'ex-order-list');
+      body.appendChild(list);
+      const draw = () => {
+        list.textContent = '';
+        items.forEach((s, i) => {
+          const li = el('li');
+          li.dataset.testid = 'ex-order-item-' + s.scenarioId;
+          const up = button('▲', 'btn-sm btn-sec', () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; draw(); }, 'ex-order-up-' + s.scenarioId);
+          const down = button('▼', 'btn-sm btn-sec', () => { [items[i + 1], items[i]] = [items[i], items[i + 1]]; draw(); }, 'ex-order-down-' + s.scenarioId);
+          up.disabled = i === 0;
+          down.disabled = i === items.length - 1;
+          li.append(el('span', 'grow', s.scenarioName + ' '), el('span', 'badge b-none', s.kind), el('span', 'muted', s.scenarioId), up, down);
+          list.appendChild(li);
+        });
+      };
+      draw();
+      const r = await Tg.dialog('화면 기능 실행 순서', body, [['저장', 'save', 'ex-order-save'], ['기본 순서로', 'reset', 'ex-order-reset'], ['취소', false]], null, true);
+      if (!r) return;
+      try {
+        await Api.put(pj() + '/exec-order', r === 'reset' ? { menuKey, reset: true } : { menuKey, scenarioIds: items.map((s) => s.scenarioId) });
+        await reload();
+      } catch (e) {
+        Tg.showError(e, '실행 순서 저장 실패');
+      }
+    }
+
     tools.append(
       button('보이는 TC 모두 선택', 'btn-sm btn-sec', () => {
         data.scenarios.forEach((sc) => sc.cases.filter((c) => visible(sc, c) && allowed(c)).forEach((c) => checked.add(c.tcId)));
@@ -733,7 +799,7 @@
     for (const e of d.evidence) {
       const a = el('a', null, e.fileName);
       a.href = Api.base + '/api/v1/evidence/' + e.evidenceId;
-      a.target = '_blank';
+      Tg.viewerLink(a);
       const p = el('p');
       p.append(a, el('span', 'muted', ' ' + e.kind + (e.stepSeq ? ' · 단계 ' + e.stepSeq : '') + ' · ' + e.regId + ' · ' + dt(e.regDt)));
       eb.appendChild(p);
@@ -861,7 +927,7 @@
     shots.forEach((e) => {
       const a = el('a');
       a.href = Api.base + '/api/v1/evidence/' + e.evidenceId;
-      a.target = '_blank';
+      Tg.viewerLink(a);
       a.title = e.fileName;
       const img = el('img');
       img.src = a.href;

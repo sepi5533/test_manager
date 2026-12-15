@@ -112,12 +112,14 @@
   function buildList() {
     listTable = new Tabulator('#sc-grid', {
       layout: 'fitColumns',
-      height: 'calc(100vh - 260px)',
+      height: 'calc(100vh - 390px)',
       placeholder: '시나리오 없음 — [TC 생성]으로 확정 흐름에서 만듭니다',
       pagination: true,
       paginationMode: 'remote',
       paginationSize: 50,
       paginationSizeSelector: [25, 50, 100, 200],
+      selectableRows: true,
+      selectableRowsRangeMode: 'click',
       ajaxURL: 'scenarios',
       ajaxRequestFunc: async (url, config, params) => {
         const project = $('f-project').value;
@@ -128,6 +130,7 @@
         return { last_page: Math.max(1, Math.ceil(res.total / res.size)), last_row: res.total, data: res.items };
       },
       columns: [
+        { formatter: 'rowSelection', titleFormatter: 'rowSelection', hozAlign: 'center', headerHozAlign: 'center', headerSort: false, width: 40 },
         { title: '시나리오 ID', field: 'scenarioId', width: 140, formatter: (c) => {
           const a = el('a', null, c.getValue());
           a.href = '#project=' + enc($('f-project').value) + '&scenario=' + enc(c.getValue());
@@ -175,6 +178,125 @@
       ],
     });
     listTable.on('rowDblClick', (e, row) => openScenario(row.getData().scenarioId));
+    listTable.on('rowSelectionChanged', selNote);
+    listTable.on('dataProcessed', selNote);
+  }
+
+  // ================================================================== bulk validate / confirm
+
+  const BULK_RESULT = {
+    OK: ['b-confirmed', '정상'], WARNING: ['b-warn', '경고'], ERROR: ['b-err', '오류'], CONFIRMED: ['b-confirmed', '확정'],
+    STATE: ['b-none', '건너뜀'], REVIEW: ['b-warn', '검토 필요'], CONFLICT: ['b-err', '충돌'], NOT_FOUND: ['b-err', '없음'], FAILED: ['b-err', '실패'],
+  };
+
+  function selNote() {
+    if (!listTable) return;
+    const n = listTable.getSelectedData().length;
+    $('sc-selnote').textContent = n ? n + '건 선택됨'
+      : '행을 클릭해 선택 (Shift 범위 · Ctrl 추가) — 선택이 없으면 현재 페이지 ' + listTable.getData().length + '건 전체가 대상';
+  }
+
+  /** The rows a bulk action works on: the selection, or the whole page. */
+  function bulkRows() {
+    const sel = listTable.getSelectedData();
+    return { rows: sel.length ? sel : listTable.getData(), picked: sel.length > 0 };
+  }
+
+  function bulkTable(items, names, rank) {
+    const sorted = [...items].sort((a, b) => (rank[a.result] ?? 0) - (rank[b.result] ?? 0)); // problems first
+    const t = el('table', 'tg-rtm');
+    const head = el('tr');
+    ['시나리오 ID', '시나리오명', '결과', '오류', '경고', '내용'].forEach((h) => head.appendChild(el('th', null, h)));
+    t.appendChild(head);
+    for (const it of sorted) {
+      const tr = el('tr');
+      const a = el('a', null, it.scenarioId);
+      a.href = '#project=' + enc($('f-project').value) + '&scenario=' + enc(it.scenarioId);
+      a.addEventListener('click', () => document.querySelectorAll('dialog[open]').forEach((x) => x.close()));
+      const id = el('td');
+      id.appendChild(a);
+      tr.appendChild(id);
+      tr.appendChild(el('td', null, names[it.scenarioId] || ''));
+      const [cls, label] = BULK_RESULT[it.result] || ['b-none', it.result];
+      const r = el('td');
+      r.appendChild(el('span', 'badge ' + cls, label + (it.specVersion ? ' v' + it.specVersion : '')));
+      tr.appendChild(r);
+      tr.appendChild(el('td', it.errorCount ? 'tg-err' : 'muted', it.errorCount == null ? '' : String(it.errorCount)));
+      tr.appendChild(el('td', 'muted', it.warningCount == null ? '' : String(it.warningCount)));
+      tr.appendChild(el('td', 'muted', it.result === 'CONFIRMED' ? 'TC ' + (it.caseCount ?? 0) + '건 실행 대상' : it.message || ''));
+      t.appendChild(tr);
+    }
+    const box = el('div');
+    box.style.maxHeight = '55vh';
+    box.style.overflow = 'auto';
+    box.appendChild(t);
+    return box;
+  }
+
+  async function bulkValidate() {
+    const { rows, picked } = bulkRows();
+    if (!rows.length) return Tg.info('일괄 검증', '대상 시나리오가 없습니다.');
+    if (!picked && !confirm('선택한 시나리오가 없습니다. 현재 페이지 ' + rows.length + '건을 모두 검증할까요?')) return;
+    const names = Object.fromEntries(rows.map((r) => [r.scenarioId, r.scenarioName]));
+    $('sc-bulk-validate').disabled = true;
+    try {
+      const r = await Api.post('/api/v1/scenarios/bulk-validate', { scenarioIds: rows.map((x) => x.scenarioId) });
+      const body = el('div');
+      body.appendChild(el('p', null, '총 ' + r.total + '건 · 정상 ' + r.ok + ' · 경고 ' + r.warning + ' · 오류 ' + r.error
+        + (r.failed ? ' · 처리 실패 ' + r.failed : '')));
+      if (r.error) body.appendChild(el('p', 'muted', '오류가 있는 시나리오는 확정할 수 없습니다. 시나리오 ID를 눌러 상세에서 오류 내용을 확인하세요.'));
+      body.appendChild(bulkTable(r.items, names, { ERROR: 0, FAILED: 0, NOT_FOUND: 0, WARNING: 1, OK: 2 }));
+      await Tg.dialog('일괄 검증 결과', body, [['닫기', true]], null, true);
+    } catch (e) {
+      await Tg.showError(e, '일괄 검증 실패');
+    } finally {
+      $('sc-bulk-validate').disabled = false;
+      listTable.setData();
+    }
+  }
+
+  async function bulkConfirm() {
+    if (!Tg.needUser()) return;
+    const { rows, picked } = bulkRows();
+    if (!rows.length) return Tg.info('일괄 확정', '대상 시나리오가 없습니다.');
+    const drafts = rows.filter((x) => x.status === 'DRAFT');
+    const body = el('div', 'tg-form');
+    body.appendChild(el('p', null, (picked ? '선택한 ' : '현재 페이지 ') + rows.length + '건 중 편집 중(DRAFT) ' + drafts.length + '건을 확정합니다.'
+      + (rows.length > drafts.length ? ' 확정·폐기 상태 ' + (rows.length - drafts.length) + '건은 건너뜁니다.' : '')));
+    if (!drafts.length) {
+      body.appendChild(el('p', 'tg-err', '확정할 편집 중(DRAFT) 시나리오가 없습니다.'));
+      return Tg.dialog('일괄 확정', body, [['닫기', false]], null, true);
+    }
+    body.appendChild(el('p', 'muted', '시나리오마다 검증을 다시 실행하고, 오류가 있는 시나리오는 확정하지 않습니다. '
+      + '확정하면 명세 버전 스냅샷이 저장되고 TC가 실행 대상(READY)이 됩니다.'));
+    const ack = input('checkbox');
+    ack.dataset.testid = 'sc-bulk-ack';
+    const l = el('label', 'tg-field inline');
+    l.append(ack, el('span', null, '경고가 있는 시나리오도 확정 (경고 내용을 확인했습니다)'));
+    body.appendChild(l);
+    const memo = input('text', '', { maxLength: 1000, placeholder: '확정 메모 (선택 · 모든 시나리오에 같은 메모)' });
+    memo.dataset.testid = 'sc-bulk-memo';
+    body.appendChild(field('메모', memo));
+    const ok = await Tg.dialog('일괄 확정', body, [['취소', false], ['확정 ' + drafts.length + '건', true, 'sc-bulk-ok']], null, true);
+    if (!ok) return;
+    const names = Object.fromEntries(rows.map((r) => [r.scenarioId, r.scenarioName]));
+    $('sc-bulk-confirm').disabled = true;
+    try {
+      const r = await Api.post('/api/v1/scenarios/bulk-confirm', { scenarioIds: drafts.map((x) => x.scenarioId),
+        acknowledgeWarnings: ack.checked, memo: memo.value || null });
+      const out = el('div');
+      out.appendChild(el('p', null, '확정 ' + r.confirmed + '건' + (r.skipped ? ' · 건너뜀 ' + r.skipped : '') + (r.failed ? ' · 확정 못함 ' + r.failed : '')));
+      if (r.items.some((x) => x.result === 'WARNING')) {
+        out.appendChild(el('p', 'muted', '경고가 있는 시나리오는 "경고가 있는 시나리오도 확정"을 체크하고 다시 실행해야 확정됩니다.'));
+      }
+      out.appendChild(bulkTable(r.items, names, { ERROR: 0, FAILED: 0, CONFLICT: 0, NOT_FOUND: 0, REVIEW: 1, WARNING: 1, STATE: 2, CONFIRMED: 3 }));
+      await Tg.dialog('일괄 확정 결과', out, [['닫기', true]], null, true);
+    } catch (e) {
+      await Tg.showError(e, '일괄 확정 실패');
+    } finally {
+      $('sc-bulk-confirm').disabled = false;
+      listTable.setData();
+    }
   }
 
   let timer = null;
@@ -555,7 +677,7 @@
       data: rows,
       index: 'tcId',
       layout: 'fitColumns',
-      height: 'calc(100vh - 470px)',
+      height: 'calc(100vh - 600px)',
       placeholder: 'TC 없음',
       columns: cols,
       rowFormatter: (row) => {
@@ -1494,6 +1616,8 @@
     $('sc-gen').addEventListener('click', () => TgRun.open({ projectCode: $('f-project').value, runId: Number($('f-run').value) || undefined,
       onDone: () => listTable.setData() }));
     $('sc-runs').addEventListener('click', runsDialog);
+    $('sc-bulk-validate').addEventListener('click', bulkValidate);
+    $('sc-bulk-confirm').addEventListener('click', bulkConfirm);
     $('sc-biz').addEventListener('click', bizDialog);
     $('sc-meta').addEventListener('click', metaDialog);
     $('sc-req').addEventListener('click', requirementsDialog);

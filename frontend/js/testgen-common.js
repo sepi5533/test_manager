@@ -482,9 +482,26 @@ const Tg = (() => {
     return page.hasScreens === false ? 'BACKEND' : page.linkRunId == null ? 'ALL' : requested;
   }
 
+  /**
+   * Makes an evidence link open in one shared viewer window: the first click opens it, later clicks replace
+   * its content and bring it to the front, so screenshots do not pile up as tabs. Ctrl/Shift/middle click
+   * keep the browser's own behaviour.
+   */
+  const VIEWER = 'tm-evidence-viewer';
+  function viewerLink(a) {
+    a.target = VIEWER;
+    a.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      const w = window.open(a.href, VIEWER);
+      if (w) w.focus();
+    });
+    return a;
+  }
+
   return {
     $, el, button, dt, badge, STATUS, TYPE, EXPECT, SOURCE, project, fillProjects, systemInfo, systemLabel, dialog, info, findings, showError,
     needUser, download, field, input, select, describeAi, modules, fillModules, moduleChecklist, resizableTable,
-    SCREEN_LINK_BADGE, flowModule, flowViewNote, flowViewTabs, flowViewShown, analysisRuns, fillRuns, rememberRun,
+    SCREEN_LINK_BADGE, flowModule, flowViewNote, flowViewTabs, flowViewShown, analysisRuns, fillRuns, rememberRun, viewerLink,
   };
 })();

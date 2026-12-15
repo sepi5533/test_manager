@@ -40,6 +40,13 @@ public class ResultService {
     private final TestSpecService specs;
     private final AnalyzerProperties props;
 
+    private ExecOrderService order;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrder(ExecOrderService order) {
+        this.order = order;
+    }
+
     public ResultService(ExecStore store, ExecRunService runs, TestSpecService specs, AnalyzerProperties props) {
         this.store = store;
         this.runs = runs;
@@ -393,6 +400,22 @@ public class ResultService {
             List<Map<String, Object>> cases = (List<Map<String, Object>>) sc.get("cases");
             cases.add(c);
         }
-        return Map.of("scenarios", new ArrayList<>(scenarios.values()));
+        List<Map<String, Object>> list = new ArrayList<>(scenarios.values());
+        if (order != null) {
+            // the tree in run order: screen by screen, 조회 → 등록 → 수정 → 엑셀 → 삭제 (or as saved)
+            Map<String, Integer> pos = new LinkedHashMap<>();
+            for (Map<String, Object> s : order.scenarios(project, analysisRunId)) {
+                pos.put(String.valueOf(s.get("scenarioId")), pos.size());
+                Map<String, Object> sc = scenarios.get(String.valueOf(s.get("scenarioId")));
+                if (sc != null) {
+                    sc.put("menuPath", s.get("menuPath"));
+                    sc.put("menuKey", s.get("menuKey"));
+                    sc.put("kind", s.get("kind"));
+                    sc.put("execOrder", s.get("execOrder"));
+                }
+            }
+            list.sort(java.util.Comparator.comparingInt(s -> pos.getOrDefault(String.valueOf(s.get("scenarioId")), Integer.MAX_VALUE)));
+        }
+        return Map.of("scenarios", list);
     }
 }

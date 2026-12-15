@@ -40,10 +40,25 @@
   const runLabel = (r) => '#' + r.runId + (isBase(r.runId) ? ' ★기준' : '');
   const validProject = () => /^[A-Za-z0-9_.-]{1,50}$/.test(project());
 
+  /** Small "?" icon whose description shows as a hover/focus balloon. */
+  function helpTip(text) {
+    const t = el('span', 'wb-help', '?');
+    t.tabIndex = 0;
+    t.setAttribute('role', 'note');
+    t.setAttribute('aria-label', text);
+    t.dataset.tip = text;
+    // inside a <label> a click would otherwise move focus to the field
+    t.addEventListener('click', (e) => e.preventDefault());
+    return t;
+  }
+
   function card(title, desc) {
     const c = el('div', 'wb-card');
-    if (title) c.appendChild(el('h2', null, title));
-    if (desc) c.appendChild(el('p', 'wb-desc', desc));
+    if (title) {
+      const h = el('h2', null, title);
+      if (desc) h.appendChild(helpTip(desc));
+      c.appendChild(h);
+    } else if (desc) c.appendChild(el('p', 'wb-desc', desc));
     $('wb-main').appendChild(c);
     return c;
   }
@@ -599,9 +614,11 @@
     linked.dataset.testid = 'wb-fe-linked';
     const linkedField = field('연결할 백엔드 RUN', linked);
     f.form.prepend(field('실행 방식', mode), linkedField);
-    const aiHint = el('p', 'muted wb-ai-hint');
+    // the field is a column flexbox: keep the icon inside the label text so it sits beside it
+    const aiLabel = f.aiField.querySelector('span');
+    const aiHint = helpTip('');
     aiHint.dataset.testid = 'wb-fe-ai-hint';
-    f.aiField.after(aiHint);
+    aiLabel.appendChild(aiHint);
     // A FRONTEND RUN has no AI stage of its own: its AI option re-annotates the linked BACKEND RUN instead.
     const syncMode = (first) => {
       const feOnly = mode.value === 'FRONTEND';
@@ -612,11 +629,13 @@
       f.ai.textContent = '';
       for (const [v, label] of opts) f.ai.appendChild(Object.assign(el('option', null, label), { value: v }));
       f.ai.value = opts.some(([v]) => v === prev) ? prev : opts[0][0];
-      f.aiField.querySelector('span').textContent = feOnly ? 'AI (화면 분석 후)' : 'AI';
-      aiHint.textContent = feOnly
+      aiLabel.firstChild.nodeValue = feOnly ? 'AI (화면 분석 후)' : 'AI';
+      const tip = feOnly
         ? '화면만 분석하는 RUN에는 AI 단계가 없습니다(AI는 백엔드 흐름을 해석). "AI 재해석"을 고르면 화면 분석이 끝난 뒤 '
           + '연결한 백엔드 RUN의 모든 흐름을 화면·메뉴 정보와 함께 다시 해석합니다. 흐름이 많으면 오래 걸립니다.'
         : '백엔드와 함께(FULL) 실행하면 같은 RUN의 AI 단계에서 화면·메뉴 정보까지 함께 해석합니다.';
+      aiHint.dataset.tip = tip;
+      aiHint.setAttribute('aria-label', tip);
     };
     mode.addEventListener('change', () => syncMode(false));
     syncMode(true);
@@ -846,10 +865,10 @@
       if (!mods.length) return;
       const saved = JSON.parse(localStorage.getItem('TM_WB_java') || '{}');
       if (!saved.ai) f.ai.value = 'OFF';
-      const hint = el('p', 'muted wb-ai-hint', '업무 모듈 ' + mods.length + '개가 등록된 시스템입니다. 정적 분석은 "AI 끄기"로 시스템 전체를 실행하고, '
+      const hint = helpTip('업무 모듈 ' + mods.length + '개가 등록된 시스템입니다. 정적 분석은 "AI 끄기"로 시스템 전체를 실행하고, '
         + 'AI 해석은 완료 후 아래 RUN 목록의 [AI 재해석]에서 업무 모듈 단위로 나눠 실행하세요.');
       hint.dataset.testid = 'wb-java-module-hint';
-      f.aiField.after(hint);
+      f.aiField.querySelector('span').appendChild(hint);
     });
     const fe = input('checkbox');
     fe.dataset.testid = 'wb-java-full';
@@ -890,14 +909,17 @@
     if (!needProject(c)) return;
     const runSel = select([['', '(불러오는 중)']], '');
     runSel.dataset.testid = 'wb-tables-run';
-    const groupSel = select([['', '전체 화면']], '');
-    groupSel.dataset.testid = 'wb-tables-group';
+    // the selector lists categories only; the screens / units of the chosen category go to the grid below it
+    const catSel = select([['', '전체 화면']], '');
+    catSel.dataset.testid = 'wb-tables-group';
+    const groupList = el('div', 'wb-group-list hidden');
+    groupList.dataset.testid = 'wb-group-list';
     const groupInfo = el('div', 'wb-group-info');
     const head = el('div', 'wb-form');
     head.appendChild(field('RUN', runSel));
-    head.appendChild(field('기능 단위 (SCR 메뉴 화면 · COM 메뉴 외 화면 · API · JOB 배치)', groupSel));
+    head.appendChild(field(' ', catSel));
     c.appendChild(head);
-    c.appendChild(groupInfo);
+    c.append(groupList, groupInfo);
     const grid = el('div', 'wb-tables');
     const side = el('div', 'wb-tables-side');
     const main = el('div', 'wb-tables-main');
@@ -924,42 +946,72 @@
     const want = resultRun || Number(new URLSearchParams(location.hash.slice(1)).get('run')) || (sys && (sys.baseFeRunId || sys.baseBeRunId));
     runSel.value = runs.some((r) => r.runId === want) ? String(want) : String(runs[0].runId);
 
-    const state = { table: null, col: '', q: '', sort: '', desc: false, page: 0, size: 100, group: '' };
+    const state = { table: null, col: '', q: '', sort: '', desc: false, page: 0, size: 100, group: '', cat: '' };
     let groups = [];
     let units = []; // API / JOB function units (TB_FUNC_UNIT)
 
     const GROUP_CAT = { COMMON: '공통', LAYOUT: '레이아웃', ERROR: '오류', INCLUDE: '부분화면', POPUP: '팝업', ETC: '메뉴 없는 업무 화면', DEV: '개발용' };
 
-    /** Screen groups of the RUN into the selector (SCR_ menu screens, COM_ others by category). */
+    const jspPath = (s) => String(s || '').replace(/^WEB-INF\/jsp\//, '');
+
+    /** Category key of a screen group or function unit: MENU, COM:<category>, API or JOB. */
+    function catOf(id) {
+      const g = groups.find((x) => x.groupId === id);
+      if (g) return g.kind === 'MENU' ? 'MENU' : 'COM:' + g.category;
+      const u = units.find((x) => x.unitId === id);
+      return u ? u.kind : '';
+    }
+
+    /** Headers and rows ({id, cells}) of one category, for the grid under the selector. */
+    function catItems(cat) {
+      if (cat === 'MENU') {
+        return {
+          headers: ['구분 ID', '화면명', '메뉴 ID', '진입 URL', 'JSP'],
+          rows: groups.filter((g) => g.kind === 'MENU').map((g) => ({ id: g.groupId,
+            cells: [g.groupId, g.name || '', g.menuId || '', g.entryUrl || '', g.own + (g.shared ? ' + 공유 ' + g.shared : '')] })),
+        };
+      }
+      if (cat === 'API' || cat === 'JOB') {
+        return {
+          headers: ['단위 ID', '이름', '모듈', '진입', '메서드'],
+          rows: units.filter((u) => u.kind === cat).map((u) => ({ id: u.unitId,
+            cells: [u.unitId, u.name || '', u.moduleCode || '', u.entryKey || '', u.methodCount] })),
+        };
+      }
+      const key = cat.slice(4);
+      return {
+        headers: ['구분 ID', '화면 (JSP)'],
+        rows: groups.filter((g) => g.kind === 'COMMON' && g.category === key).map((g) => ({ id: g.groupId, cells: [g.groupId, jspPath(g.name)] })),
+      };
+    }
+
+    /** Grid of the screens / units in the selected category; a row click filters the tables by it. */
+    function drawGroupList() {
+      groupList.textContent = '';
+      groupList.classList.toggle('hidden', !state.cat);
+      if (!state.cat) return;
+      const { headers, rows } = catItems(state.cat);
+      const t = table(headers);
+      t.classList.add('wb-group-table');
+      for (const r of rows) {
+        const tr = row(t, r.cells);
+        tr.dataset.testid = 'wb-group-' + r.id;
+        tr.classList.toggle('on', r.id === state.group);
+        tr.addEventListener('click', () => pickGroup(r.id === state.group ? '' : r.id));
+      }
+      groupList.appendChild(t);
+      const on = t.querySelector('tr.on');
+      if (on) on.scrollIntoView({ block: 'nearest' });
+    }
+
+    /** Categories of the RUN's screen groups (SCR_ menu screens, COM_ others by category) and function units into the selector. */
     async function loadGroups() {
-      groupSel.textContent = '';
-      groupSel.appendChild(Object.assign(el('option', null, '전체 화면'), { value: '' }));
+      catSel.textContent = '';
+      catSel.appendChild(Object.assign(el('option', null, '전체 화면'), { value: '' }));
       try {
         groups = await Api.get('/api/v1/runs/' + resultRun + '/screen-groups');
       } catch (e) {
         groups = [];
-      }
-      if (!groups.length) {
-        groupSel.appendChild(Object.assign(el('option', null, '(화면 구분 없음 — 아래에서 만들기)'), { value: '', disabled: true }));
-      }
-      const menu = groups.filter((g) => g.kind === 'MENU');
-      if (menu.length) {
-        const og = el('optgroup');
-        og.label = '메뉴 화면 (' + menu.length + ')';
-        for (const g of menu) {
-          og.appendChild(Object.assign(el('option', null, g.groupId + ' · ' + (g.name || g.menuId) + ' · JSP ' + g.own + (g.shared ? '+' + g.shared : '')), { value: g.groupId }));
-        }
-        groupSel.appendChild(og);
-      }
-      for (const cat of Object.keys(GROUP_CAT)) {
-        const items = groups.filter((g) => g.kind === 'COMMON' && g.category === cat);
-        if (!items.length) continue;
-        const og = el('optgroup');
-        og.label = '메뉴 외 화면 · ' + GROUP_CAT[cat] + ' (' + items.length + ')';
-        for (const g of items) {
-          og.appendChild(Object.assign(el('option', null, g.groupId + ' · ' + String(g.name || '').replace(/^WEB-INF\/jsp\//, '')), { value: g.groupId }));
-        }
-        groupSel.appendChild(og);
       }
       // function units that are not screens (API bundles, batch jobs): backend tables are filtered by their methods
       try {
@@ -967,16 +1019,23 @@
       } catch (e) {
         units = [];
       }
-      for (const kind of ['API', 'JOB']) {
-        const items = units.filter((u) => u.kind === kind);
-        if (!items.length) continue;
-        const og = el('optgroup');
-        og.label = (kind === 'API' ? 'API 기능 단위' : '배치 작업') + ' (' + items.length + ')';
-        for (const u of items) og.appendChild(Object.assign(el('option', null, u.unitId + ' · ' + u.name + ' · 메서드 ' + u.methodCount), { value: u.unitId }));
-        groupSel.appendChild(og);
+      if (!groups.length) {
+        catSel.appendChild(Object.assign(el('option', null, '(화면 구분 없음 — 아래에서 만들기)'), { value: '', disabled: true }));
       }
-      if (state.group && !groups.some((g) => g.groupId === state.group) && !units.some((u) => u.unitId === state.group)) state.group = '';
-      groupSel.value = state.group;
+      const opt = (value, label, n) => {
+        if (n) catSel.appendChild(Object.assign(el('option', null, label + ' (' + n + ')'), { value }));
+      };
+      opt('MENU', '메뉴 화면', groups.filter((g) => g.kind === 'MENU').length);
+      for (const cat of Object.keys(GROUP_CAT)) {
+        opt('COM:' + cat, '메뉴 외 화면 · ' + GROUP_CAT[cat], groups.filter((g) => g.kind === 'COMMON' && g.category === cat).length);
+      }
+      opt('API', 'API 기능 단위', units.filter((u) => u.kind === 'API').length);
+      opt('JOB', '배치 작업', units.filter((u) => u.kind === 'JOB').length);
+      if (state.group && !catOf(state.group)) state.group = '';
+      if (state.group) state.cat = catOf(state.group);
+      if (![...catSel.options].some((o) => o.value === state.cat)) state.cat = '';
+      catSel.value = state.cat;
+      drawGroupList();
     }
 
     function showGroupInfo() {
@@ -1017,8 +1076,10 @@
     /** Selects a screen group (from the selector or a SCR_/COM_ cell link). */
     function pickGroup(id) {
       state.group = id || '';
-      groupSel.value = state.group;
+      if (state.group) state.cat = catOf(state.group) || state.cat;
+      catSel.value = state.cat;
       Object.assign(state, { page: 0 });
+      drawGroupList();
       loadTables();
     }
 
@@ -1028,6 +1089,8 @@
       h.set('run', resultRun);
       if (state.group) h.set('group', state.group);
       else h.delete('group');
+      if (state.cat && !state.group) h.set('cat', state.cat);
+      else h.delete('cat');
       history.replaceState(null, '', '#' + h.toString());
       side.textContent = '';
       main.textContent = '';
@@ -1394,9 +1457,15 @@
       await loadGroups();
       loadTables();
     });
-    groupSel.addEventListener('change', () => pickGroup(groupSel.value));
+    // a category only opens its list: the tables stay unfiltered until a row of the list is picked
+    catSel.addEventListener('change', () => {
+      state.cat = catSel.value;
+      pickGroup('');
+    });
     resultRun = Number(runSel.value);
-    state.group = (new URLSearchParams(location.hash.slice(1)).get('group') || '').toUpperCase();
+    const h0 = new URLSearchParams(location.hash.slice(1));
+    state.group = (h0.get('group') || '').toUpperCase();
+    state.cat = h0.get('cat') || '';
     await loadGroups();
     loadTables();
   }
@@ -1409,7 +1478,9 @@
     const runSel = select([['', '(불러오는 중)']], '');
     runSel.dataset.testid = 'wb-flow-run';
     const bar = el('div', 'wb-actions');
-    bar.append(field('분석 RUN', runSel), link('흐름 목록에서 편집 →', 'flows.html', 'wb-flow-open'));
+    const runField = field('분석 RUN', runSel);
+    runField.classList.add('inline'); // label on the left of the selector
+    bar.append(runField, link('흐름 목록에서 편집 →', 'flows.html', 'wb-flow-open'));
     c.appendChild(bar);
     const stats = el('div', 'wb-stats');
     const tabs = el('div', 'wb-tabs');

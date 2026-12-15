@@ -54,6 +54,13 @@ public class ExecRunService {
     private final ExecutorService pool;
     private final Map<Long, ReentrantLock> envLocks = new ConcurrentHashMap<>();
     private final Set<Long> active = ConcurrentHashMap.newKeySet();
+    private ExecOrderService order;
+
+    /** Run order of a screen's functions (등록 → 수정 → 삭제 …); without it TCs run in the order given. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrder(ExecOrderService order) {
+        this.order = order;
+    }
 
     public ExecRunService(ExecStore store, TestEnvService envs, TestSpecService specs, AnalyzerProperties props, GpuLease lease,
                           UiTargetResolver uiTargets) {
@@ -113,6 +120,9 @@ public class ExecRunService {
                 (List<Object>) body.getOrDefault("scenarioIds", List.of()));
         if (tcIds.isEmpty()) {
             throw new AnalyzerException(ErrorCode.EXEC_001, "실행할 TC를 선택하세요");
+        }
+        if (order != null && !Boolean.TRUE.equals(body.get("keepOrder"))) {
+            tcIds = new ArrayList<>(order.sort(project, tcIds)); // screen by screen: 조회 → 등록 → 수정 → 엑셀 → 삭제 (or as saved)
         }
         if (tcIds.size() > cfg().getMaxTcsPerRun()) {
             throw new AnalyzerException(ErrorCode.EXEC_001, "한 번에 최대 " + cfg().getMaxTcsPerRun() + "건까지 실행할 수 있습니다");

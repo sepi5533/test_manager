@@ -20,6 +20,7 @@ import org.springframework.web.multipart.MultipartFile;
 import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
 import com.testmanager.analyzer.testgen.service.RequirementService;
+import com.testmanager.analyzer.testgen.service.ScenarioBulkService;
 import com.testmanager.analyzer.testgen.service.SpecExportService;
 import com.testmanager.analyzer.testgen.service.TestGenRunService;
 import com.testmanager.analyzer.testgen.service.TestSpecService;
@@ -34,6 +35,12 @@ public class TestGenController {
     private static final String U = "X-User";
     private final TestGenRunService runs;
     private final TestSpecService specs;
+    private ScenarioBulkService bulk;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setBulk(ScenarioBulkService bulk) {
+        this.bulk = bulk;
+    }
     private final RequirementService requirements;
     private final SpecExportService exports;
 
@@ -166,6 +173,17 @@ public class TestGenController {
     @PostMapping("/api/v1/scenarios/{scenarioId}/validate")
     public Map<String, Object> validate(@PathVariable String scenarioId) {
         return specs.validate(scenarioId);
+    }
+
+    @PostMapping("/api/v1/scenarios/bulk-validate")
+    public Map<String, Object> bulkValidate(@RequestBody Map<String, Object> body) {
+        return bulk.validate(body);
+    }
+
+    @PostMapping("/api/v1/scenarios/bulk-confirm")
+    public Map<String, Object> bulkConfirm(@RequestBody Map<String, Object> body,
+                                           @RequestHeader(value = U, required = false) String user) {
+        return bulk.confirm(body, user);
     }
 
     // 10
