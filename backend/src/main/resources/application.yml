@@ -70,8 +70,8 @@ management:
 app:
   cors:
     # Origins allowed to call /api/** when the frontend is served separately
-    # (e.g. VS Code Live Server). Not needed when served by Spring Boot itself.
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5510,http://127.0.0.1:5510,http://localhost:5500,http://127.0.0.1:5500}
+    # (e.g. VS Code Live Server), and public origins of forwarding proxies (GitHub Codespaces). Patterns allowed.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5510,http://127.0.0.1:5510,http://localhost:5500,http://127.0.0.1:5500,https://*.app.github.dev}
 
 # AST analyzer (design 10.1). Credentials come from environment variables only.
 analyzer:

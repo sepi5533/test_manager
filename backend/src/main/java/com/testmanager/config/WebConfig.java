@@ -9,7 +9,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * CORS for /api/** so the HTML5 frontend can also be served from a separate
- * dev server (e.g. Live Server on :5500). Same-origin use needs no CORS.
+ * dev server (e.g. Live Server on :5500). Entries are origin patterns: behind a forwarding proxy such as
+ * GitHub Codespaces (https://*.app.github.dev) the server sees localhost while the browser sends the public
+ * origin, so even same-page writes need that origin allowed.
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
@@ -26,7 +28,7 @@ public class WebConfig implements WebMvcConfigurer {
             return;
         }
         registry.addMapping("/api/**")
-                .allowedOrigins(allowedOrigins.toArray(String[]::new))
+                .allowedOriginPatterns(allowedOrigins.toArray(String[]::new))
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowCredentials(true)
                 .maxAge(3600);
