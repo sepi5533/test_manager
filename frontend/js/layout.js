@@ -103,6 +103,32 @@
         <div class="aside-header"><h2>${esc(groupOf.title)}</h2></div>
         <ul class="lnb">${groupOf.items.map((it) =>
           `<li${isCurrent(it) ? ' class="on"' : ''}>${itemLink(it)}</li>`).join('')}</ul>`;
+
+      // LNB on/off: a rail between the LNB and the contents holds the toggle; the choice is kept per browser.
+      const LNB_KEY = 'tm.lnbCollapsed';
+      const wrap = document.getElementById('wrap') || document.body;
+      const rail = document.createElement('div');
+      rail.className = 'lnb-toggle-rail';
+      rail.innerHTML = '<button type="button" class="lnb-toggle" data-testid="lnb-toggle"></button>';
+      aside.after(rail);
+      const btn = rail.querySelector('button');
+      const setCollapsed = (on) => {
+        wrap.classList.toggle('lnb-collapsed', on);
+        const label = on ? '메뉴 펼치기' : '메뉴 접기';
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+        btn.setAttribute('aria-expanded', String(!on));
+      };
+      let saved = false;
+      try { saved = localStorage.getItem(LNB_KEY) === '1'; } catch { /* storage blocked */ }
+      setCollapsed(saved);
+      btn.addEventListener('click', () => {
+        const on = !wrap.classList.contains('lnb-collapsed');
+        setCollapsed(on);
+        try { localStorage.setItem(LNB_KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
+        // grids and diagrams size themselves on resize
+        window.dispatchEvent(new Event('resize'));
+      });
     } else {
       aside.remove();
     }

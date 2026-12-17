@@ -107,6 +107,16 @@ input:not([type=checkbox]):not([type=radio]):not([type=file])::placeholder { col
 #aside-menu .lnb > li.on > a::after { content: ""; position: absolute; right: 12px; top: 50%; width: 7px; height: 7px; margin-top: -4px;
   border-top: 2px solid var(--primary-dark); border-right: 2px solid var(--primary-dark); transform: rotate(45deg); }
 
+/* LNB on/off: zero-width rail between LNB and contents; the toggle sticks below the fixed header */
+.lnb-toggle-rail { position: relative; flex: none; width: 0; z-index: 5; }
+.lnb-toggle-rail .lnb-toggle { position: sticky; top: 150px; display: block; width: 20px; height: 44px; margin: 28px 0 0 10px;
+  padding: 0; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); cursor: pointer; min-width: 0;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M6.5 1L1.5 6l5 5' fill='none' stroke='%23004484' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 50% 50%; }
+.lnb-toggle-rail .lnb-toggle:hover { background-color: var(--primary-soft); border-color: var(--primary); }
+#wrap.lnb-collapsed #aside-menu { display: none; }
+#wrap.lnb-collapsed .lnb-toggle-rail .lnb-toggle { margin-left: 0; transform: scaleX(-1); }
+#wrap.lnb-collapsed #contents { padding-left: 34px; }
+
 /* footer */
 #footer .inner .brand { font-weight: 700; color: var(--primary-dark); font-size: 13px; }
 
