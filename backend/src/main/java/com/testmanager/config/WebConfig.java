@@ -1,6 +1,8 @@
 package com.testmanager.config;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
@@ -9,12 +11,18 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * CORS for /api/** so the HTML5 frontend can also be served from a separate
- * dev server (e.g. Live Server on :5500). Entries are origin patterns: behind a forwarding proxy such as
- * GitHub Codespaces (https://*.app.github.dev) the server sees localhost while the browser sends the public
- * origin, so even same-page writes need that origin allowed.
+ * dev server (e.g. Live Server on :5500). Entries are origin patterns.
+ * <p>
+ * Local and proxy origins are always allowed on top of the configured list (which an environment variable may
+ * replace): the GitHub Codespaces port proxy rewrites the browser's Origin to https://localhost:{port} while the
+ * server itself runs on http, so even a same-page write is judged cross-origin and rejected otherwise.
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
+
+    static final List<String> ALWAYS_ALLOWED = List.of(
+            "http://localhost:[*]", "https://localhost:[*]", "http://127.0.0.1:[*]", "https://127.0.0.1:[*]",
+            "https://*.app.github.dev");
 
     private final List<String> allowedOrigins;
 
@@ -24,11 +32,10 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        if (allowedOrigins.isEmpty()) {
-            return;
-        }
+        Set<String> origins = new LinkedHashSet<>(ALWAYS_ALLOWED);
+        allowedOrigins.stream().map(String::strip).filter(s -> !s.isEmpty()).forEach(origins::add);
         registry.addMapping("/api/**")
-                .allowedOriginPatterns(allowedOrigins.toArray(String[]::new))
+                .allowedOriginPatterns(origins.toArray(String[]::new))
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowCredentials(true)
                 .maxAge(3600);
