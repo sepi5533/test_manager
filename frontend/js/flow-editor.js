@@ -132,6 +132,13 @@
         ' · AI 반영 ' + rep.aiApplied.length + (rep.verifyLost ? ' · 검증 포인트 소멸 ' + rep.verifyLost : '') + '. NEW·변경 단계를 판단한 뒤 확정하세요.',
         [['보고서', () => showReport(rep), 'uf-banner-report']]);
     }
+    if (!editable && data.lockError) {
+      const e = data.lockError;
+      const noUser = !Api.user();
+      banner('err', '편집 잠금을 얻지 못해 읽기 전용으로 엽니다 — ' + (noUser ? '사용자 ID가 없습니다(X-User).' : (e.message || '알 수 없는 오류'))
+        + (e.status ? ' [HTTP ' + e.status + (e.code ? ' ' + e.code : '') + ']' : ''),
+        [[noUser ? '사용자 ID 입력' : '다시 시도', () => { if (noUser && !Api.ensureUser()) return; load(); }, 'uf-banner-lock-retry']]);
+    }
     const lock = data.lock;
     if (!editable && lock && !lock.mine && (data.source === 'INITIAL' || data.source === 'DRAFT')) {
       banner('warn', lock.lockedBy + ' 님이 편집 중입니다 (만료 ' + String(lock.expiresAt).replace('T', ' ') + '). 읽기 전용으로 엽니다.', [['다시 시도', () => load(), 'uf-banner-retry']]);
@@ -185,6 +192,7 @@
       }, sec * 1000);
     } catch (e) {
       if (e.code === 'HITL-002') data.lock = { lockedBy: e.data.lockedBy, expiresAt: e.data.expiresAt, mine: false };
+      else data.lockError = e; // any other failure must not leave the page silently read-only
       setEditable(false);
     }
     renderLock();
