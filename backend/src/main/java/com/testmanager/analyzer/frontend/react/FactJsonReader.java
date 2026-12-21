@@ -17,11 +17,12 @@ public final class FactJsonReader {
     /** Records of one extraction. */
     public record Facts(Map<String, Object> config, List<Map<String, Object>> screens, List<Map<String, Object>> rels,
                         List<Map<String, Object>> elements, List<Map<String, Object>> events,
-                        List<Map<String, Object>> calls, Map<String, String> aliases) {
+                        List<Map<String, Object>> calls, Map<String, String> aliases, List<Map<String, Object>> urlRefs,
+                        List<Map<String, Object>> screenFiles) {
 
         public static Facts empty() {
             return new Facts(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
-                    new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>());
+                    new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>());
         }
     }
 
@@ -44,6 +45,8 @@ public final class FactJsonReader {
                 case "event" -> f.events().add(r);
                 case "call" -> f.calls().add(r);
                 case "alias" -> f.aliases().putIfAbsent(s(r, "from"), s(r, "to")); // legacy menu URL -> route
+                case "urlref" -> f.urlRefs().add(r); // a URL string of the sources, not a screen call
+                case "screenFile" -> f.screenFiles().add(r); // the project files a screen uses (change impact)
                 default -> {
                 }
             }

@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.testmanager.analyzer.common.ScenarioRunSql;
 import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
 import com.testmanager.analyzer.common.JsonUtil;
@@ -326,7 +327,7 @@ public class ResultService {
         String k = kind == null || kind.isBlank() ? "OFFICIAL" : kind.toUpperCase();
         MapSqlParameterSource p = new MapSqlParameterSource("p", project).addValue("k", k).addValue("ar", analysisRunId);
         String xr = analysisRunId == null ? "" : " AND x.ANALYSIS_RUN_ID = :ar";
-        String sr = analysisRunId == null ? "" : " AND EXISTS (SELECT 1 FROM TB_USER_FLOW u WHERE u.UFLOW_ID = s.FLOW_ID AND u.BASE_RUN_ID = :ar)";
+        String sr = analysisRunId == null ? "" : " AND " + ScenarioRunSql.inRun("ar");
         String dr = analysisRunId == null ? "" : " AND ANALYSIS_RUN_ID = :ar";
         // latest valid result per TC
         List<Map<String, Object>> latest = store.jdbc().queryForList("SELECT EXEC_STATUS, COUNT(*) AS CNT FROM (SELECT x.EXEC_STATUS, ROW_NUMBER() OVER "
@@ -375,7 +376,7 @@ public class ResultService {
                 + "LEFT JOIN (SELECT TC_ID, EXEC_STATUS, EXEC_DATE, RESULT_ID, ROW_NUMBER() OVER (PARTITION BY TC_ID ORDER BY EXEC_DATE DESC) RN "
                 + "FROM TEST_EXEC_RESULT WHERE VALID_YN = 'Y') l ON l.TC_ID = c.TC_ID AND l.RN = 1 "
                 + "WHERE s.PROJECT_CODE = :p AND s.STATUS <> 'RETIRED' AND c.STATUS <> 'RETIRED'"
-                + (analysisRunId == null ? "" : " AND EXISTS (SELECT 1 FROM TB_USER_FLOW u WHERE u.UFLOW_ID = s.FLOW_ID AND u.BASE_RUN_ID = :ar)")
+                + (analysisRunId == null ? "" : " AND " + ScenarioRunSql.inRun("ar"))
                 + " ORDER BY s.BIZ_CODE, s.SCENARIO_NO, c.TC_NO",
                 new MapSqlParameterSource("p", project).addValue("ar", analysisRunId));
         Map<String, Map<String, Object>> scenarios = new LinkedHashMap<>();

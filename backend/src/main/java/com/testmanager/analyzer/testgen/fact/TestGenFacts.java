@@ -24,6 +24,10 @@ public class TestGenFacts {
     private List<Step> steps = new ArrayList<>();
     private List<Phase> phases = new ArrayList<>();
 
+    /** Analysis RUN / flow the facts were read from: the confirmed flow's own, else the latest one with its flow key. */
+    private Long factRunId;
+    private Long factFlowId;
+
     private Long entryMethodId;
     private String entryClassFqn;
     private String entryMethodName;
@@ -43,7 +47,7 @@ public class TestGenFacts {
     private Map<Long, String> snippets = new LinkedHashMap<>();
 
     /**
-     * Screen link of the entry endpoint (TB_FE_ENDPOINT_LINK): LINKED, DEFINED_ONLY, UNLINKED; NO_SCREEN for a system
+     * Screen link of the entry endpoint (TB_FE_ENDPOINT_LINK): LINKED, DEFINED_ONLY, SERVER_ONLY, UNLINKED; NO_SCREEN for a system
      * type without screens; null when no frontend analysis judged it.
      */
     private String screenLink;

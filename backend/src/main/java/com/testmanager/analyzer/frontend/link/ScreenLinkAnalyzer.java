@@ -30,13 +30,16 @@ import java.util.stream.Stream;
  * {@code fn_ajaxDelete()} in RestdeView.jsp), and an endpoint no screen mentions is <b>UNLINKED</b>. The entry URL
  * of a menu is LINKED. Functions defined in a JSP are visible in that JSP; functions of .js files and of included
  * JSP fragments are global. Ajax or not does not matter: {@code goAjaxSubmit('/cosy/menu/ajaxDelete.do')} behind the
- * delete button of the menu screen is LINKED.
+ * delete button of the menu screen is LINKED. An UNLINKED endpoint the server itself calls (Spring
+ * configuration URL, Java redirect or forward) is <b>SERVER_ONLY</b> ({@link #withServerCalls}).
  */
 public final class ScreenLinkAnalyzer {
 
     public static final String LINKED = "LINKED";
     public static final String DEFINED_ONLY = "DEFINED_ONLY";
     public static final String UNLINKED = "UNLINKED";
+    /** No screen mentions it, but the server calls it: a configuration URL or a Java redirect/forward. */
+    public static final String SERVER_ONLY = "SERVER_ONLY";
 
     static final Set<String> EXT = Set.of("jsp", "jspf", "js", "html", "htm", "tag", "vm", "ftl");
     private static final Set<String> SKIP_DIRS = Set.of("node_modules", ".git", ".svn", "target", "build", "dist", "classes");
@@ -108,6 +111,42 @@ public final class ScreenLinkAnalyzer {
                     wasLinked ? l.trigger() : cut(cs.get(0).trigger(), 500),
                     wasLinked && l.screenFile() != null ? l.screenFile() : cs.get(0).screenFile(),
                     List.copyOf(ev.subList(0, Math.min(MAX_EVIDENCE, ev.size())))));
+        }
+        return out;
+    }
+
+    /**
+     * UNLINKED endpoints the server itself calls (configuration URL, Java redirect or forward,
+     * {@link ServerCallScanner}) become SERVER_ONLY, with those references as evidence. A method redirecting to its
+     * own URL does not count.
+     */
+    public static List<Link> withServerCalls(List<Link> links, List<Endpoint> endpoints, List<ServerCallScanner.ServerRef> refs) {
+        UrlIndex idx = new UrlIndex(endpoints);
+        Map<Long, List<ServerCallScanner.ServerRef>> byMethod = new LinkedHashMap<>();
+        for (ServerCallScanner.ServerRef r : refs) {
+            for (Endpoint ep : idx.absolute(r.url())) {
+                if (r.fromMethodId() == null || r.fromMethodId() != ep.methodId()) {
+                    byMethod.computeIfAbsent(ep.methodId(), k -> new ArrayList<>()).add(r);
+                }
+            }
+        }
+        List<Link> out = new ArrayList<>(links.size());
+        for (Link l : links) {
+            List<ServerCallScanner.ServerRef> rs = byMethod.get(l.methodId());
+            if (!UNLINKED.equals(l.status()) || rs == null || rs.isEmpty()) {
+                out.add(l);
+                continue;
+            }
+            List<Evidence> ev = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            for (ServerCallScanner.ServerRef r : rs) {
+                if (seen.add(r.file() + ":" + r.line() + ":" + r.trigger()) && ev.size() < MAX_EVIDENCE) {
+                    ev.add(new Evidence(r.file(), r.line(), SERVER_ONLY, null, r.trigger(), null));
+                }
+            }
+            out.add(new Link(l.methodId(), l.urlPath(), SERVER_ONLY, l.linkedRefs(), l.definedRefs(),
+                    cut("서버 호출: " + rs.get(0).trigger() + (seen.size() > 1 ? " 외 " + (seen.size() - 1) + "곳" : ""), 500),
+                    null, List.copyOf(ev)));
         }
         return out;
     }
@@ -720,6 +759,72 @@ public final class ScreenLinkAnalyzer {
     static String ext(String name) {
         int i = name.lastIndexOf('.');
         return i < 0 ? "" : name.substring(i + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /** Screen source files read for the unused guess: the scanned kinds plus TypeScript, JSX and Vue. */
+    static final Set<String> UNUSED_EXT = Set.of("jsp", "jspf", "js", "html", "htm", "tag", "vm", "ftl", "ts", "tsx", "jsx", "vue", "mjs");
+    private static final Pattern WORD = Pattern.compile("[A-Za-z0-9_.\\-]+");
+
+    /**
+     * Unused guess of the UNLINKED endpoints: methodId → reason, when the last fixed word of every URL of the endpoint
+     * (page-unit in /api/v1/auth/page-unit, holidays before {id}) occurs in no screen source under root. A word the
+     * sources have anywhere (list, detail, export) keeps it unguessed, so the guess errs on the side of "used".
+     */
+    public static Map<Long, String> unusedHints(Path root, List<Link> links) throws IOException {
+        Map<Long, String> out = new LinkedHashMap<>();
+        if (root == null || links.stream().noneMatch(l -> UNLINKED.equals(l.status()))) {
+            return out;
+        }
+        Set<String> words = new HashSet<>();
+        StringBuilder all = new StringBuilder();
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.filter(p -> Files.isRegularFile(p) && UNUSED_EXT.contains(ext(p.getFileName().toString())) && !skipped(root, p)).toList()) {
+                String s = read(p);
+                if (s == null) {
+                    continue;
+                }
+                Matcher m = WORD.matcher(s);
+                while (m.find()) {
+                    words.add(m.group());
+                }
+                all.append(s).append('\n');
+            }
+        }
+        String text = all.toString();
+        for (Link l : links) {
+            if (!UNLINKED.equals(l.status()) || l.urlPath() == null) {
+                continue;
+            }
+            List<String> missing = new ArrayList<>();
+            boolean used = false;
+            for (String u : l.urlPath().split(",")) {
+                String w = lastFixedWord(u);
+                if (w == null || words.contains(w) || text.contains(w)) {
+                    used = true; // no fixed word to judge by, or the word is in the sources
+                    break;
+                }
+                missing.add("'" + w + "'");
+            }
+            if (!used && !missing.isEmpty()) {
+                out.put(l.methodId(), "화면 소스 어디에도 " + String.join(", ", missing) + " 없음 (URL의 마지막 고정 단어 기준)");
+            }
+        }
+        return out;
+    }
+
+    /** Last path segment of a URL that is neither a variable nor a wildcard ("/x/{id}/files" → files), or null. */
+    static String lastFixedWord(String url) {
+        String p = url.strip();
+        int q = p.indexOf('?');
+        p = q >= 0 ? p.substring(0, q) : p;
+        String[] segs = p.split("/");
+        for (int i = segs.length - 1; i >= 0; i--) {
+            String s = segs[i].strip();
+            if (!s.isEmpty() && !s.contains("{") && !s.contains("*")) {
+                return s;
+            }
+        }
+        return null;
     }
 
     private static boolean skipped(Path root, Path p) {

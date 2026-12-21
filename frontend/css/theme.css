@@ -235,6 +235,15 @@ dialog.uf-dialog > h3:first-child, dialog.uf-dialog > form > h3:first-child {
   font-size: 18px; font-weight: 700; color: #000; border-bottom: 1px solid #EAEFF4; background: #fff; }
 dialog.uf-dialog .actions { margin-top: 18px; padding-top: 14px; border-top: 1px solid #EAEFF4; }
 dialog.uf-dialog .list { border-color: var(--line); }
+/* every Tg.dialog can be resized by the grip in its lower right corner: title and buttons stay, the body scrolls */
+dialog.uf-dialog.tg-dlg[open] { display: flex; flex-direction: column; max-height: 96vh; overflow: hidden; }
+dialog.uf-dialog.tg-dlg[open] > h3, dialog.uf-dialog.tg-dlg[open] > .actions { flex: none; }
+dialog.uf-dialog.tg-dlg > h3 { cursor: move; user-select: none; touch-action: none; }
+dialog.uf-dialog.tg-dlg[open] > .tg-dlg-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+dialog.uf-dialog.tg-resized { min-width: 320px; max-width: 98vw; max-height: 98vh; margin: 0; }
+dialog.uf-dialog.tg-resized .wb-row-edit td input, dialog.uf-dialog.tg-resized .wb-row-edit td textarea { width: 100%; box-sizing: border-box; }
+dialog.uf-dialog .tg-dlg-grip { position: absolute; right: 2px; bottom: 2px; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 0 50%, #9ca3af 50% 58%, transparent 58% 70%, #9ca3af 70% 78%, transparent 78%); }
 
 /* banners */
 .uf-banner.info { background: var(--primary-soft); border-color: var(--line); }

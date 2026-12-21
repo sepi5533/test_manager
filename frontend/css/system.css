@@ -38,6 +38,7 @@ table.sy-grid th { background: #F8F8F8; color: var(--muted); font-weight: 600; }
 table.sy-grid td.path { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; word-break: break-all; }
 table.sy-grid td.acts { white-space: nowrap; }
 table.sy-grid tr.off td { color: #9ca3af; }
+table.sy-grid tr.sy-menu-top td { font-weight: 600; background: #f3f6fb; }
 table.sy-grid input[type=text] { font: inherit; font-size: 0.84rem; width: 100%; padding: 0.15rem 0.3rem; border: 1px solid var(--border); border-radius: 3px; }
 .sy-dlg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem 0.9rem; }
 .sy-dlg .full { grid-column: 1 / -1; }
@@ -67,3 +68,8 @@ table.sy-grid td.nw, table.sy-grid th { white-space: nowrap; }
 .sy-help { background: #F8F8F8; border-left: 3px solid var(--border); padding: 0.4rem 0.6rem; }
 .sy-req-scope { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.9rem 0.8rem; margin: 0.8rem 0; }
 .sy-req-scope h3 { display: flex; gap: 0.5rem; align-items: center; }
+table.sy-grid tr.sy-menu-fold { cursor: pointer; }
+table.sy-grid tr.sy-menu-fold:hover td { background: #e8eef8; }
+.sy-fold-icon { display: inline-block; width: 1.1rem; color: #4b5563; }
+.sy-fold-bar { display: flex; gap: 0.4rem; align-items: center; margin: 0.4rem 0; }
+table.sy-grid td.sy-menu-name { white-space: nowrap; }

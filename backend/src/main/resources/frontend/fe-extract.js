@@ -216,6 +216,13 @@ function declOf(id) {
   const d = (sym.declarations || [])[0];
   return d || null;
 }
+/** Every declaration of an identifier's symbol (a property of each value of a union type has one each). */
+function declsOf(id) {
+  let sym = checker.getSymbolAtLocation(id);
+  if (!sym) return [];
+  if (sym.flags & ts.SymbolFlags.Alias) { try { sym = checker.getAliasedSymbol(sym); } catch (e) { /* ignore */ } }
+  return sym.declarations || [];
+}
 function functionBody(decl) {
   if (!decl) return null;
   if (ts.isFunctionDeclaration(decl) || ts.isMethodDeclaration(decl)) return decl;
@@ -228,11 +235,14 @@ function functionBody(decl) {
   if (ts.isArrowFunction(decl) || ts.isFunctionExpression(decl)) return decl;
   return null;
 }
+let projectFiles = null;
 function componentFile(id, fromFile) {
   const d = declOf(id);
-  if (!d) return null;
+  // a parameter or destructured loop value (({ Page }) => <Page />) is not a component of the file it is declared in
+  if (!d || ts.isParameter(d) || ts.isBindingElement(d)) return null;
   const f = path.resolve(d.getSourceFile().fileName);
-  if (f.includes(`${path.sep}node_modules${path.sep}`) || !files.map((x) => path.resolve(x)).includes(f)) {
+  if (!projectFiles) projectFiles = new Set(files.map((x) => path.resolve(x)));
+  if (f.includes(`${path.sep}node_modules${path.sep}`) || !projectFiles.has(f)) {
     // lazy(() => import('./X'))
     if (ts.isVariableDeclaration(d) && d.initializer && ts.isCallExpression(d.initializer)) {
       const m = d.initializer.getText().match(/import\(\s*['"]([^'"]+)['"]\s*\)/);
@@ -245,6 +255,98 @@ function componentFile(id, fromFile) {
     if (m) return resolveModule(fromFile, m[1]);
   }
   return f;
+}
+
+// ------------------------------------------------------------------ props callbacks
+// <LegacyBusinessFrame onLogout={onLogout}> and, inside the frame, `const { onLogout } = props; onLogout()`: the
+// call is followed into the function the parent passes. JSX usages are indexed once, by tag name.
+let jsxIndex = null;
+// files of the screen being processed (its page and the components reached so far): a prop is resolved by the
+// parents among them, so a shared FilterBar's onSubmit is the one this screen passes, not every screen's
+let screenFiles = null;
+function jsxUsages(name) {
+  if (!jsxIndex) {
+    jsxIndex = new Map();
+    for (const f of files) {
+      const sf = sourceOf(f);
+      if (!sf) continue;
+      const v = (n) => {
+        if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && ts.isIdentifier(n.tagName)) {
+          if (!jsxIndex.has(n.tagName.text)) jsxIndex.set(n.tagName.text, []);
+          jsxIndex.get(n.tagName.text).push({ open: n, file: f, abs: path.resolve(f) });
+        }
+        ts.forEachChild(n, v);
+      };
+      v(sf);
+    }
+  }
+  return jsxIndex.get(name) || [];
+}
+/** Component file of a JSX usage, cached on the usage. */
+function usageFile(u) {
+  if (u.comp === undefined) u.comp = componentFile(u.open.tagName, u.file);
+  return u.comp;
+}
+/** Component and prop a parameter declaration stands for: ({ onLogout }) or (props) with props.onLogout. */
+function propOf(d, accessName) {
+  let prop = accessName || null;
+  let param = d;
+  if (d && ts.isBindingElement(d)) {
+    prop = d.propertyName ? propName(d.propertyName) : d.name.getText();
+    param = d.parent && d.parent.parent; // ObjectBindingPattern -> Parameter
+  }
+  if (!prop || !param || !ts.isParameter(param)) return null;
+  const fn = param.parent;
+  if (!fn || fn.parameters[0] !== param) return null;
+  let name = null;
+  if (ts.isFunctionDeclaration(fn) && fn.name) name = fn.name.text;
+  else if ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.parent && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) name = fn.parent.name.text;
+  if (!name || !/^[A-Z]/.test(name)) return null;
+  return { file: path.resolve(fn.getSourceFile().fileName), name, prop };
+}
+/**
+ * Functions the parents pass for a prop (at most 5 usages): an inline arrow, a named function, or again a prop of
+ * the parent (prop drilling, `depth` bounded).
+ */
+function propCallbacks(info, depth) {
+  const out = [];
+  if (!info || depth > 3) return out;
+  const same = (u) => usageFile(u) === info.file;
+  const usages = jsxUsages(info.name);
+  const own = screenFiles ? usages.filter((u) => screenFiles.has(u.abs) && same(u)) : [];
+  // the parents within this screen; else the only parent in the app (a frame rendered once by App)
+  let parents = own;
+  if (!own.length) {
+    const all = [];
+    for (const u of usages) if (same(u) && all.push(u) > 1) break;
+    parents = all.length === 1 ? all : [];
+  }
+  for (const u of parents) {
+    if (out.length >= 5) break;
+    const a = u.open.attributes.properties.find((x) => ts.isJsxAttribute(x) && x.name.getText() === info.prop);
+    const e = a && a.initializer && ts.isJsxExpression(a.initializer) ? a.initializer.expression : null;
+    if (!e) continue;
+    out.push(...callableBodies(e, depth + 1));
+  }
+  return out;
+}
+/** Function bodies an expression in call position stands for: a function, a named function, or a prop callback. */
+function callableBodies(e, depth) {
+  depth = depth || 0;
+  if (!e) return [];
+  if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return [e];
+  const id = ts.isIdentifier(e) ? e : ts.isPropertyAccessExpression(e) ? e.name : null;
+  if (!id) return [];
+  const d = declOf(id);
+  const body = functionBody(d);
+  if (body) return [body];
+  if (ts.isIdentifier(e)) return propCallbacks(propOf(d), depth);
+  // props.onLogout(): the object is the component's first parameter
+  if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression)) {
+    const pd = declOf(e.expression);
+    return pd && ts.isParameter(pd) ? propCallbacks(propOf(pd, e.name.text), depth) : [];
+  }
+  return [];
 }
 
 // ------------------------------------------------------------------ value evaluation
@@ -271,23 +373,118 @@ function evalStr(n, bind, depth) {
     const b = evalStr(n.whenFalse, bind, depth + 1);
     if (a === b) return a;
     const plain = (x) => !x.includes('{') && !x.includes('|') && !x.includes('}');
-    return plain(a) && plain(b) ? '{' + a + '|' + b + '}' : ANY;
+    if (plain(a) && plain(b)) return '{' + a + '|' + b + '}';
+    // queue === 'request' ? api : api + '/stages/' + queue: the start both share, then unknown
+    let pre = '';
+    while (pre.length < a.length && pre.length < b.length && a[pre.length] === b[pre.length]) pre += a[pre.length];
+    pre = pre.replace(/\{[^}]*$/, ''); // never cut inside a {...}
+    return pre.length > 1 && pre.startsWith('/') ? pre + ANY : ANY;
   }
   if (ts.isPropertyAccessExpression(n)) {
     const t = n.getText();
     const m = t.match(/^import\.meta\.env\.(\w+)$/) || t.match(/^process\.env\.(\w+)$/);
     if (m) return env[m[1]] !== undefined ? env[m[1]] : ANY;
-    const d = declOf(n.name);
-    if (d && ts.isPropertyAssignment(d)) return evalStr(d.initializer, null, depth + 1);
-    return ANY;
+    // area.path where area = occurrenceAreas[kind]: the property is declared once per value of the object
+    // ({ company: { path: '/x/company' }, other: { path: '/x/other' } }), so every declaration counts, not the first
+    const ds = declsOf(n.name).filter((d) => ts.isPropertyAssignment(d));
+    if (!ds.length) return ANY;
+    const vals = [...new Set(ds.map((d) => evalStr(d.initializer, null, depth + 1)))];
+    if (vals.length === 1) return vals[0];
+    const plain = (x) => !x.includes('{') && !x.includes('|') && !x.includes('}');
+    return vals.length <= MAX_ALTS && vals.every(plain) ? '{' + vals.join('|') + '}' : ANY;
+  }
+  if (ts.isElementAccessExpression(n)) {
+    // paths[scope] with scope known (a loop over ['records', 'status']): the property of a const object literal
+    const key = evalStr(n.argumentExpression, bind, depth + 1);
+    const obj = constObject(n.expression);
+    if (obj && key.includes(ANY)) {
+      // paths[scope] with scope unknown: any of the object's string values, as an alternation
+      const vals = [...new Set(obj.properties.filter((p) => ts.isPropertyAssignment(p)).map((p) => evalStr(p.initializer, null, depth + 1)))];
+      const plain = (x) => !x.includes('{') && !x.includes('|') && !x.includes('}');
+      return vals.length === 1 ? vals[0] : vals.length > 1 && vals.length <= MAX_ALTS && vals.every(plain) ? '{' + vals.join('|') + '}' : ANY;
+    }
+    const v = obj ? objProp(obj, key) : null;
+    return v ? evalStr(v, null, depth + 1) : ANY;
+  }
+  if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+    // path helpers: regulationPath(scope) -> `/company-regulations/${scope}`, detailPath(id) -> root + '/' + id. The
+    // returned expression with the parameters bound to the evaluated arguments: an expression arrow, or a body of
+    // const declarations and one return (their consts are read through declOf with the same bindings)
+    const fn = functionBody(declOf(n.expression));
+    let ret = null;
+    let rets = null;
+    if (fn && fn.body && !ts.isBlock(fn.body)) ret = fn.body;
+    else if (fn && fn.body) {
+      const st = fn.body.statements;
+      const last = st[st.length - 1];
+      const plain = st.slice(0, -1).every((x) => ts.isVariableStatement(x) && (x.declarationList.flags & ts.NodeFlags.Const));
+      if (last && ts.isReturnStatement(last) && last.expression && plain) ret = last.expression;
+      else rets = returnsOf(fn.body);
+    }
+    if (!ret && !(rets && rets.length)) return ANY;
+    const b = {};
+    fn.parameters.forEach((p, i) => { if (ts.isIdentifier(p.name)) b[p.name.text] = i < n.arguments.length ? evalStr(n.arguments[i], bind, depth + 1) : ANY; });
+    if (ret) return evalStr(ret, b, depth + 1);
+    // several returns (withMenuId: `return path` / `return `${path}${sep}${query}``): the same value, else the
+    // common start of them all when one return is that start itself (a suffix added only sometimes) + {*}
+    const vals = [...new Set(rets.map((r) => evalStr(r, b, depth + 1)))];
+    if (vals.length === 1) return vals[0];
+    let pre = vals[0];
+    for (const v of vals) while (!v.startsWith(pre)) pre = pre.slice(0, -1);
+    return pre && vals.includes(pre) ? (pre.endsWith(ANY) ? pre : pre + ANY) : ANY;
   }
   if (ts.isIdentifier(n)) {
     if (bind && Object.prototype.hasOwnProperty.call(bind, n.text)) return bind[n.text];
     const d = declOf(n);
-    if (d && ts.isVariableDeclaration(d) && d.initializer && (d.parent.flags & ts.NodeFlags.Const)) return evalStr(d.initializer, null, depth + 1);
+    // a local const may use a bound loop variable (const path = paths[scope]): keep the bindings
+    if (d && ts.isVariableDeclaration(d) && d.initializer && (d.parent.flags & ts.NodeFlags.Const)) return evalStr(d.initializer, bind, depth + 1);
     return ANY;
   }
   return ANY;
+}
+
+/** Return expressions of a function body, not those of nested functions; null when one returns nothing. */
+function returnsOf(body) {
+  const out = [];
+  let bare = false;
+  const v = (x) => {
+    if (ts.isFunctionLike(x) || ts.isClassLike(x)) return;
+    if (ts.isReturnStatement(x)) { if (x.expression) out.push(x.expression); else bare = true; }
+    ts.forEachChild(x, v);
+  };
+  ts.forEachChild(body, v);
+  return bare ? null : out;
+}
+
+/** Object literal a const identifier is declared with (`export const paths = { ... } as const`), else null. */
+function constObject(n) {
+  if (!n || !ts.isIdentifier(n)) return null;
+  const d = declOf(n);
+  let i = d && ts.isVariableDeclaration(d) && (d.parent.flags & ts.NodeFlags.Const) ? d.initializer : null;
+  while (i && (ts.isAsExpression(i) || ts.isParenthesizedExpression(i) || ts.isSatisfiesExpression?.(i))) i = i.expression;
+  return i && ts.isObjectLiteralExpression(i) ? i : null;
+}
+
+/**
+ * String values of an array literal (`['new', 'edit'] as const`), of `Object.keys(constObject)` or of a const holding
+ * either; null when any element is not a plain string.
+ */
+function stringArray(n, depth) {
+  depth = depth || 0;
+  while (n && (ts.isAsExpression(n) || ts.isParenthesizedExpression(n))) n = n.expression;
+  if (!n || depth > 5) return null;
+  if (ts.isIdentifier(n)) {
+    const d = declOf(n);
+    return d && ts.isVariableDeclaration(d) && (d.parent.flags & ts.NodeFlags.Const) ? stringArray(d.initializer, depth + 1) : null;
+  }
+  if (ts.isCallExpression(n) && n.expression.getText() === 'Object.keys' && n.arguments.length === 1) {
+    const obj = constObject(n.arguments[0]);
+    const keys = obj ? obj.properties.map((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) ? propName(p.name) : null)) : null;
+    return keys && keys.length && keys.every((k) => k !== null) ? keys : null;
+  }
+  if (!ts.isArrayLiteralExpression(n) || !n.elements.length) return null;
+  const out = n.elements.map((e) => (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) ? e.text : null));
+  return out.every((x) => x !== null) ? out : null;
 }
 
 /** axios instances: identifier declared as axios.create({ baseURL }) (any module). */
@@ -340,38 +537,47 @@ const HTTP = { get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DE
  */
 function callsFrom(fn, bind, chain, depth, seen) {
   const found = [];
+  // seen holds the functions on the current path only (recursion guard): a function called twice from one handler
+  // (request(dup-check) then request(create)) is followed each time with its own arguments
   if (!fn || depth > MAX_DEPTH || seen.has(fn)) return found;
   seen.add(fn);
-  const visit = (n) => {
-    if (n !== fn && (ts.isFunctionDeclaration(n))) return; // nested declarations are reached by calls
-    if (ts.isCallExpression(n)) {
-      const c = asApiCall(n, bind);
-      if (c) found.push({ call: c, chain });
-      else {
-        // follow user functions: foo(), api.saveX(), mutation.mutate()
-        let target = n.expression;
-        let name = target.getText();
-        if (ts.isPropertyAccessExpression(target) && /^(mutate|mutateAsync)$/.test(target.name.text)) {
-          const m = mutationFnOf(target.expression);
-          if (m) found.push(...callsFrom(m, null, chain.concat(name), depth + 1, seen));
-        } else {
-          const id = ts.isPropertyAccessExpression(target) ? target.name : ts.isIdentifier(target) ? target : null;
-          const decl = id ? declOf(id) : null;
-          const body = functionBody(decl);
-          if (body && !body.getSourceFile().fileName.includes('node_modules')) {
-            const b = {};
-            (body.parameters || []).forEach((p, i) => { if (ts.isIdentifier(p.name) && n.arguments[i]) b[p.name.text] = evalStr(n.arguments[i], bind); });
-            const sub = callsFrom(body, b, chain.concat(name), depth + 1, seen);
-            const wrapper = body.getSourceFile() !== fn.getSourceFile() ? name : null;
-            sub.forEach((s) => { if (wrapper && !s.call.wrapper) { s.call.wrapper = wrapper; s.call.callType = s.call.callType === 'AXIOS' || s.call.callType === 'FETCH' ? 'WRAPPER' : s.call.callType; if (!s.call.params.length) s.call.params = n.arguments.length ? paramsOf(n.arguments[n.arguments.length - 1], bind) : []; } });
-            found.push(...sub);
+  try {
+    const visit = (n) => {
+      if (n !== fn && (ts.isFunctionDeclaration(n))) return; // nested declarations are reached by calls
+      if (ts.isCallExpression(n)) {
+        const c = asApiCall(n, bind);
+        if (c) found.push({ call: c, chain });
+        else {
+          // follow user functions: foo(), api.saveX(), mutation.mutate()
+          let target = n.expression;
+          let name = target.getText();
+          if (ts.isPropertyAccessExpression(target) && /^(mutate|mutateAsync)$/.test(target.name.text)) {
+            const m = mutationFnOf(target.expression);
+            if (m) found.push(...callsFrom(m, null, chain.concat(name), depth + 1, seen));
+          } else {
+            const id = ts.isPropertyAccessExpression(target) ? target.name : ts.isIdentifier(target) ? target : null;
+            const decl = id ? declOf(id) : null;
+            const body = functionBody(decl);
+            if (body && !body.getSourceFile().fileName.includes('node_modules')) {
+              const b = {};
+              (body.parameters || []).forEach((p, i) => { if (ts.isIdentifier(p.name) && n.arguments[i]) b[p.name.text] = evalStr(n.arguments[i], bind); });
+              const sub = callsFrom(body, b, chain.concat(name), depth + 1, seen);
+              const wrapper = body.getSourceFile() !== fn.getSourceFile() ? name : null;
+              sub.forEach((s) => { if (wrapper && !s.call.wrapper) { s.call.wrapper = wrapper; s.call.callType = s.call.callType === 'AXIOS' || s.call.callType === 'FETCH' ? 'WRAPPER' : s.call.callType; if (!s.call.params.length) s.call.params = n.arguments.length ? paramsOf(n.arguments[n.arguments.length - 1], bind) : []; } });
+              found.push(...sub);
+            } else if (!body && decl && (ts.isBindingElement(decl) || ts.isParameter(decl) || ts.isPropertyAccessExpression(target))) {
+              // onLogout() / props.onLogout(): the functions the parents pass for that prop
+              for (const cb of callableBodies(target)) found.push(...callsFrom(cb, null, chain.concat(name), depth + 1, seen));
+            }
           }
         }
       }
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(fn.body || fn);
+      ts.forEachChild(n, visit);
+    };
+    visit(fn.body || fn);
+  } finally {
+    seen.delete(fn);
+  }
   return found;
 }
 function asApiCall(n, bind) {
@@ -443,7 +649,34 @@ function jsxTagOf(n) {
   if (ts.isParenthesizedExpression(n)) return jsxTagOf(n.expression);
   if (ts.isJsxElement(n)) return n.openingElement.tagName;
   if (ts.isJsxSelfClosingElement(n)) return n.tagName;
+  // element={user ? <Page /> : <Navigate to="/login" />} / {user && <Page />}: the page, not the redirect
+  if (ts.isConditionalExpression(n)) {
+    const a = jsxTagOf(n.whenTrue);
+    const b = jsxTagOf(n.whenFalse);
+    const redirect = (t) => t && /^(Navigate|Redirect)$/.test(t.getText());
+    return a && !redirect(a) ? a : b && !redirect(b) ? b : null;
+  }
+  if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return jsxTagOf(n.right);
   return null;
+}
+/**
+ * Route path of a `path` value: a literal, or a constant expression (path={paths.reports},
+ * path={`${paths.reports}/${mode}`} inside a loop over ['new', 'edit']). Null when it cannot be evaluated.
+ */
+function routePathOf(n, bind) {
+  if (!n) return null;
+  if (ts.isJsxExpression(n)) n = n.expression;
+  if (!n) return null;
+  const v = evalStr(n, bind);
+  return v.includes(ANY) || /[{}|]/.test(v) ? null : v;
+}
+/** `['a', 'b'].map((x) => ...)` / `.flatMap`: the callback body once per value with x bound; null when not such a loop. */
+function stringLoop(n) {
+  if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression) || !/^(map|flatMap|forEach)$/.test(n.expression.name.text)) return null;
+  const values = stringArray(n.expression.expression);
+  const fn = n.arguments[0];
+  if (!values || !fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.parameters.length || !ts.isIdentifier(fn.parameters[0].name)) return null;
+  return { values, param: fn.parameters[0].name.text, body: fn.body };
 }
 function routeObjects(arr, parentRoute, parentFile, fromFile) {
   if (!arr || !ts.isArrayLiteralExpression(arr)) return;
@@ -451,7 +684,7 @@ function routeObjects(arr, parentRoute, parentFile, fromFile) {
     if (!ts.isObjectLiteralExpression(el)) continue;
     const p = objProp(el, 'path');
     const isIndex = objProp(el, 'index');
-    const route = joinRoute(parentRoute, p && (ts.isStringLiteral(p) || ts.isNoSubstitutionTemplateLiteral(p)) ? p.text : isIndex ? '' : '');
+    const route = joinRoute(parentRoute, (p && routePathOf(p)) || '');
     let file = null;
     const element = objProp(el, 'element');
     const comp = objProp(el, 'Component');
@@ -471,31 +704,45 @@ function routeObjects(arr, parentRoute, parentFile, fromFile) {
     routeObjects(children, route, file || parentFile, fromFile);
   }
 }
-function routeJsx(node, parentRoute, parentFile, fromFile) {
-  const visitKids = (kids) => kids.forEach((k) => routeJsx(k, parentRoute, parentFile, fromFile));
+function routeJsx(node, parentRoute, parentFile, fromFile, bind) {
+  const visitKids = (kids) => kids.forEach((k) => routeJsx(k, parentRoute, parentFile, fromFile, bind));
+  const loop = stringLoop(node);
+  if (loop) {
+    // [...].map((mode) => <Route path={`${paths.reports}/${mode}`} .../>): one route per value
+    for (const v of loop.values) routeJsx(loop.body, parentRoute, parentFile, fromFile, Object.assign({}, bind, { [loop.param]: v }));
+    return;
+  }
   if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
     const open = ts.isJsxElement(node) ? node.openingElement : node;
     const tag = open.tagName.getText();
     if (tag === 'Route') {
       const attr = (k) => open.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === k);
       const pa = attr('path');
-      const route = joinRoute(parentRoute, pa && pa.initializer && ts.isStringLiteral(pa.initializer) ? pa.initializer.text : '');
+      const raw = pa ? routePathOf(pa.initializer, bind) : '';
+      // a path the extractor cannot evaluate gives no route (never the parent's or "/")
+      const route = raw === null ? null : joinRoute(parentRoute, raw);
       const ea = attr('element') || attr('component') || attr('Component');
       let file = null;
       if (ea && ea.initializer && ts.isJsxExpression(ea.initializer)) {
-        const t = jsxTagOf(ea.initializer.expression);
+        let t = jsxTagOf(ea.initializer.expression);
+        // element={page} where `const page = principal ? <Requests /> : <Navigate .../>`: the JSX the local const holds
+        if (!t && ea.initializer.expression && ts.isIdentifier(ea.initializer.expression)) {
+          const d = declOf(ea.initializer.expression);
+          if (d && ts.isVariableDeclaration(d) && d.initializer && d.getSourceFile() === node.getSourceFile()) t = jsxTagOf(d.initializer);
+        }
         if (t && ts.isIdentifier(t)) file = componentFile(t, fromFile);
-        else if (ea.initializer.expression && ts.isIdentifier(ea.initializer.expression)) file = componentFile(ea.initializer.expression, fromFile);
+        // element={Page} / component={Page}; a lower-case local (const page = ...) is never a component of its own
+        else if (ea.initializer.expression && ts.isIdentifier(ea.initializer.expression) && /^[A-Z]/.test(ea.initializer.expression.text)) file = componentFile(ea.initializer.expression, fromFile);
       }
       const s = file && (pa || attr('index')) ? addScreen(file, route) : null;
       if (s && parentFile) emit({ t: 'rel', from: rel(parentFile), to: s.file, relType: 'CHILD_ROUTE', line: lineOf(node) });
-      if (ts.isJsxElement(node)) node.children.forEach((k) => routeJsx(k, route, file || parentFile, fromFile));
+      if (ts.isJsxElement(node)) node.children.forEach((k) => routeJsx(k, route || parentRoute, file || parentFile, fromFile, bind));
       return;
     }
     if (ts.isJsxElement(node)) visitKids(node.children);
     return;
   }
-  ts.forEachChild(node, (k) => routeJsx(k, parentRoute, parentFile, fromFile));
+  ts.forEachChild(node, (k) => routeJsx(k, parentRoute, parentFile, fromFile, bind));
 }
 for (const f of files) {
   const sf = sourceOf(f);
@@ -506,7 +753,17 @@ for (const f of files) {
       if (ts.isIdentifier(arr)) { const d = declOf(arr); arr = d && ts.isVariableDeclaration(d) ? d.initializer : null; }
       routeObjects(arr, '', null, f);
     }
+    // <LegacyBusinessFrame>{routes}</LegacyBusinessFrame> / <AppLayout><Routes>...</Routes></AppLayout>: a frame around
+    // every page (header, menu, logout button) becomes a LAYOUT screen of its own
+    if (ts.isJsxElement(n) && ts.isIdentifier(n.openingElement.tagName) && /^[A-Z]/.test(n.openingElement.tagName.text)
+        && !/^(Routes|Route|Suspense|Fragment|StrictMode|BrowserRouter|HashRouter|MemoryRouter|RouterProvider)$/.test(n.openingElement.tagName.text)
+        && n.children.some((k) => holdsRoutes(k, 0))) {
+      const lf = componentFile(n.openingElement.tagName, f);
+      if (lf && lf !== path.resolve(f)) addScreen(lf, null, 'LAYOUT', n.openingElement.tagName.text);
+    }
     if ((ts.isJsxElement(n)) && n.openingElement.tagName.getText() === 'Routes') { routeJsx(n, '', null, f); return; }
+    // [...].map((mode) => <Route .../>) outside <Routes>: evaluated once per value with the loop variable bound
+    if (stringLoop(n)) { routeJsx(n, '', null, f); return; }
     // <Route> built outside <Routes>, e.g. a feature routes.tsx returning [<Route .../>, ...] that the app mounts at run time
     if ((ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n)) && (ts.isJsxElement(n) ? n.openingElement : n).tagName.getText() === 'Route') { routeJsx(n, '', null, f); return; }
     ts.forEachChild(n, visit);
@@ -545,6 +802,27 @@ for (const f of files) {
 
 // ------------------------------------------------------------------ components, elements, events, calls
 const MODAL_NAME = /(Modal|Dialog|Popup|Pop)$/;
+
+/** Whether a JSX child is or holds <Routes>: directly, wrapped, or a const it names (`const routes = (<Routes>...)`). */
+function holdsRoutes(n, depth) {
+  if (!n || depth > 3) return false;
+  if (ts.isJsxExpression(n)) {
+    const e = n.expression;
+    if (e && ts.isIdentifier(e)) {
+      const d = declOf(e);
+      return !!(d && ts.isVariableDeclaration(d) && d.initializer && holdsRoutes(d.initializer, depth + 1));
+    }
+    return holdsRoutes(e, depth + 1);
+  }
+  let found = false;
+  const v = (k) => {
+    if (found) return;
+    if ((ts.isJsxElement(k) || ts.isJsxSelfClosingElement(k)) && (ts.isJsxElement(k) ? k.openingElement : k).tagName.getText() === 'Routes') { found = true; return; }
+    ts.forEachChild(k, v);
+  };
+  v(n);
+  return found;
+}
 let eventSeq = 0;
 function attrOf(open, name) {
   const a = open.attributes.properties.find((x) => ts.isJsxAttribute(x) && x.name.getText() === name);
@@ -593,6 +871,10 @@ function elementType(tag, open) {
   return UI[tag] || UI[base] || null;
 }
 
+const REACT_HOOKS = new Set(['useState', 'useReducer', 'useRef', 'useMemo', 'useCallback', 'useContext', 'useEffect',
+  'useLayoutEffect', 'useInsertionEffect', 'useImperativeHandle', 'useTransition', 'useDeferredValue', 'useId', 'useSyncExternalStore',
+  'useQuery', 'useSuspenseQuery', 'useQueries', 'useMutation', 'useForm', 'useNavigate', 'useParams', 'useSearchParams', 'useLocation']);
+
 function processComponent(screen, file, compPath, depth, visited) {
   const abs = path.resolve(file);
   if (visited.has(abs) || depth > 6) return;
@@ -616,6 +898,37 @@ function processComponent(screen, file, compPath, depth, visited) {
         const key = `E${++eventSeq}`;
         const calls = callsFrom(fn, null, [name], 0, new Set());
         emit({ t: 'event', screen: screen.file, key, element: null, eventType: 'LOAD', bindType: 'EFFECT', handler: name, file: rel(abs), line: lineOf(n), chain: [name] });
+        calls.forEach((c) => emit(Object.assign({ t: 'call', screen: screen.file, event: key, load: true }, c.call, { chain: c.chain })));
+        calls.forEach((c) => handled.add(c.call.file + ':' + c.call.line));
+      }
+    }
+    // a project hook given callbacks it runs itself: useListPage({ load: (q, search) => request(...) }),
+    // useFetch(() => getX(id)). Its calls belong to the screen as loads; the hook decides when to run them.
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && /^use[A-Z]/.test(n.expression.text)
+        && !REACT_HOOKS.has(n.expression.text) && n.arguments.length) {
+      const hook = n.expression.text;
+      const fns = [];
+      const fnOf = (x) => {
+        if (!x) return null;
+        if (ts.isArrowFunction(x) || ts.isFunctionExpression(x)) return x;
+        if (ts.isIdentifier(x)) { const b = functionBody(declOf(x)); return b && (ts.isArrowFunction(b) || ts.isFunctionExpression(b) || ts.isFunctionDeclaration(b)) ? b : null; }
+        return null;
+      };
+      for (const arg of n.arguments) {
+        if (ts.isObjectLiteralExpression(arg)) {
+          for (const p of arg.properties) {
+            const name = p.name && p.name.getText();
+            const fn = ts.isPropertyAssignment(p) ? fnOf(p.initializer) : ts.isShorthandPropertyAssignment(p) ? fnOf(p.name)
+              : ts.isMethodDeclaration(p) ? p : null;
+            if (fn) fns.push([hook + '.' + name, fn]);
+          }
+        } else if (fnOf(arg)) fns.push([hook, fnOf(arg)]);
+      }
+      for (const [name, fn] of fns) {
+        const calls = callsFrom(fn, null, [name], 0, new Set()).filter((c) => !handled.has(c.call.file + ':' + c.call.line));
+        if (!calls.length) continue;
+        const key = `E${++eventSeq}`;
+        emit({ t: 'event', screen: screen.file, key, element: null, eventType: 'LOAD', bindType: 'HOOK', handler: name, file: rel(abs), line: lineOf(n), chain: [name] });
         calls.forEach((c) => emit(Object.assign({ t: 'call', screen: screen.file, event: key, load: true }, c.call, { chain: c.chain })));
         calls.forEach((c) => handled.add(c.call.file + ':' + c.call.line));
       }
@@ -665,6 +978,8 @@ function processComponent(screen, file, compPath, depth, visited) {
         if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) { fn = expr; handlerName = '(inline)'; }
         else if (ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr)) { handlerName = expr.getText(); fn = functionBody(declOf(ts.isIdentifier(expr) ? expr : expr.name)); }
         const key = `E${++eventSeq}`;
+        // onClick={onLogout} with onLogout a prop: the functions the parents pass for it
+        if (!fn && (ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr))) fn = callableBodies(expr)[0] || null;
         const calls = fn ? callsFrom(fn, null, [handlerName], 0, new Set()) : [];
         emit({ t: 'event', screen: screen.file, key, element: type ? elKey : null, eventType: ev, bindType: 'JSX_PROP', handler: handlerName, file: rel(abs), line: lineOf(a), chain: calls.length ? calls[0].chain : [handlerName] });
         calls.forEach((c) => { emit(Object.assign({ t: 'call', screen: screen.file, event: key, load: false }, c.call, { chain: c.chain })); handled.add(c.call.file + ':' + c.call.line); });
@@ -695,6 +1010,50 @@ function processComponent(screen, file, compPath, depth, visited) {
   }
 }
 
+// ------------------------------------------------------------------ screen files
+// The project files a screen uses, for the change impact (a changed file -> the screens to check again): the entry
+// file, the components rendered (followed above) and what those import (hooks, API modules, utilities, styles).
+const importCache = new Map();
+function importsOf(abs) {
+  if (importCache.has(abs)) return importCache.get(abs);
+  const found = [];
+  const sf = sourceOf(abs);
+  if (sf) {
+    const add = (spec) => {
+      const r = resolveModule(abs, spec);
+      if (r && !r.includes(`${path.sep}node_modules${path.sep}`) && r.startsWith(ROOT)) found.push(r);
+    };
+    const v = (n) => {
+      if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) add(n.moduleSpecifier.text);
+      else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments.length && ts.isStringLiteral(n.arguments[0])) add(n.arguments[0].text);
+      ts.forEachChild(n, v);
+    };
+    v(sf);
+  }
+  importCache.set(abs, found);
+  return found;
+}
+const MAX_SCREEN_FILES = 400;
+function emitScreenFiles(s, entry, components) {
+  const roles = new Map(); // abs -> {role, depth}
+  roles.set(entry, { role: 'ENTRY', depth: 0 });
+  for (const c of components) if (!roles.has(c)) roles.set(c, { role: 'COMPONENT', depth: 1 });
+  let frontier = [...roles.keys()];
+  for (let d = 1; frontier.length && roles.size < MAX_SCREEN_FILES; d++) {
+    const next = [];
+    for (const f of frontier) {
+      for (const i of importsOf(f)) {
+        if (roles.has(i) || (screens.has(i) && i !== entry)) continue; // another page is not part of this one
+        if (roles.size >= MAX_SCREEN_FILES) break;
+        roles.set(i, { role: 'IMPORT', depth: d });
+        next.push(i);
+      }
+    }
+    frontier = next;
+  }
+  emit({ t: 'screenFile', screen: s.file, files: [...roles.entries()].map(([f, r]) => ({ file: rel(f), role: r.role, depth: r.depth })) });
+}
+
 const done = new Set();
 let progressed = true;
 while (progressed) { // modals discovered while processing pages are processed too
@@ -703,9 +1062,47 @@ while (progressed) { // modals discovered while processing pages are processed t
     if (done.has(abs)) continue;
     done.add(abs);
     progressed = true;
-    processComponent(s, abs, [s.component], 0, new Set());
+    const visited = new Set();
+    screenFiles = visited;
+    processComponent(s, abs, [s.component], 0, visited);
+    screenFiles = null;
+    emitScreenFiles(s, path.resolve(abs), visited);
   }
 }
+// ------------------------------------------------------------------ URL strings
+// Every string the sources build that looks like a path (/api/v1/x/export?..., `${api}/download`), wherever it is
+// used: a link href, window.open, a helper returning a URL. Not a call of a screen; the screen link judgement uses
+// them only so that an endpoint some source still names is never guessed unused.
+{
+  const seen = new Set();
+  const isStr = (n) => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)
+    || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken);
+  for (const f of files) {
+    const sf = sourceOf(f);
+    if (!sf) continue;
+    const v = (n) => {
+      if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) return;
+      // exportUrl(paths.records, params): what a URL helper returns for these arguments (a call of a project function)
+      const helper = ts.isCallExpression(n) && ts.isIdentifier(n.expression) && /^[a-z]/.test(n.expression.text) && n.arguments.length > 0;
+      const top = (isStr(n) || helper) && !(n.parent && ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.PlusToken);
+      if (top) {
+        let val = null;
+        try { val = evalStr(n); } catch (e) { val = null; }
+        for (const u of expandAlts(val)) {
+          // a path with at least one fixed word: "/x", "{*}/x"; not plain text, not a lone "/" or "{*}"
+          if (typeof u !== 'string' || !/^(\/|\{\*\}\/)/.test(u) || /\s/.test(u)) continue;
+          const p = u.replace(/[?#].*$/, '');
+          if (p.replace(/\{\*\}/g, '').replace(/\//g, '').length < 3 || seen.has(p)) continue;
+          seen.add(p);
+          emit({ t: 'urlref', url: p, file: rel(f), line: lineOf(n) });
+        }
+      }
+      ts.forEachChild(n, v);
+    };
+    v(sf);
+  }
+}
+
 for (const s of screens.values()) emit(s);
 fs.closeSync(out);
 process.stdout.write(`screens=${screens.size} files=${files.length}\n`);

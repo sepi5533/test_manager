@@ -64,6 +64,27 @@ class FrontendUnitTest {
     }
 
     @Test
+    void wildcardSegmentPrefersPathVariable() {
+        HandlerMatcher hm = new HandlerMatcher(List.of(
+                handler(1, "GET", "/api/v1/docs/external"),
+                handler(2, "GET", "/api/v1/docs/external/{id}"),
+                handler(3, "GET", "/api/v1/docs/external/export"),
+                handler(4, "GET", "/api/v1/docs/external/{id}/entries"),
+                handler(5, "GET", "/api/v1/docs/external/{id}/entries/{entry}"),
+                handler(6, "GET", "/api/v1/files/**")), null);
+        // root + '/' + encodeURIComponent(id): one segment, the {id} handler over the literal export
+        HandlerMatcher.Match m = hm.match("/api/v1/docs/external/{*}", null);
+        assertThat(m.status()).isEqualTo("MATCHED");
+        assertThat(m.methodId()).isEqualTo(2L);
+        assertThat(hm.match("/api/v1/docs/external/{*}/entries", null).methodId()).isEqualTo(4L);
+        assertThat(hm.match("/api/v1/docs/external/{*}/entries/{*}", null).methodId()).isEqualTo(5L);
+        // nothing with as many segments: a {*} still spans several
+        assertThat(hm.match("/api/v1/files/{*}", null).methodId()).isEqualTo(6L);
+        // withMenuId(`${api}/external`, menu) -> "/external{*}": the query glued on is dropped first
+        assertThat(hm.match("/api/v1/docs/external{*}", null).methodId()).isEqualTo(1L);
+    }
+
+    @Test
     void menuCsvWithKoreanHeaders() {
         List<MenuFact> menus = FileMenuSource.parse("메뉴ID,업무구분,중메뉴>화면메뉴,진입URL,순서\n"
                 + "COM_010301,4.1 시스템 업무,휴일관리 > 휴일관리,/cosy/restde/list.do,1\n"

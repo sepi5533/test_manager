@@ -1797,15 +1797,60 @@
     const h = el('tr');
     ['행', '메뉴 ID', '상위', '수준', '메뉴명', '진입 URL', '순번', '유형', '사용'].forEach((x) => h.appendChild(el('th', null, x)));
     t.appendChild(h);
+    // Rows come in tree order (parent before its children), so visibility is decided in one pass.
+    const parents = new Set(r.sample.map((m) => m.parentMenuId).filter(Boolean));
+    const collapsed = new Set();
+    const rows = [];
     for (const m of r.sample) {
-      const tr = el('tr', m.use ? null : 'off');
+      const lv = Math.max(1, Number(m.menuLevel) || 1);
+      const hasKids = m.menuId != null && parents.has(m.menuId);
+      const tr = el('tr', [m.use ? '' : 'off', lv === 1 ? 'sy-menu-top' : '', hasKids ? 'sy-menu-fold' : ''].join(' ').trim() || null);
+      const toggle = el('span', 'sy-fold-icon', hasKids ? '▾' : '');
       [m.sourceRowNo, m.menuId, m.parentMenuId, m.menuLevel, m.menuName, m.entryUrl, m.sortOrder, m.menuType, m.use ? 'Y' : 'N']
-        .forEach((v, i) => tr.appendChild(el('td', i === 5 ? 'path' : null, v == null ? '' : String(v))));
+        .forEach((v, i) => {
+          const td = el('td', i === 5 ? 'path' : null, v == null ? '' : String(v));
+          if (i === 4) {
+            td.textContent = '';
+            td.className = 'sy-menu-name';
+            td.style.paddingLeft = (0.5 + (lv - 1) * 1.5) + 'rem';
+            td.append(toggle, (lv > 1 && !hasKids ? '└ ' : '') + (v == null ? '' : String(v)));
+          }
+          tr.appendChild(td);
+        });
+      if (hasKids) {
+        tr.title = '클릭하면 하위 메뉴를 접거나 펼칩니다';
+        tr.addEventListener('click', () => {
+          if (collapsed.has(m.menuId)) collapsed.delete(m.menuId); else collapsed.add(m.menuId);
+          refresh();
+        });
+      }
+      rows.push({ m, lv, tr, toggle, hasKids });
       t.appendChild(tr);
     }
+    function refresh() {
+      const hidden = new Set();
+      for (const row of rows) {
+        const p = row.m.parentMenuId;
+        const hide = p != null && (hidden.has(p) || collapsed.has(p));
+        row.tr.style.display = hide ? 'none' : '';
+        if (hide && row.m.menuId != null) hidden.add(row.m.menuId);
+        if (row.hasKids) row.toggle.textContent = collapsed.has(row.m.menuId) ? '▸' : '▾';
+      }
+    }
+    /** Shows menus down to the given level: everything deeper is folded under its parent. */
+    function showTo(level) {
+      collapsed.clear();
+      rows.forEach((row) => { if (row.hasKids && row.lv >= level) collapsed.add(row.m.menuId); });
+      refresh();
+    }
+    const bar = el('div', 'sy-fold-bar');
+    bar.append(el('span', 'muted', '보기:'),
+      button('수준 1만', 'btn-sec', () => showTo(1), 'sy-menu-fold-1'),
+      button('수준 2까지', 'btn-sec', () => showTo(2), 'sy-menu-fold-2'),
+      button('모두 펼치기', 'btn-sec', () => showTo(99), 'sy-menu-fold-all'));
     const wrap = el('div', 'wb-scroll');
     wrap.appendChild(t);
-    box.append(el('p', 'muted', '앞 ' + r.sample.length + '건'), wrap);
+    box.append(el('p', 'muted', '메뉴 ' + r.sample.length + '건 · 하위 메뉴가 있는 행(▾)을 누르면 접고 펼칩니다'), bar, wrap);
   }
 
   // ================================================================== 7 analysis rules (system_info_manager 5.3)

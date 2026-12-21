@@ -33,7 +33,7 @@ public final class StepPlanner {
     /** No screen calls the entry: the backend API is tested directly (authority, response, DB reflection). */
     public static boolean backendOnly(TestGenFacts f) {
         String l = f.getScreenLink();
-        return "DEFINED_ONLY".equals(l) || "UNLINKED".equals(l) || "NO_SCREEN".equals(l);
+        return "DEFINED_ONLY".equals(l) || "SERVER_ONLY".equals(l) || "UNLINKED".equals(l) || "NO_SCREEN".equals(l);
     }
 
     /**

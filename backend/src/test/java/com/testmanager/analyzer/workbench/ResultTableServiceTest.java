@@ -29,6 +29,18 @@ class ResultTableServiceTest {
     }
 
     @Test
+    void changeListIsShownPerDomainFromOneTable() {
+        ResultTableService.TableInfo be = ResultTableService.info("tb_chg_item@backend");
+        assertThat(be.table()).isEqualTo("TB_CHG_ITEM");
+        assertThat(be.group()).isEqualTo("BACKEND");
+        assertThat(be.fixed()).isEqualTo(" AND x.DOMAIN = 'BACKEND'");
+        assertThat(be.section()).isEqualTo(ResultTableService.IMPACT_SECTION);
+        assertThat(ResultTableService.info("TB_CHG_ITEM@FRONTEND").group()).isEqualTo("FRONTEND");
+        assertThat(ResultTableService.info("TB_SRC_METHOD").fixed()).isEmpty();
+        assertThatThrownBy(() -> ResultTableService.info("TB_CHG_ITEM")).isInstanceOf(AnalyzerException.class);
+    }
+
+    @Test
     void searchUsesDictionaryColumnsAndBindsTheText() {
         ResultTableService.Query all = ResultTableService.where(COLS, null, "list_%.do");
         assertThat(all.sql()).isEqualTo(" AND (UPPER(FILE_PATH) LIKE ? ESCAPE '\\' OR UPPER(SCREEN_TYPE) LIKE ? ESCAPE '\\')");
@@ -61,6 +73,16 @@ class ResultTableServiceTest {
         assertThat(ResultTableService.wildcardViewMatches("cobz/{*}/List", "cosy/auth/List")).isFalse();
         assertThat(ResultTableService.pathOnly("/file/fileUpload.do?x=1")).isEqualTo("/file/fileUpload.do");
         assertThat(ResultTableService.pathOnly("file/a.do")).isEqualTo("/file/a.do");
+    }
+
+    @Test
+    void spaScreensNeverOpenByFilePath() {
+        assertThat(ResultTableService.isSpaScreen("REACT", "src/features/communication-records/ReportList.tsx")).isTrue();
+        assertThat(ResultTableService.isSpaScreen("VUE", "src/views/A.vue")).isTrue();
+        assertThat(ResultTableService.isSpaScreen(null, "src/pages/List.jsx")).isTrue();
+        assertThat(ResultTableService.isSpaScreen("JSP", "cobz/faq/FaqList.jsp")).isFalse();
+        assertThat(ResultTableService.isSpaScreen("JSP_TILES", "cobz/faq/FaqList.jsp")).isFalse();
+        assertThat(ResultTableService.isSpaScreen(null, "html/index.html")).isFalse();
     }
 
     @Test

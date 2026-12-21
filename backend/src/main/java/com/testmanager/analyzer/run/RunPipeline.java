@@ -23,6 +23,9 @@ import com.testmanager.analyzer.common.Texts;
 import com.testmanager.analyzer.config.AnalyzerProperties;
 import com.testmanager.analyzer.extract.JavaFactExtractor;
 import com.testmanager.analyzer.flow.FlowBuilder;
+import com.testmanager.analyzer.impact.ChangeDetectionService;
+import com.testmanager.analyzer.impact.ImpactService;
+import com.testmanager.analyzer.impact.SourceFileHasher;
 import com.testmanager.analyzer.model.CallFact;
 import com.testmanager.analyzer.model.FlowFact;
 import com.testmanager.analyzer.model.FlowStep;
@@ -51,7 +54,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Phase-1 RUN pipeline (design 6): SOURCE_READY → PARSED → SQL_ANALYZED → (META skipped)
- * → FLOW_BUILT → [FE_SCANNED → FE_PARSED → FE_LINKED for FULL / FRONTEND RUNs] → (DIFF: later phase)
+ * → FLOW_BUILT → [FE_SCANNED → FE_PARSED → FE_LINKED for FULL / FRONTEND RUNs] → DIFFED (change detection against the base RUN)
  * → AI_DONE (step2 code analysis agent; AI-disabled mode gives rule results) → COMPLETED. A FRONTEND RUN skips the Java stages and links to its LINKED_RUN_ID. Each stage writes in its own
  * transaction after deleting what the same stage wrote before, so it can be re-run safely.
  */
@@ -69,12 +72,16 @@ public class RunPipeline {
     private final com.testmanager.analyzer.system.SystemSecretService secrets;
 
     private final org.springframework.context.ApplicationEventPublisher events;
+    private final ChangeDetectionService changes;
+    private final ImpactService impact;
 
     public RunPipeline(AnalyzerProperties props, AnalysisRunMapper runs, BatchWriter writer, FrontendStages frontend,
                        AiAnnotationStage ai, AiRunService aiRuns, RunSettings runSettings,
                        com.testmanager.analyzer.system.SystemSecretService secrets,
-                       org.springframework.context.ApplicationEventPublisher events) {
+                       org.springframework.context.ApplicationEventPublisher events, ChangeDetectionService changes, ImpactService impact) {
         this.events = events;
+        this.changes = changes;
+        this.impact = impact;
         this.runSettings = runSettings;
         this.secrets = secrets;
         this.ai = ai;
@@ -140,7 +147,9 @@ public class RunPipeline {
                 saveIssues(ctx, linkIssues);
                 progress(ctx, stage);
             }
-            ctx.getStats().put("diff", "SKIPPED (phase 2)");
+            stage = RunStage.DIFFED;
+            detectChanges(ctx);
+            progress(ctx, stage);
             if (javaStages) {
                 stage = RunStage.AI_DONE;
                 IssueCollector aiIssues = collector(stage);
@@ -168,6 +177,32 @@ public class RunPipeline {
     }
 
     // ------------------------------------------------------------------ stages
+
+    /**
+     * DIFFED (impact analysis phases 1-2): stores the file hashes of this RUN, compares it with its base RUN and propagates the
+     * changes to the verification list. A failure
+     * here is recorded (TB_CHG_RUN FAILED) but never fails the RUN.
+     */
+    private void detectChanges(RunContext ctx) {
+        long id = ctx.runId();
+        try {
+            boolean feRun = "FRONTEND".equals(ctx.getRun().getSourceKind());
+            List<SourceFileHasher.SrcFile> files = SourceFileHasher.scan(ctx.getSource().root(),
+                    ctx.settings().getSource().getExcludeDirs(), feRun);
+            changes.storeFiles(id, files);
+            ctx.getStats().put("sourceFilesHashed", files.size());
+            Map<String, Object> r = impact.analyze(id, ctx.getRun().getBaseRunId());
+            Object total = r.get("summary") instanceof Map<?, ?> m ? m.get("total") : null;
+            Object items = r.get("impact") instanceof Map<?, ?> m ? m.get("total") : null;
+            ctx.getStats().put("diff", "DONE".equals(r.get("status"))
+                    ? "기준 #" + r.get("baseRunId") + " 대비 변경 " + total + "건 · 검증 대상 " + (items == null ? 0 : items) + "건"
+                    : String.valueOf(r.get("status")));
+        } catch (Exception | StackOverflowError e) {
+            log.warn("run {} change detection failed: {}", id, e.toString());
+            changes.fail(id, rootMessage(e));
+            ctx.getStats().put("diff", "FAILED: " + Texts.cut(rootMessage(e), 200));
+        }
+    }
 
     private void acquireSource(RunContext ctx) throws IOException, InterruptedException {
         RunRecord run = ctx.getRun();

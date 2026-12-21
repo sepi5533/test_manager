@@ -16,6 +16,8 @@ public interface TestGenFactMapper {
 
     Map<String, Object> findAnalysisFlow(@Param("flowId") long flowId);
 
+    Map<String, Object> findLatestAnalysisFlow(@Param("projectCode") String projectCode, @Param("flowKeyHash") String flowKeyHash);
+
     Map<String, Object> findMethod(@Param("methodId") long methodId);
 
     List<Map<String, Object>> selectParams(@Param("methodId") long methodId);

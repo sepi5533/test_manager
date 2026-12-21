@@ -36,13 +36,28 @@ import com.testmanager.analyzer.common.ErrorCode;
 @Service
 public class ResultTableService {
 
-    public record TableInfo(String name, String group, String label) {
+    /**
+     * A table of the catalog. table: the physical table (an entry may show part of one: name TB_CHG_ITEM@BACKEND, cond
+     * x.DOMAIN = 'BACKEND'); section: sub-heading the screen puts the entry under (변경 영향도).
+     */
+    public record TableInfo(String name, String group, String label, String table, String cond, String section) {
+        public TableInfo(String name, String group, String label) {
+            this(name, group, label, name, null, null);
+        }
+
+        String fixed() {
+            return cond == null ? "" : " AND " + cond;
+        }
     }
+
+    /** Sub-heading of the change detection / impact entries (impact analysis 7.0). */
+    public static final String IMPACT_SECTION = "변경 영향도";
 
     /** Analysis result tables that carry RUN_ID, in screen order. */
     public static final List<TableInfo> CATALOG = List.of(
             new TableInfo("TB_ANALYSIS_RUN", "RUN", "분석 RUN"),
             new TableInfo("TB_ANALYSIS_ISSUE", "RUN", "분석 이슈"),
+            new TableInfo("TB_SRC_FILE", "RUN", "소스 파일 (변경 감지용 해시)"),
             new TableInfo("TB_SRC_METHOD", "BACKEND", "소스 메서드"),
             new TableInfo("TB_METHOD_PARAM", "BACKEND", "메서드 파라미터"),
             new TableInfo("TB_METHOD_CALL", "BACKEND", "메서드 호출"),
@@ -51,6 +66,7 @@ public class ResultTableService {
             new TableInfo("TB_METHOD_SQL_MAP", "BACKEND", "메서드-SQL 연결"),
             new TableInfo("TB_ANALYSIS_FLOW", "BACKEND", "흐름(진입점)"),
             new TableInfo("RAW_METHOD_MATRIX", "BACKEND", "흐름 단계"),
+            new TableInfo("TB_SQL_TABLE_USE", "BACKEND", "SQL-테이블 사용"),
             new TableInfo("TB_FUNC_UNIT", "RUN", "기능 단위 (SCR·COM·API·JOB)"),
             new TableInfo("TB_FUNC_UNIT_METHOD", "RUN", "기능 단위-메서드"),
             new TableInfo("TB_FE_SCREEN_GROUP", "FRONTEND", "화면 구분 (SCR·COM)"),
@@ -66,11 +82,27 @@ public class ResultTableService {
             new TableInfo("TB_FE_SCREEN_REL", "FRONTEND", "화면 간 관계"),
             new TableInfo("TB_FE_VIEW_RESOLVE", "FRONTEND", "컨트롤러 뷰 해석"),
             new TableInfo("TB_FE_ENDPOINT_LINK", "FRONTEND", "화면 연결 판정 (진입점)"),
+            new TableInfo("TB_FE_SCREEN_FILE", "FRONTEND", "화면-파일 사용"),
             new TableInfo("TB_FE_CAPTURE", "FRONTEND", "런타임 수집 세션"),
             new TableInfo("TB_FE_CAPTURE_EVENT", "FRONTEND", "런타임 수집 이벤트"),
             new TableInfo("TB_AI_FLOW_SUMMARY", "AI", "흐름 요약"),
             new TableInfo("TB_AI_FLOW_PHASE", "AI", "흐름 업무 구간"),
-            new TableInfo("TB_AI_CALL_LOG", "AI", "sLLM 호출 이력"));
+            new TableInfo("TB_AI_CALL_LOG", "AI", "sLLM 호출 이력"),
+            new TableInfo("TB_CHG_ITEM@BACKEND", "BACKEND", "변경 목록", "TB_CHG_ITEM", "x.DOMAIN = 'BACKEND'", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_ITEM@BACKEND", "BACKEND", "검증 대상 목록", "TB_IMPACT_ITEM", "x.DOMAIN = 'BACKEND'", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_ITEM@BACKEND_ENTRY", "BACKEND", "영향 API(진입점)", "TB_IMPACT_ITEM",
+                    "x.DOMAIN = 'BACKEND' AND x.OBJ_TYPE = 'ENTRY'", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_ITEM@BACKEND_SQL", "BACKEND", "영향 SQL·테이블", "TB_IMPACT_ITEM",
+                    "x.DOMAIN = 'BACKEND' AND x.OBJ_TYPE IN ('SQL', 'TABLE')", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_ITEM@BACKEND_TEST", "BACKEND", "재검증 시나리오·TC", "TB_IMPACT_ITEM",
+                    "x.DOMAIN = 'BACKEND' AND x.OBJ_TYPE IN ('SCENARIO', 'TC', 'USER_FLOW')", IMPACT_SECTION),
+            new TableInfo("TB_CHG_ITEM@FRONTEND", "FRONTEND", "변경 목록", "TB_CHG_ITEM", "x.DOMAIN = 'FRONTEND'", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_ITEM@FRONTEND", "FRONTEND", "검증 대상 목록", "TB_IMPACT_ITEM", "x.DOMAIN = 'FRONTEND'", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_ITEM@FRONTEND_SCREEN", "FRONTEND", "영향 화면·메뉴", "TB_IMPACT_ITEM",
+                    "x.DOMAIN = 'FRONTEND' AND x.OBJ_TYPE IN ('SCREEN', 'MENU')", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_ITEM@FRONTEND_ACTION", "FRONTEND", "영향 버튼·화면 호출", "TB_IMPACT_ITEM",
+                    "x.DOMAIN = 'FRONTEND' AND x.OBJ_TYPE IN ('ELEMENT', 'FE_CALL', 'ENTRY')", IMPACT_SECTION),
+            new TableInfo("TB_IMPACT_RISK", "FRONTEND", "화면↔백엔드 연결 위험", "TB_IMPACT_RISK", null, IMPACT_SECTION));
 
     public static final int MAX_PAGE_SIZE = 500;
     public static final int MAX_EXPORT_ROWS = 100_000;
@@ -83,19 +115,50 @@ public class ResultTableService {
         this.dataSource = dataSource;
     }
 
+    private static final List<String[]> CHANGE_TYPES = List.of(
+            new String[] {"CHANGE_TYPE"},
+            new String[] {"ADDED", "추가"},
+            new String[] {"REMOVED", "삭제"},
+            new String[] {"MODIFIED", "변경"},
+            new String[] {"MOVED", "이동"},
+            new String[] {"SIGNATURE_CHANGED", "시그니처 변경"},
+            new String[] {"ENTRY_CHANGED", "진입점 변경"},
+            new String[] {"CLASS_LEVEL", "클래스 수준 변경"});
+
+    private static final List<String[]> IMPACT_LEVELS = List.of(
+            new String[] {"IMPACT_LEVEL"},
+            new String[] {"A", "A 직접"},
+            new String[] {"B", "B 영향"},
+            new String[] {"C", "C 간접"},
+            new String[] {"D", "D 참고"});
+
+    private static final List<String[]> RISK_TYPES = List.of(
+            new String[] {"RISK_TYPE"},
+            new String[] {"ENDPOINT_REMOVED", "API 삭제"},
+            new String[] {"URL_CHANGED", "API 주소 변경"},
+            new String[] {"LINK_LOST", "연결 끊김"},
+            new String[] {"CALL_UNMATCHED", "맞는 API 없음"});
+
     /** Tables whose count is also shown per value of one column: column, then value and label pairs. */
-    static final Map<String, List<String[]>> BREAKDOWN = Map.of("TB_FE_ENDPOINT_LINK", List.of(
+    static final Map<String, List<String[]>> BREAKDOWN = Map.ofEntries(Map.entry("TB_FE_ENDPOINT_LINK", List.of(
             new String[] {"LINK_STATUS"},
             new String[] {"LINKED", "화면 연결"},
             new String[] {"DEFINED_ONLY", "미호출 함수"},
-            new String[] {"UNLINKED", "화면 없음"}));
+            new String[] {"SERVER_ONLY", "서버 호출"},
+            new String[] {"UNLINKED", "화면 없음"})),
+            Map.entry("TB_CHG_ITEM@BACKEND", CHANGE_TYPES), Map.entry("TB_CHG_ITEM@FRONTEND", CHANGE_TYPES),
+            Map.entry("TB_IMPACT_ITEM@BACKEND", IMPACT_LEVELS), Map.entry("TB_IMPACT_ITEM@BACKEND_ENTRY", IMPACT_LEVELS),
+            Map.entry("TB_IMPACT_ITEM@BACKEND_SQL", IMPACT_LEVELS), Map.entry("TB_IMPACT_ITEM@BACKEND_TEST", IMPACT_LEVELS),
+            Map.entry("TB_IMPACT_ITEM@FRONTEND", IMPACT_LEVELS), Map.entry("TB_IMPACT_ITEM@FRONTEND_SCREEN", IMPACT_LEVELS),
+            Map.entry("TB_IMPACT_ITEM@FRONTEND_ACTION", IMPACT_LEVELS), Map.entry("TB_IMPACT_RISK", RISK_TYPES));
 
     /** Counts per value (sub-items of the statistics; col and q select the rows: q "=VALUE" is an exact match). */
-    private static List<Map<String, Object>> breakdown(Connection con, String table, long runId) throws SQLException {
-        List<String[]> spec = BREAKDOWN.get(table);
+    private static List<Map<String, Object>> breakdown(Connection con, TableInfo t, long runId) throws SQLException {
+        List<String[]> spec = BREAKDOWN.get(t.name());
         String col = spec.get(0)[0];
         Map<String, Long> counts = new LinkedHashMap<>();
-        try (PreparedStatement ps = con.prepareStatement("SELECT " + col + ", COUNT(*) FROM " + table + " WHERE RUN_ID = ? GROUP BY " + col)) {
+        try (PreparedStatement ps = con.prepareStatement("SELECT " + col + ", COUNT(*) FROM " + t.table() + " x WHERE RUN_ID = ?" + t.fixed()
+                + " GROUP BY " + col)) {
             ps.setLong(1, runId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -105,6 +168,9 @@ public class ResultTableService {
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (String[] v : spec.subList(1, spec.size())) {
+            if (t.section() != null && counts.getOrDefault(v[0], 0L) == 0) {
+                continue; // change types: only the ones that occur
+            }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("value", v[0]);
             m.put("label", v[1]);
@@ -125,14 +191,23 @@ public class ResultTableService {
         List<Map<String, Object>> out = new ArrayList<>();
         try (Connection con = dataSource.getConnection()) {
             boolean screenUnit = gid == null || screenUnit(con, runId, gid);
+            String impactNote = impactNote(con, runId);
+            String kind = sourceKind(con, runId);
             for (TableInfo t : CATALOG) {
+                if (t.section() != null && impactNote == null) {
+                    continue; // change detection never ran for this RUN
+                }
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("name", t.name());
                 m.put("group", t.group());
                 m.put("label", t.label());
-                String gf = gid == null ? null : filter(t.name(), screenUnit);
+                if (t.section() != null) {
+                    m.put("section", t.section());
+                    m.put("sectionNote", impactNote);
+                }
+                String gf = gid == null ? null : filter(t.table(), screenUnit);
                 m.put("filtered", gid == null || gf != null);
-                try (PreparedStatement ps = con.prepareStatement("SELECT COUNT(*) FROM " + t.name() + " x WHERE RUN_ID = ?" + (gf == null ? "" : gf))) {
+                try (PreparedStatement ps = con.prepareStatement("SELECT COUNT(*) FROM " + t.table() + " x WHERE RUN_ID = ?" + t.fixed() + (gf == null ? "" : gf))) {
                     ps.setLong(1, runId);
                     if (gf != null) {
                         List<String> binds = withGroup(gf, gid, new Query("", List.of())).binds();
@@ -145,11 +220,14 @@ public class ResultTableService {
                         m.put("rows", rs.getLong(1));
                     }
                     if (BREAKDOWN.containsKey(t.name())) {
-                        m.put("breakdown", breakdown(con, t.name(), runId));
+                        m.put("breakdown", breakdown(con, t, runId));
                     }
                 } catch (SQLException e) {
                     m.put("rows", null);
                     m.put("error", e.getErrorCode() == 942 ? "테이블 없음" : firstLine(e.getMessage()));
+                }
+                if (t.section() != null && !impactApplies(t.group(), kind) && Long.valueOf(0).equals(m.get("rows"))) {
+                    continue; // e.g. the screen change list of a BACKEND RUN
                 }
                 out.add(m);
             }
@@ -172,20 +250,20 @@ public class ResultTableService {
         int sz = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
         int pg = Math.max(0, page);
         try (Connection con = dataSource.getConnection()) {
-            List<Map<String, Object>> columns = columns(con, t.name());
+            List<Map<String, Object>> columns = columns(con, t.table());
             String gid = groupId(screenGroup);
-            String gf = gid == null ? null : filter(t.name(), screenUnit(con, runId, gid));
+            String gf = gid == null ? null : filter(t.table(), screenUnit(con, runId, gid));
             Query w = withGroup(gf, gid, where(columns, col, q));
-            String order = orderBy(con, t.name(), columns, sort, desc);
+            String order = orderBy(con, t.table(), columns, sort, desc);
             long total;
-            try (PreparedStatement ps = con.prepareStatement("SELECT COUNT(*) FROM " + t.name() + " x WHERE RUN_ID = ?" + w.sql())) {
+            try (PreparedStatement ps = con.prepareStatement("SELECT COUNT(*) FROM " + t.table() + " x WHERE RUN_ID = ?" + t.fixed() + w.sql())) {
                 bind(ps, runId, w);
                 try (ResultSet rs = ps.executeQuery()) {
                     rs.next();
                     total = rs.getLong(1);
                 }
             }
-            String sql = "SELECT ROWIDTOCHAR(x.ROWID) AS RID__, x.* FROM " + t.name() + " x WHERE RUN_ID = ?" + w.sql() + order
+            String sql = "SELECT ROWIDTOCHAR(x.ROWID) AS RID__, x.* FROM " + t.table() + " x WHERE RUN_ID = ?" + t.fixed() + w.sql() + order
                     + " OFFSET " + ((long) pg * sz) + " ROWS FETCH NEXT " + sz + " ROWS ONLY";
             List<List<Object>> rows = new ArrayList<>();
             List<String> rids = new ArrayList<>();
@@ -214,6 +292,7 @@ public class ResultTableService {
             out.put("rids", rids);
             out.put("screenGroup", gid);
             out.put("groupApplied", gid != null && gf != null);
+            out.put("tree", treeOrdered(t.table(), sort));
             out.put("total", total);
             out.put("page", pg);
             out.put("size", sz);
@@ -227,10 +306,10 @@ public class ResultTableService {
     public String csv(long runId, String table, String col, String q, String sort, boolean desc, String screenGroup) {
         TableInfo t = info(table);
         try (Connection con = dataSource.getConnection()) {
-            List<Map<String, Object>> columns = columns(con, t.name());
+            List<Map<String, Object>> columns = columns(con, t.table());
             String gid = groupId(screenGroup);
-            Query w = withGroup(gid == null ? null : filter(t.name(), screenUnit(con, runId, gid)), gid, where(columns, col, q));
-            String sql = "SELECT x.* FROM " + t.name() + " x WHERE RUN_ID = ?" + w.sql() + orderBy(con, t.name(), columns, sort, desc)
+            Query w = withGroup(gid == null ? null : filter(t.table(), screenUnit(con, runId, gid)), gid, where(columns, col, q));
+            String sql = "SELECT x.* FROM " + t.table() + " x WHERE RUN_ID = ?" + t.fixed() + w.sql() + orderBy(con, t.table(), columns, sort, desc)
                     + " FETCH FIRST " + MAX_EXPORT_ROWS + " ROWS ONLY";
             StringBuilder sb = new StringBuilder("﻿");
             try (PreparedStatement ps = con.prepareStatement(sql)) {
@@ -276,7 +355,7 @@ public class ResultTableService {
             throw new AnalyzerException(ErrorCode.API_001, "바꿀 값이 없음");
         }
         try (Connection con = dataSource.getConnection()) {
-            List<Map<String, Object>> columns = columns(con, t.name());
+            List<Map<String, Object>> columns = columns(con, t.table());
             List<String> sets = new ArrayList<>();
             List<String[]> binds = new ArrayList<>();
             for (Map.Entry<String, Object> e : values.entrySet()) {
@@ -291,7 +370,7 @@ public class ResultTableService {
             }
             boolean auto = con.getAutoCommit();
             con.setAutoCommit(false);
-            try (PreparedStatement ps = con.prepareStatement("UPDATE " + t.name() + " SET " + String.join(", ", sets)
+            try (PreparedStatement ps = con.prepareStatement("UPDATE " + t.table() + " SET " + String.join(", ", sets)
                     + " WHERE ROWID = CHARTOROWID(?) AND RUN_ID = ?")) {
                 int i = 1;
                 for (String[] b : binds) {
@@ -311,7 +390,7 @@ public class ResultTableService {
             }
             log.info("result table edit: user={} run={} table={} rowid={} columns={}", user, runId, t.name(), rid, values.keySet());
             List<Object> row = new ArrayList<>();
-            try (PreparedStatement ps = con.prepareStatement("SELECT * FROM " + t.name() + " WHERE ROWID = CHARTOROWID(?)")) {
+            try (PreparedStatement ps = con.prepareStatement("SELECT * FROM " + t.table() + " WHERE ROWID = CHARTOROWID(?)")) {
                 ps.setString(1, rid);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
@@ -347,14 +426,339 @@ public class ResultTableService {
             out.put("screen", screen);
             out.put("urls", new ArrayList<>(urls.values()));
             out.put("parents", parents(con, runId, screenId, urls.keySet()));
+            out.put("includedBy", includedByMenus(con, runId, screenId));
+            out.put("description", description(con, runId, screen, urls));
             return out;
         } catch (SQLException e) {
             throw new AnalyzerException(ErrorCode.API_001, "화면 URL 조회 실패: " + firstLine(e.getMessage()), e);
         }
     }
 
+    private static final java.util.regex.Pattern PUT_ATTR = java.util.regex.Pattern.compile(
+            "<put-attribute\\b[^>]*\\bname=\"([^\"]+)\"[^>]*\\bvalue=\"([^\"]+)\"|<put-attribute\\b[^>]*\\bvalue=\"([^\"]+)\"[^>]*\\bname=\"([^\"]+)\"");
+
+    /**
+     * 기능 설명 of the screen ({@link ScreenDescriber}): its JSP read from the RUN's SOURCE_PATH, the controller
+     * methods of its page URLs (linked BACKEND RUN first) and the Tiles attributes under WEB-INF that use those URLs.
+     * Never fails the dialog: a problem gives a description that says the source could not be read.
+     */
+    private static Map<String, Object> description(Connection con, long runId, Map<String, Object> screen,
+            Map<String, Map<String, Object>> urls) {
+        try {
+            String root = null;
+            Long linked = null;
+            try (PreparedStatement ps = con.prepareStatement("SELECT SOURCE_PATH, LINKED_RUN_ID FROM TB_ANALYSIS_RUN WHERE RUN_ID = ?")) {
+                ps.setLong(1, runId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        root = rs.getString(1);
+                        long l = rs.getLong(2);
+                        linked = rs.wasNull() ? null : l;
+                    }
+                }
+            }
+            String category = null;
+            try (PreparedStatement ps = con.prepareStatement("SELECT g.CATEGORY FROM TB_FE_SCREEN s JOIN TB_FE_SCREEN_GROUP g "
+                    + "ON g.RUN_ID = s.RUN_ID AND g.GROUP_ID = s.SCREEN_GROUP_ID WHERE s.RUN_ID = ? AND s.SCREEN_ID = ?")) {
+                ps.setLong(1, runId);
+                ps.setLong(2, (Long) screen.get("screenId"));
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        category = rs.getString(1);
+                    }
+                }
+            }
+            java.nio.file.Path base = root == null || root.isBlank() ? null : java.nio.file.Path.of(root.strip()).toAbsolutePath().normalize();
+            String jsp = readSource(base, (String) screen.get("filePath"));
+
+            List<String> pageUrls = urls.values().stream()
+                    .filter(m -> "CONTROLLER".equals(m.get("source")) && !String.valueOf(m.get("note")).contains("직접 열기에는 맞지 않음"))
+                    .map(m -> String.valueOf(m.get("url"))).limit(3).toList();
+            List<ScreenDescriber.Controller> ctrls = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (String u : pageUrls) {
+                try (PreparedStatement ps = con.prepareStatement("SELECT m.CLASS_FQN, m.METHOD_NAME, m.CODE_SNIPPET FROM TB_SRC_METHOD m "
+                        + "WHERE m.RUN_ID IN (?, ?) AND INSTR(',' || REPLACE(m.URL_PATH, ' ', '') || ',', ',' || ? || ',') > 0 "
+                        + "ORDER BY CASE WHEN m.RUN_ID = ? THEN 0 ELSE 1 END")) {
+                    ps.setLong(1, linked == null ? runId : linked);
+                    ps.setLong(2, runId);
+                    ps.setString(3, u.strip());
+                    ps.setLong(4, linked == null ? runId : linked);
+                    ps.setMaxRows(2);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next() && ctrls.size() < 2) {
+                            if (seen.add(rs.getString(1) + "#" + rs.getString(2))) {
+                                ctrls.add(new ScreenDescriber.Controller(rs.getString(1), rs.getString(2), rs.getString(3)));
+                            }
+                        }
+                    }
+                }
+            }
+            List<ScreenDescriber.ErrorUse> errors = errorUses(base, (String) screen.get("filePath"));
+            Map<String, String> messages = Map.of();
+            java.util.Set<String> codes = errors.isEmpty() ? java.util.Set.of() : ScreenDescriber.messageCodes(jsp);
+            if (!codes.isEmpty()) {
+                List<java.nio.file.Path> roots = new ArrayList<>();
+                if (base != null) {
+                    roots.add(base);
+                }
+                if (linked != null) {
+                    try (PreparedStatement ps = con.prepareStatement("SELECT SOURCE_PATH FROM TB_ANALYSIS_RUN WHERE RUN_ID = ?")) {
+                        ps.setLong(1, linked);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next() && rs.getString(1) != null && !rs.getString(1).isBlank()) {
+                                roots.add(java.nio.file.Path.of(rs.getString(1).strip()).toAbsolutePath().normalize());
+                            }
+                        }
+                    }
+                }
+                messages = messages(roots, codes);
+            }
+            List<ScreenDescriber.ParamView> paramViews = urls.values().stream()
+                    .noneMatch(m -> "MENU".equals(m.get("source")) || "CONTROLLER".equals(m.get("source")))
+                    ? paramViews(con, linked == null ? runId : linked, (String) screen.get("filePath")) : List.of();
+            Map<String, Object> out = new LinkedHashMap<>(
+                    ScreenDescriber.describe(jsp, category, ctrls, tilesUses(base, pageUrls), errors, messages, paramViews));
+            paramViews.stream().map(ScreenDescriber.ParamView::example).filter(java.util.Objects::nonNull).findFirst()
+                    .ifPresent(ex -> out.put("urlExample", ex));
+            return out;
+        } catch (SQLException | RuntimeException e) {
+            log.warn("screen description failed: run={} screen={}: {}", runId, screen.get("screenId"), firstLine(e.getMessage()));
+            return ScreenDescriber.describe(null, null, List.of(), List.of(), List.of());
+        }
+    }
+
+    /**
+     * Texts of the wanted message codes from message*.properties of the sources: under each root, its
+     * WEB-INF/classes, src/main/resources and the parent's src/main/resources (a web root inside a Maven project).
+     * Default-locale files win over _ko, then other locales.
+     */
+    static Map<String, String> messages(List<java.nio.file.Path> roots, java.util.Set<String> codes) {
+        Map<String, String> out = new LinkedHashMap<>();
+        java.util.Set<java.nio.file.Path> dirs = new java.util.LinkedHashSet<>();
+        for (java.nio.file.Path r : roots) {
+            dirs.add(r.resolve("WEB-INF/classes"));
+            dirs.add(r.resolve("src/main/resources"));
+            if (r.getParent() != null) {
+                dirs.add(r.getParent().resolve("src/main/resources"));
+            }
+        }
+        List<java.nio.file.Path> files = new ArrayList<>();
+        for (java.nio.file.Path d : dirs) {
+            if (!java.nio.file.Files.isDirectory(d)) {
+                continue;
+            }
+            try (java.util.stream.Stream<java.nio.file.Path> w = java.nio.file.Files.walk(d, 4)) {
+                w.filter(p -> {
+                    String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+                    return n.startsWith("message") && n.endsWith(".properties");
+                }).limit(200).forEach(files::add);
+            } catch (java.io.IOException | RuntimeException e) {
+                log.debug("message scan failed under {}: {}", d, e.getMessage());
+            }
+        }
+        // default locale first (no _xx suffix), then Korean, then the rest
+        files.sort(java.util.Comparator.comparingInt(p -> {
+            String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+            return n.matches(".*_[a-z]{2}(_[a-z]{2})?\\.properties") ? (n.contains("_ko") ? 1 : 2) : 0;
+        }));
+        for (java.nio.file.Path f : files) {
+            if (out.size() == codes.size()) {
+                break;
+            }
+            try {
+                byte[] b = java.nio.file.Files.readAllBytes(f);
+                String s = new String(b, java.nio.charset.StandardCharsets.UTF_8);
+                if (s.indexOf('\uFFFD') >= 0) {
+                    s = new String(b, java.nio.charset.Charset.forName("MS949"));
+                }
+                java.util.Properties p = new java.util.Properties();
+                p.load(new java.io.StringReader(s));
+                for (String c : codes) {
+                    String v = p.getProperty(c);
+                    if (v != null && !out.containsKey(c)) {
+                        out.put(c, v.strip());
+                    }
+                }
+            } catch (java.io.IOException | RuntimeException e) {
+                log.debug("message file unreadable {}: {}", f, e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Controller methods of the RUN that pick their view by a request parameter and select this JSP
+     * ({@link ScreenDescriber#paramView}); read from TB_SRC_METHOD, at most 3.
+     */
+    private static List<ScreenDescriber.ParamView> paramViews(Connection con, long methodRun, String filePath) throws SQLException {
+        List<ScreenDescriber.ParamView> out = new ArrayList<>();
+        if (filePath == null || !filePath.toLowerCase(Locale.ROOT).endsWith(".jsp")) {
+            return out;
+        }
+        try (PreparedStatement ps = con.prepareStatement("SELECT CLASS_FQN, METHOD_NAME, URL_PATH, CODE_SNIPPET FROM TB_SRC_METHOD "
+                + "WHERE RUN_ID = ? AND URL_PATH IS NOT NULL AND DBMS_LOB.INSTR(CODE_SNIPPET, 'getParameter') > 0 "
+                + "AND DBMS_LOB.INSTR(CODE_SNIPPET, 'return \"') > 0 ORDER BY CLASS_FQN, METHOD_NAME")) {
+            ps.setLong(1, methodRun);
+            ps.setMaxRows(2000);
+            ps.setQueryTimeout(30);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next() && out.size() < 3) {
+                    ScreenDescriber.ParamView v = ScreenDescriber.paramView(filePath,
+                            new ScreenDescriber.Controller(rs.getString(1), rs.getString(2), rs.getString(4)), rs.getString(3));
+                    if (v != null) {
+                        out.add(v);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static final java.util.regex.Pattern XML_COMMENT = java.util.regex.Pattern.compile("<!--.*?-->", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern RESOLVER_BEAN = java.util.regex.Pattern.compile(
+            "<bean\\b[^>]*class=\"[^\"]*ExceptionResolver\"[^>]*>(.*?)</bean\\s*>", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern RESOLVER_PROP = java.util.regex.Pattern.compile(
+            "<prop\\s+key=\"([^\"]+)\"\\s*>\\s*([^<\\s]+)\\s*</prop\\s*>");
+    private static final java.util.regex.Pattern DEFAULT_ERROR_VIEW = java.util.regex.Pattern.compile(
+            "<property\\s+name=\"defaultErrorView\"\\s+value=\"([^\"]+)\"");
+    private static final java.util.regex.Pattern ERROR_PAGE = java.util.regex.Pattern.compile("<error-page>(.*?)</error-page>",
+            java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern ERROR_PAGE_PART = java.util.regex.Pattern.compile(
+            "<(exception-type|error-code|location)>\\s*([^<]+?)\\s*</\\1>");
+
+    /**
+     * Where the WEB-INF configuration shows the screen as an error page (comments skipped): an exception mapping or
+     * the default error view of a Spring exception resolver (view name = JSP path without prefix and .jsp), or a
+     * web.xml error-page location.
+     */
+    static List<ScreenDescriber.ErrorUse> errorUses(java.nio.file.Path base, String filePath) {
+        List<ScreenDescriber.ErrorUse> out = new ArrayList<>();
+        if (base == null || filePath == null || filePath.isBlank()) {
+            return out;
+        }
+        String jsp = "/" + filePath.strip().replace('\\', '/').replaceAll("^/+", "");
+        if (!jsp.toLowerCase(Locale.ROOT).endsWith(".jsp")) {
+            return out;
+        }
+        String noExt = jsp.substring(0, jsp.length() - 4);
+        java.util.function.Predicate<String> isView = v -> {
+            String n = "/" + v.strip().replaceAll("^/+", "");
+            return n.length() > 1 && noExt.endsWith(n);
+        };
+        java.nio.file.Path webInf = base.resolve("WEB-INF");
+        if (!java.nio.file.Files.isDirectory(webInf)) {
+            return out;
+        }
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.walk(webInf, 5)) {
+            List<java.nio.file.Path> xmls = files.filter(p -> p.toString().toLowerCase(Locale.ROOT).endsWith(".xml")).limit(500).toList();
+            for (java.nio.file.Path x : xmls) {
+                if (java.nio.file.Files.size(x) > 1_000_000) {
+                    continue;
+                }
+                String raw = java.nio.file.Files.readString(x, java.nio.charset.StandardCharsets.UTF_8);
+                if (!raw.contains("ExceptionResolver") && !raw.contains("<error-page>")) {
+                    continue;
+                }
+                String s = XML_COMMENT.matcher(raw).replaceAll("");
+                String rel = "WEB-INF/" + webInf.relativize(x).toString().replace('\\', '/');
+                java.util.regex.Matcher bean = RESOLVER_BEAN.matcher(s);
+                while (bean.find()) {
+                    java.util.regex.Matcher p = RESOLVER_PROP.matcher(bean.group(1));
+                    while (p.find()) {
+                        if (isView.test(p.group(2))) {
+                            out.add(new ScreenDescriber.ErrorUse(rel, "EXCEPTION", p.group(1)));
+                        }
+                    }
+                    java.util.regex.Matcher d = DEFAULT_ERROR_VIEW.matcher(bean.group(1));
+                    if (d.find() && isView.test(d.group(1))) {
+                        out.add(new ScreenDescriber.ErrorUse(rel, "DEFAULT", null));
+                    }
+                }
+                java.util.regex.Matcher ep = ERROR_PAGE.matcher(s);
+                while (ep.find()) {
+                    String trigger = null;
+                    String location = null;
+                    java.util.regex.Matcher part = ERROR_PAGE_PART.matcher(ep.group(1));
+                    while (part.find()) {
+                        if ("location".equals(part.group(1))) {
+                            location = part.group(2);
+                        } else {
+                            trigger = part.group(2);
+                        }
+                    }
+                    if (location != null && location.strip().replaceAll("^/+", "").equalsIgnoreCase(jsp.substring(1))) {
+                        out.add(new ScreenDescriber.ErrorUse(rel, "ERROR_PAGE", trigger));
+                    }
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            log.debug("error page scan failed under {}: {}", webInf, e.getMessage());
+        }
+        return out;
+    }
+
+    /** The screen's source under the RUN's source root; null when missing, outside the root or over 2 MB. */
+    static String readSource(java.nio.file.Path base, String filePath) {
+        if (base == null || filePath == null || filePath.isBlank()) {
+            return null;
+        }
+        try {
+            java.nio.file.Path f = base.resolve(filePath.strip().replace('\\', '/').replaceAll("^/+", "")).normalize();
+            if (!f.startsWith(base) || !java.nio.file.Files.isRegularFile(f) || java.nio.file.Files.size(f) > 2_000_000) {
+                return null;
+            }
+            byte[] b = java.nio.file.Files.readAllBytes(f);
+            String s = new String(b, java.nio.charset.StandardCharsets.UTF_8);
+            // EUC-KR sources (older JSPs) decode with replacement characters in UTF-8
+            return s.indexOf('�') >= 0 ? new String(b, java.nio.charset.Charset.forName("MS949")) : s;
+        } catch (java.io.IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Tiles definition files under WEB-INF whose put-attribute value is one of the URLs, by file and attribute. */
+    static List<ScreenDescriber.TilesUse> tilesUses(java.nio.file.Path base, List<String> pageUrls) {
+        List<ScreenDescriber.TilesUse> out = new ArrayList<>();
+        if (base == null || pageUrls.isEmpty()) {
+            return out;
+        }
+        java.nio.file.Path webInf = base.resolve("WEB-INF");
+        if (!java.nio.file.Files.isDirectory(webInf)) {
+            return out;
+        }
+        java.util.Set<String> wanted = new java.util.HashSet<>();
+        pageUrls.forEach(u -> wanted.add(pathOnly(u)));
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.walk(webInf, 5)) {
+            List<java.nio.file.Path> xmls = files.filter(p -> p.toString().toLowerCase(Locale.ROOT).endsWith(".xml")).limit(500).toList();
+            for (java.nio.file.Path x : xmls) {
+                if (java.nio.file.Files.size(x) > 1_000_000) {
+                    continue;
+                }
+                String s = java.nio.file.Files.readString(x, java.nio.charset.StandardCharsets.UTF_8);
+                if (!s.contains("put-attribute")) {
+                    continue;
+                }
+                Map<String, Integer> byAttr = new LinkedHashMap<>();
+                java.util.regex.Matcher m = PUT_ATTR.matcher(s);
+                while (m.find()) {
+                    String name = m.group(1) != null ? m.group(1) : m.group(4);
+                    String value = m.group(1) != null ? m.group(2) : m.group(3);
+                    if (wanted.contains(pathOnly(value))) {
+                        byAttr.merge(name, 1, Integer::sum);
+                    }
+                }
+                String rel = webInf.relativize(x).toString().replace('\\', '/');
+                byAttr.forEach((a, n) -> out.add(new ScreenDescriber.TilesUse("WEB-INF/" + rel, a, n)));
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            log.debug("tiles scan failed under {}: {}", webInf, e.getMessage());
+        }
+        return out;
+    }
+
     private static Map<String, Object> loadScreen(Connection con, long runId, long screenId) throws SQLException {
-        try (PreparedStatement ps = con.prepareStatement("SELECT SCREEN_KEY, SCREEN_NAME, SCREEN_TYPE, FOLDER_PATH, FILE_PATH, ROUTE_PATH, VIEW_NAME "
+        try (PreparedStatement ps = con.prepareStatement("SELECT SCREEN_KEY, SCREEN_NAME, SCREEN_TYPE, FOLDER_PATH, FILE_PATH, ROUTE_PATH, VIEW_NAME, TECH_TYPE "
                 + "FROM TB_FE_SCREEN WHERE RUN_ID = ? AND SCREEN_ID = ?")) {
             ps.setLong(1, runId);
             ps.setLong(2, screenId);
@@ -371,6 +775,7 @@ public class ResultTableService {
                 screen.put("filePath", rs.getString(5));
                 screen.put("routePath", rs.getString(6));
                 screen.put("viewName", rs.getString(7));
+                screen.put("techType", rs.getString(8));
                 return screen;
             }
         }
@@ -425,6 +830,51 @@ public class ResultTableService {
         return out;
     }
 
+    /**
+     * Menus that reach the screen only as an included part of their pages (TB_FE_MENU_SCREEN REACH_TYPE INCLUDE, e.g.
+     * cocm/com/Common.jsp in every list page): total count and the first 20, with the menu URL that shows it in place.
+     */
+    private static Map<String, Object> includedByMenus(Connection con, long runId, long screenId) throws SQLException {
+        List<Map<String, Object>> menus = new ArrayList<>();
+        int total = 0;
+        try (PreparedStatement ps = con.prepareStatement("SELECT m.MENU_ID, m.MENU_NAME, m.ENTRY_URL FROM TB_FE_MENU_SCREEN s "
+                + "JOIN TB_FE_MENU m ON m.RUN_ID = s.RUN_ID AND m.MENU_ID = s.MENU_ID "
+                + "WHERE s.RUN_ID = ? AND s.SCREEN_ID = ? AND s.REACH_TYPE = 'INCLUDE' AND NOT EXISTS (SELECT 1 FROM TB_FE_MENU_SCREEN o "
+                + "WHERE o.RUN_ID = s.RUN_ID AND o.MENU_ID = s.MENU_ID AND o.SCREEN_ID = s.SCREEN_ID AND NVL(o.REACH_TYPE, 'ENTRY') <> 'INCLUDE') "
+                + "ORDER BY m.MENU_ID")) {
+            ps.setLong(1, runId);
+            ps.setLong(2, screenId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    total++;
+                    if (menus.size() < 20) {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("menuId", rs.getString(1));
+                        m.put("menuName", rs.getString(2));
+                        m.put("url", rs.getString(3) == null ? null : rs.getString(3).strip());
+                        menus.add(m);
+                    }
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("total", total);
+        out.put("menus", menus);
+        return out;
+    }
+
+    /**
+     * A screen of a single-page app (React, Vue) or a component source file: it is never opened by its file path, only
+     * by its route or a menu URL.
+     */
+    static boolean isSpaScreen(String techType, String filePath) {
+        if (techType != null && !techType.isBlank() && !techType.toUpperCase(Locale.ROOT).startsWith("JSP")
+                && !"HTML".equalsIgnoreCase(techType) && !"HTML5".equalsIgnoreCase(techType)) {
+            return true;
+        }
+        return filePath != null && filePath.toLowerCase(Locale.ROOT).matches(".*\\.(tsx|ts|jsx|vue|svelte|mjs)$");
+    }
+
     static String pathOnly(String url) {
         String p = url.strip();
         int q = p.indexOf('?');
@@ -436,9 +886,11 @@ public class ResultTableService {
     private static Map<String, Map<String, Object>> collectUrls(Connection con, long runId, Map<String, Object> screen) throws SQLException {
         long screenId = (Long) screen.get("screenId");
         Map<String, Map<String, Object>> urls = new LinkedHashMap<>();
+        // a menu whose screens only include this one (Common.jsp in every list page) does not open it: see includedByMenus
         try (PreparedStatement ps = con.prepareStatement("SELECT m.ENTRY_URL, m.MENU_NAME, m.MENU_ID FROM TB_FE_MENU_SCREEN s "
                 + "JOIN TB_FE_MENU m ON m.RUN_ID = s.RUN_ID AND m.MENU_ID = s.MENU_ID "
-                + "WHERE s.RUN_ID = ? AND s.SCREEN_ID = ? AND m.ENTRY_URL IS NOT NULL ORDER BY s.DEPTH, s.DISPLAY_ORDER")) {
+                + "WHERE s.RUN_ID = ? AND s.SCREEN_ID = ? AND m.ENTRY_URL IS NOT NULL AND NVL(s.REACH_TYPE, 'ENTRY') <> 'INCLUDE' "
+                + "ORDER BY s.DEPTH, s.DISPLAY_ORDER")) {
             ps.setLong(1, runId);
             ps.setLong(2, screenId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -452,19 +904,31 @@ public class ResultTableService {
                 + "WHERE v.RUN_ID = ? AND v.TARGET_SCREEN_ID = ? AND m.URL_PATH IS NOT NULL")) {
             ps.setLong(1, runId);
             ps.setLong(2, screenId);
+            List<String[]> request = new ArrayList<>();
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     String cls = rs.getString(2);
-                    addUrl(urls, rs.getString(1), "CONTROLLER", "컨트롤러 " + cls.substring(cls.lastIndexOf('.') + 1) + "." + rs.getString(3));
+                    String note = "컨트롤러 " + cls.substring(cls.lastIndexOf('.') + 1) + "." + rs.getString(3);
+                    // one method may map several URLs ("/x/list.do,/x/search.do"): one candidate each
+                    for (String u : rs.getString(1).split(",")) {
+                        if (isRequestOnly(u)) {
+                            request.add(new String[] {u, note});
+                        } else {
+                            addUrl(urls, u, "CONTROLLER", note);
+                        }
+                    }
                 }
             }
+            controllerUrlsByViewName(con, runId, (String) screen.get("viewName"), urls);
+            request.forEach(p -> addUrl(urls, p[0], "CONTROLLER", p[1] + " · 저장·처리 요청이라 직접 열기에는 맞지 않음"));
         }
-        controllerUrlsByViewName(con, runId, (String) screen.get("viewName"), urls);
         String file = (String) screen.get("filePath");
-        if (file != null && !file.toUpperCase(Locale.ROOT).startsWith("WEB-INF/") && !file.toUpperCase(Locale.ROOT).contains("/WEB-INF/")) {
+        // a SPA page opens by its route; its source file (src/.../ReportList.tsx) is a module the dev server sends as code
+        addUrl(urls, (String) screen.get("routePath"), "ROUTE", "화면 라우트");
+        if (!isSpaScreen((String) screen.get("techType"), file) && file != null
+                && !file.toUpperCase(Locale.ROOT).startsWith("WEB-INF/") && !file.toUpperCase(Locale.ROOT).contains("/WEB-INF/")) {
             addUrl(urls, file, "DIRECT", "파일 직접 접근");
         }
-        addUrl(urls, (String) screen.get("routePath"), "ROUTE", "화면 라우트");
         String folder = (String) screen.get("folderPath");
         if (folder != null && !folder.isBlank()) {
             try (PreparedStatement ps = con.prepareStatement("SELECT ENTRY_URL, MENU_NAME, MENU_ID FROM TB_FE_MENU "
@@ -657,6 +1121,45 @@ public class ResultTableService {
         return "JSON".equalsIgnoreCase(md.getColumnTypeName(c)) ? rs.getString(c) : rs.getObject(c);
     }
 
+    /**
+     * "기준 #95 대비" / "기준 회차 없음" / "판정 실패" of the RUN's change detection, or null when it never ran (no TB_CHG_RUN
+     * row, or a schema without it): the change entries are then left out.
+     */
+    private static String impactNote(Connection con, long runId) {
+        try (PreparedStatement ps = con.prepareStatement("SELECT STATUS, BASE_RUN_ID FROM TB_CHG_RUN WHERE RUN_ID = ?")) {
+            ps.setLong(1, runId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                long base = rs.getLong(2);
+                return switch (rs.getString(1)) {
+                    case "DONE" -> "기준 #" + base + " 대비";
+                    case "SKIPPED" -> "기준 회차 없음";
+                    default -> "판정 실패";
+                };
+            }
+        } catch (SQLException e) {
+            return null;
+        }
+    }
+
+    /** A BACKEND RUN changes backend sources, a FRONTEND RUN screens, a FULL RUN both. */
+    static boolean impactApplies(String group, String sourceKind) {
+        return sourceKind == null || "FULL".equals(sourceKind) || group.equals(sourceKind);
+    }
+
+    private static String sourceKind(Connection con, long runId) {
+        try (PreparedStatement ps = con.prepareStatement("SELECT SOURCE_KIND FROM TB_ANALYSIS_RUN WHERE RUN_ID = ?")) {
+            ps.setLong(1, runId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        } catch (SQLException e) {
+            return null;
+        }
+    }
+
     static TableInfo info(String table) {
         String n = table == null ? "" : table.toUpperCase(Locale.ROOT);
         return CATALOG.stream().filter(t -> t.name().equals(n)).findFirst()
@@ -837,9 +1340,27 @@ public class ResultTableService {
         return "TO_CHAR(" + name + ")";
     }
 
+    /**
+     * Tree path of a menu row (alias x): each ancestor from the top down as level + sort order + source row + id,
+     * so ordering by it lists every top menu followed by its children, siblings by sort order.
+     */
+    static final String MENU_TREE_KEY = "(SELECT LISTAGG(LPAD(TO_CHAR(NVL(p.MENU_LEVEL, 99)), 2, '0') "
+            + "|| LPAD(TO_CHAR(NVL(p.SORT_ORDER, 999999999)), 9, '0') || LPAD(TO_CHAR(NVL(p.SOURCE_ROW_NO, 999999999)), 9, '0') "
+            + "|| p.MENU_ID, '/') WITHIN GROUP (ORDER BY LEVEL DESC) FROM TB_FE_MENU p "
+            + "START WITH p.RUN_ID = x.RUN_ID AND p.MENU_ID = x.MENU_ID "
+            + "CONNECT BY NOCYCLE p.MENU_ID = PRIOR p.PARENT_MENU_ID AND p.RUN_ID = x.RUN_ID)";
+
+    /** The menu table without a chosen sort is listed as a tree. */
+    static boolean treeOrdered(String table, String sort) {
+        return "TB_FE_MENU".equals(table) && (sort == null || sort.isBlank());
+    }
+
     private static String orderBy(Connection con, String table, List<Map<String, Object>> columns, String sort, boolean desc)
             throws SQLException {
         String dir = desc ? " DESC" : "";
+        if (treeOrdered(table, sort)) {
+            return " ORDER BY " + MENU_TREE_KEY + ", x.MENU_ID";
+        }
         if (sort != null && !sort.isBlank()) {
             String c = sort.toUpperCase(Locale.ROOT);
             Map<String, Object> m = columns.stream().filter(x -> c.equals(x.get("name"))).findFirst()

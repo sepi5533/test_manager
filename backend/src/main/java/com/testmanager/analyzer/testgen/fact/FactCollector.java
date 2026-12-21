@@ -77,12 +77,21 @@ public class FactCollector {
                     i(p.get("fromSeq")), i(p.get("toSeq"))));
         }
 
-        long runId = h.getBaseRunId();
         Map<String, Object> flow = facts.findAnalysisFlow(h.getBaseFlowId());
         if (flow == null) {
-            f.getWarnings().add("W6:기준 RUN의 분석 흐름이 없음 — 스냅샷 정보만으로 생성(파라미터·SQL 구조 LOW)");
-            return f;
+            // the RUN the flow was confirmed on was deleted by a re-analysis: read the facts (SQL, parameters, DTO fields,
+            // screens) from the latest analysis of the same flow key, as the flow list carries the confirmation over
+            flow = facts.findLatestAnalysisFlow(h.getProjectCode(), h.getFlowKeyHash());
+            if (flow == null) {
+                f.getWarnings().add("W6:기준 RUN의 분석 흐름이 없음 — 스냅샷 정보만으로 생성(파라미터·SQL 구조 LOW)");
+                return f;
+            }
+            f.getWarnings().add("W6:확정 기준 RUN #" + h.getBaseRunId() + "의 분석이 없어 최신 분석 RUN #" + l(flow.get("runId"))
+                    + "의 소스 정보로 생성");
         }
+        long runId = l(flow.get("runId"));
+        f.setFactRunId(runId);
+        f.setFactFlowId(l(flow.get("flowId")));
         Long entry = flow.get("entryMethodId") == null ? null : l(flow.get("entryMethodId"));
         f.setEntryMethodId(entry);
         if (entry != null) {

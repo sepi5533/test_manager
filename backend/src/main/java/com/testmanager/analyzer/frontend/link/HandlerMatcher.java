@@ -54,6 +54,14 @@ public class HandlerMatcher {
         }
         String http = httpMethod == null ? null : httpMethod.toUpperCase(Locale.ROOT);
         if (urlNorm.contains(UrlNormalizer.ANY)) {
+            // ".../create{*}": a query string or separator glued on (path + sep + params), so the path without it first
+            String head = urlNorm.substring(0, urlNorm.length() - UrlNormalizer.ANY.length());
+            if (urlNorm.endsWith(UrlNormalizer.ANY) && !head.isEmpty() && !head.endsWith("/")) {
+                Match m = match(head, httpMethod);
+                if ("MATCHED".equals(m.status())) {
+                    return new Match(m.status(), "WILDCARD", m.methodId(), m.candidates(), "MEDIUM");
+                }
+            }
             return pick(wildcard(urlNorm), http, "WILDCARD", "LOW");
         }
         Match m = pick(exact(urlNorm), http, "EXACT", "HIGH");
@@ -83,10 +91,69 @@ public class HandlerMatcher {
         return handlers.stream().filter(h -> !h.literal && h.pattern.matcher(url).matches()).toList();
     }
 
+    /**
+     * Screen URL with {*}. A {*} that is a whole segment (/external/{*} from root + '/' + encodeURIComponent(id)) is
+     * first read as one segment, preferring handlers with a path variable there (/external/{id} over /external/export);
+     * only when nothing matches that way does a {*} span several segments.
+     */
     private List<Handler> wildcard(String url) {
+        String[] segs = url.split("/", -1);
+        boolean wholeSegment = false;
+        for (String s : segs) {
+            wholeSegment |= s.equals(UrlNormalizer.ANY);
+        }
+        if (wholeSegment) {
+            List<Handler> one = new ArrayList<>();
+            int best = -1;
+            for (Handler h : handlers) {
+                String[] hs = h.path.split("/", -1);
+                if (hs.length != segs.length || !segmentsMatch(segs, hs)) {
+                    continue;
+                }
+                int score = 0;
+                for (int i = 0; i < segs.length; i++) {
+                    if (segs[i].equals(UrlNormalizer.ANY) && hs[i].startsWith("{")) {
+                        score++;
+                    }
+                }
+                if (score > best) {
+                    one.clear();
+                    best = score;
+                }
+                if (score == best) {
+                    one.add(h);
+                }
+            }
+            if (!one.isEmpty()) {
+                return one;
+            }
+        }
         Pattern p = screenPattern(url);
         return handlers.stream().filter(h -> p.matcher(h.literal ? h.path : h.path.replaceAll("\\{[^}]*}", "x")).matches()
                 || (suffix != null && h.literal && !h.path.endsWith(suffix) && p.matcher(h.path + suffix).matches())).toList();
+    }
+
+    /** Same segment count: {*} matches any one segment, a handler {var} or * any screen segment, the rest exactly. */
+    private static boolean segmentsMatch(String[] url, String[] handler) {
+        for (int i = 0; i < url.length; i++) {
+            String u = url[i];
+            String h = handler[i];
+            if (h.contains("**")) {
+                return false; // several segments: left to the spanning pattern
+            }
+            boolean ok;
+            if (u.equals(UrlNormalizer.ANY)) {
+                ok = !h.isEmpty();
+            } else if (u.contains(UrlNormalizer.ANY)) {
+                ok = screenPattern(u).matcher(h.replaceAll("\\{[^}]*}", "x")).matches(); // "list{*}" in one segment
+            } else {
+                ok = antPattern(h).matcher(u).matches(); // literal, {var} or * segment
+            }
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static Match pick(List<Handler> found, String http, String rule, String best) {

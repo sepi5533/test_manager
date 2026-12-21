@@ -10,6 +10,7 @@ import java.util.Map;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.stereotype.Service;
 
+import com.testmanager.analyzer.common.ScenarioRunSql;
 import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
 
@@ -116,7 +117,7 @@ public class ExecOrderService {
                 + "s.EXEC_ORDER AS \"execOrder\", JSON_VALUE(s.HEADER_JSON, '$.menuPath' RETURNING VARCHAR2(1000)) AS \"menuPath\", "
                 + "(SELECT MIN(c.MENU_ID) FROM TEST_CASE_SPEC c WHERE c.SCENARIO_ID = s.SCENARIO_ID AND c.STATUS <> 'RETIRED') AS \"menuId\" "
                 + "FROM TEST_SCENARIO_MASTER s WHERE s.PROJECT_CODE = :p AND s.STATUS <> 'RETIRED'"
-                + (analysisRunId == null ? "" : " AND EXISTS (SELECT 1 FROM TB_USER_FLOW u WHERE u.UFLOW_ID = s.FLOW_ID AND u.BASE_RUN_ID = :ar)"),
+                + (analysisRunId == null ? "" : " AND " + ScenarioRunSql.inRun("ar")),
                 new MapSqlParameterSource("p", project).addValue("ar", analysisRunId));
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {

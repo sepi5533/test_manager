@@ -16,6 +16,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Component;
 
+import com.testmanager.analyzer.common.ScenarioRunSql;
 import com.testmanager.analyzer.common.JsonUtil;
 
 /**
@@ -71,9 +72,9 @@ public class ExecStore {
                 new MapSqlParameterSource("p", project).addValue("n", limit).addValue("ar", analysisRunId)).stream().map(ExecStore::normalize).toList();
     }
 
-    /** Analysis RUN of a scenario: the base RUN of the confirmed flow it was generated from. */
+    /** Analysis RUN of a scenario: the latest RUN that has its flow (else the RUN the flow was confirmed on). */
     public Long analysisRunOfScenario(String scenarioId) {
-        List<Long> r = jdbc.queryForList("SELECT u.BASE_RUN_ID FROM TEST_SCENARIO_MASTER s JOIN TB_USER_FLOW u ON u.UFLOW_ID = s.FLOW_ID "
+        List<Long> r = jdbc.queryForList("SELECT " + ScenarioRunSql.LATEST_RUN + " FROM TEST_SCENARIO_MASTER s "
                 + "WHERE s.SCENARIO_ID = :s", Map.of("s", scenarioId), Long.class);
         return r.isEmpty() ? null : r.get(0);
     }
@@ -144,7 +145,8 @@ public class ExecStore {
                 + "SPEC_VERSION, SPEC_JSON, STALE_YN, ENV_ID, EXEC_MODE, RESULT_KIND, SEQ_IN_RUN, JUDGE_VER, RESULT_SUMMARY, RESULT_DETAIL, "
                 + "END_DATE, ELAPSED_MS, EVIDENCE_PATH, EXEC_DATE, ANALYSIS_RUN_ID) VALUES (:id, :tc, :st, :ex, :run, :p, :sc, :ver, :spec, :stale, :env, "
                 + ":mode, :kind, :seq, :jv, :sum, :detail, :end, :ms, :ev, :execDate, "
-                + "(SELECT u.BASE_RUN_ID FROM TEST_SCENARIO_MASTER s JOIN TB_USER_FLOW u ON u.UFLOW_ID = s.FLOW_ID WHERE s.SCENARIO_ID = :sc))", new MapSqlParameterSource(v)
+                + "NVL((SELECT r.ANALYSIS_RUN_ID FROM TB_TEST_EXEC_RUN r WHERE r.EXEC_RUN_ID = :run), "
+                + "(SELECT " + ScenarioRunSql.LATEST_RUN + " FROM TEST_SCENARIO_MASTER s WHERE s.SCENARIO_ID = :sc)))", new MapSqlParameterSource(v)
                 .addValue("execDate", v.get("execDate") != null ? v.get("execDate") : new java.sql.Timestamp(System.currentTimeMillis())));
     }
 

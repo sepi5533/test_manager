@@ -133,4 +133,25 @@ class ScreenLinkAnalyzerTest {
         assertThat(l.get(3L).status()).isEqualTo(ScreenLinkAnalyzer.LINKED);
         assertThat(l.get(3L).trigger()).isEqualTo("메뉴: 시스템관리 > 휴일관리");
     }
+
+    @Test
+    void unusedGuessOnlyWhenNoSourceNamesTheLastFixedWord(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Files.createDirectories(dir.resolve("src/features/doc"));
+        java.nio.file.Files.writeString(dir.resolve("src/features/doc/api.ts"),
+                "const api = '/api/v1/docs'\nexport const list = () => request(`${api}/list`)\nexport const x = (id: string) => request(api + '/' + id + '/files')\n");
+        java.nio.file.Files.createDirectories(dir.resolve("node_modules/lib"));
+        java.nio.file.Files.writeString(dir.resolve("node_modules/lib/index.js"), "'/api/v1/auth/page-unit'"); // never read
+        java.util.function.BiFunction<Long, String, ScreenLinkAnalyzer.Link> unlinked = (id, url) ->
+                new ScreenLinkAnalyzer.Link(id, url, ScreenLinkAnalyzer.UNLINKED, 0, 0, null, null, List.of());
+        Map<Long, String> hints = ScreenLinkAnalyzer.unusedHints(dir, List.of(
+                unlinked.apply(1L, "/api/v1/auth/page-unit"),
+                unlinked.apply(2L, "/api/v1/docs/list,/api/v1/docs/search"),     // one URL named: used
+                unlinked.apply(3L, "/api/v1/docs/{id}/files"),
+                unlinked.apply(4L, "/api/v1/docs/{id}"),                         // "docs" is in the sources
+                new ScreenLinkAnalyzer.Link(5L, "/api/v1/zzz/never", ScreenLinkAnalyzer.LINKED, 1, 0, null, null, List.of())));
+        assertThat(hints).containsOnlyKeys(1L);
+        assertThat(hints.get(1L)).contains("'page-unit'");
+        assertThat(ScreenLinkAnalyzer.lastFixedWord("/x/{id}/files?y=1")).isEqualTo("files");
+        assertThat(ScreenLinkAnalyzer.lastFixedWord("/{a}/{b}")).isNull();
+    }
 }

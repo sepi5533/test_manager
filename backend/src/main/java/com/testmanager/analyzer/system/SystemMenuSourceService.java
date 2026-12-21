@@ -57,7 +57,7 @@ public class SystemMenuSourceService {
     static final String DEFAULT_SQL_PATTERN = "**/INSERT_*MENU*.sql";
     private static final int MAX_SQL_FILES = 300;
     private static final long MAX_SQL_BYTES = 30L * 1024 * 1024;
-    private static final int PREVIEW_ROWS = 50;
+    private static final int PREVIEW_ROWS = 2000;
 
     private final NamedParameterJdbcTemplate jdbc;
     private final AnalyzerProperties props;
@@ -188,7 +188,7 @@ public class SystemMenuSourceService {
         Map<String, Object> out = new LinkedHashMap<>(l.info());
         out.putAll(MenuRows.check(l.menus()));
         List<Map<String, Object>> sample = new ArrayList<>();
-        for (MenuFact m : l.menus()) {
+        for (MenuFact m : treeOrder(l.menus())) {
             if (sample.size() >= PREVIEW_ROWS) {
                 break;
             }
@@ -776,6 +776,59 @@ public class SystemMenuSourceService {
                 + "JSON_SERIALIZE(M.MENU_TYPE_LABELS RETURNING CLOB) AS LABELS_TEXT, JSON_SERIALIZE(M.EXTRACT_RULE_JSON RETURNING CLOB) AS EXTRACT_RULE_TEXT "
                 + "FROM TB_SYS_MENU_SOURCE M WHERE M.SYSTEM_CODE = :c",
                 new MapSqlParameterSource("c", code)));
+    }
+
+    /**
+     * Menus as a tree walk: each top menu followed by its children (and theirs), siblings by sort order then source
+     * row. Menus whose parent is missing are walked as tops; any left over (cycles) come last in source order.
+     */
+    static List<MenuFact> treeOrder(List<MenuFact> menus) {
+        Set<String> ids = new HashSet<>();
+        for (MenuFact m : menus) {
+            if (m.getMenuId() != null) {
+                ids.add(m.getMenuId());
+            }
+        }
+        Map<String, List<MenuFact>> children = new LinkedHashMap<>();
+        List<MenuFact> tops = new ArrayList<>();
+        for (MenuFact m : menus) {
+            String p = m.getParentMenuId();
+            if (p == null || p.isBlank() || !ids.contains(p) || p.equals(m.getMenuId())) {
+                tops.add(m);
+            } else {
+                children.computeIfAbsent(p, k -> new ArrayList<>()).add(m);
+            }
+        }
+        Comparator<MenuFact> bySort = Comparator
+                .comparing(MenuFact::getSortOrder, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(MenuFact::getSourceRowNo, Comparator.nullsLast(Comparator.naturalOrder()));
+        tops.sort(Comparator.comparingInt(MenuFact::getMenuLevel).thenComparing(bySort));
+        children.values().forEach(c -> c.sort(bySort));
+        List<MenuFact> out = new ArrayList<>(menus.size());
+        Set<MenuFact> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        java.util.ArrayDeque<MenuFact> stack = new java.util.ArrayDeque<>();
+        for (MenuFact top : tops) {
+            stack.push(top);
+            while (!stack.isEmpty()) {
+                MenuFact m = stack.pop();
+                if (!seen.add(m)) {
+                    continue;
+                }
+                out.add(m);
+                List<MenuFact> c = children.get(m.getMenuId());
+                if (c != null) {
+                    for (int i = c.size() - 1; i >= 0; i--) {
+                        stack.push(c.get(i));
+                    }
+                }
+            }
+        }
+        for (MenuFact m : menus) {
+            if (seen.add(m)) {
+                out.add(m);
+            }
+        }
+        return out;
     }
 
     private static Map<String, Object> menuView(MenuFact m) {

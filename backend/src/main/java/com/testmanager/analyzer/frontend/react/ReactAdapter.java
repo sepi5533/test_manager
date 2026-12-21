@@ -50,6 +50,10 @@ public class ReactAdapter implements FrontendAdapter {
     private String projectRel = "";
     /** FrontendConfig extra key: legacy menu URL → route path, from the app's legacyPaths tables. */
     public static final String ROUTE_ALIASES = "routeAliases";
+    /** FrontendConfig extra key: URL strings of the sources (records url, file, line), for the unused guess. */
+    public static final String URL_REFS = "urlRefs";
+    /** Extra of the config: [{screen, file, role, depth}] with paths from the source root (change impact). */
+    public static final String SCREEN_FILES = "screenFiles";
 
     private FactJsonReader.Facts facts = FactJsonReader.Facts.empty();
 
@@ -111,6 +115,19 @@ public class ReactAdapter implements FrontendAdapter {
         }
         c.setViewConfigSource(facts.config().isEmpty() ? "DEFAULT" : "VITE");
         c.getExtra().put("aliases", facts.config().get("aliases"));
+        c.getExtra().put(URL_REFS, new ArrayList<>(facts.urlRefs()));
+        List<Map<String, Object>> used = new ArrayList<>();
+        for (Map<String, Object> r : facts.screenFiles()) {
+            for (Map<String, Object> f : list(r, "files")) {
+                Map<String, Object> u = new LinkedHashMap<>();
+                u.put("screen", prefix(s(r, "screen")));
+                u.put("file", prefix(s(f, "file")));
+                u.put("role", s(f, "role"));
+                u.put("depth", f.get("depth"));
+                used.add(u);
+            }
+        }
+        c.getExtra().put(SCREEN_FILES, used);
         if (!facts.aliases().isEmpty()) {
             c.getExtra().put(ROUTE_ALIASES, new LinkedHashMap<>(facts.aliases())); // legacy menu URL -> route (legacyPaths)
         }
@@ -143,6 +160,10 @@ public class ReactAdapter implements FrontendAdapter {
             if ("MODAL".equals(s(r, "kind"))) {
                 sc.setScreenType("P");
                 sc.setTypeRule("OPEN_CALL");
+            } else if ("LAYOUT".equals(s(r, "kind"))) {
+                // the frame around every page (header, menu, logout): its own screen, flagged as layout
+                sc.setLayout(true);
+                sc.setTypeRule("LAYOUT");
             } else {
                 ScreenTypeClassifier.Decision d = ScreenTypeClassifier.byName(base, settings.getJsp().getTypeSuffix());
                 if (d == null && !base.equals(name)) {

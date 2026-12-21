@@ -154,7 +154,14 @@ public final class SysValues {
     }
 
     public static Long num(Object v) {
-        return v instanceof Number n ? n.longValue() : v == null ? null : Long.valueOf(v.toString());
+        // if 문으로 둔다: 삼항식으로 쓰면 n.longValue()(long) 때문에 결과가 long으로 언박싱되어 null에서 NPE가 난다
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Number n) {
+            return n.longValue();
+        }
+        return Long.valueOf(v.toString());
     }
 
     public static Long num(Map<String, Object> row, String col) {

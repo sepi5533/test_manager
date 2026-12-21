@@ -226,12 +226,49 @@ const Tg = (() => {
 
   /** Dialog element with title / body / actions parts; the shared one keeps its ids (other screens close it by id). */
   function newDialogEl(shared) {
-    const d = el('dialog', 'uf-dialog');
+    const d = el('dialog', 'uf-dialog tg-dlg');
     if (shared) d.id = 'tg-dlg';
     d.dataset.testid = shared ? 'tg-dialog' : 'tg-dialog-nested';
     d.appendChild(Object.assign(el('h3'), shared ? { id: 'tg-dlg-title' } : {}));
-    d.appendChild(Object.assign(el('div'), shared ? { id: 'tg-dlg-body' } : {}));
+    d.appendChild(Object.assign(el('div', 'tg-dlg-body'), shared ? { id: 'tg-dlg-body' } : {}));
     d.appendChild(Object.assign(el('div', 'actions'), shared ? { id: 'tg-dlg-actions' } : {}));
+    // resize grip: the dialog leaves its centred place for its current one, then the corner follows the pointer
+    // (the width cap of 760px / 980px wide is lifted up to the window)
+    const grip = el('div', 'tg-dlg-grip');
+    grip.title = '끌어서 창 크기 조절';
+    // the dialog leaves its centred place for where it is now (its size kept), so it can follow the pointer
+    const pin = () => {
+      const r = d.getBoundingClientRect();
+      Object.assign(d.style, { left: r.left + 'px', top: r.top + 'px', right: 'auto', bottom: 'auto', width: r.width + 'px', height: r.height + 'px' });
+      d.classList.add('tg-resized');
+      return r;
+    };
+    const drag = (handle, onMove) => handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button, a, input, select, textarea')) return;
+      e.preventDefault();
+      const r = pin();
+      handle.setPointerCapture(e.pointerId);
+      const move = (m) => onMove(r, m.clientX - e.clientX, m.clientY - e.clientY);
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    });
+    // lower right grip: the corner follows the pointer
+    drag(grip, (r, dx, dy) => {
+      d.style.width = Math.max(320, Math.min(window.innerWidth - r.left - 8, r.width + dx)) + 'px';
+      d.style.height = Math.max(200, Math.min(window.innerHeight - r.top - 8, r.height + dy)) + 'px';
+    });
+    // title bar: moves the dialog, kept with its title on screen
+    drag(d.firstChild, (r, dx, dy) => {
+      d.style.left = Math.max(-r.width + 80, Math.min(window.innerWidth - 80, r.left + dx)) + 'px';
+      d.style.top = Math.max(0, Math.min(window.innerHeight - 40, r.top + dy)) + 'px';
+    });
+    d.appendChild(grip);
     document.body.appendChild(d);
     return d;
   }
@@ -251,8 +288,11 @@ const Tg = (() => {
       const shared = dialogEl();
       const nested = shared.open;
       const d = nested ? newDialogEl(false) : shared;
-      const [titleEl, b, acts] = d.children;
+      const [titleEl, b, acts] = d.children; // the grip comes after them
       d.classList.toggle('tg-wide', !!wide);
+      // each opening starts at the default size again
+      d.classList.remove('tg-resized');
+      for (const p of ['left', 'top', 'right', 'bottom', 'width', 'height']) d.style[p] = '';
       titleEl.textContent = title;
       b.textContent = '';
       b.appendChild(body);
@@ -441,6 +481,7 @@ const Tg = (() => {
   const SCREEN_LINK_BADGE = {
     LINKED: ['화면 연결', 'b-confirmed'],
     DEFINED_ONLY: ['미호출 함수', 'b-warn'],
+    SERVER_ONLY: ['서버 호출', 'b-none'],
     UNLINKED: ['화면 없음', 'b-none'],
     NO_SCREEN: ['화면 없는 시스템', 'b-none'],
   };

@@ -12,7 +12,7 @@
   const enc = encodeURIComponent;
   const RUNNING = ['ACCEPTED', 'RUNNING'];
   const STAGES_BE = ['ACCEPTED', 'SOURCE_READY', 'PARSED', 'SQL_ANALYZED', 'META_LOADED', 'FLOW_BUILT', 'DIFFED', 'AI_DONE', 'COMPLETED'];
-  const STAGES_FE = ['ACCEPTED', 'SOURCE_READY', 'FE_SCANNED', 'FE_PARSED', 'FE_LINKED', 'COMPLETED'];
+  const STAGES_FE = ['ACCEPTED', 'SOURCE_READY', 'FE_SCANNED', 'FE_PARSED', 'FE_LINKED', 'DIFFED', 'COMPLETED'];
   const RUN_BADGE = { ACCEPTED: ['대기', 'b-none'], RUNNING: ['실행 중', 'b-draft'], COMPLETED: ['완료', 'b-confirmed'], FAILED: ['실패', 'b-stale'], PARTIAL: ['일부', 'b-warn'] };
   const timers = new Set();
   /** AI option of a RUN with Java stages (BACKEND / FULL): the AI_DONE stage of the RUN itself. */
@@ -49,6 +49,42 @@
     t.dataset.tip = text;
     // inside a <label> a click would otherwise move focus to the field
     t.addEventListener('click', (e) => e.preventDefault());
+    return t;
+  }
+
+  /**
+   * "?" in a grid header: the column description floats over the page on hover or focus (fixed position, so the
+   * grid's scroll box does not clip it); a click on it does not sort the column.
+   */
+  let floatTip = null;
+  function headTip(text) {
+    const t = el('span', 'wb-help wb-head-help', '?');
+    t.tabIndex = 0;
+    t.setAttribute('role', 'note');
+    t.setAttribute('aria-label', text);
+    const show = () => {
+      if (!floatTip) {
+        floatTip = el('div', 'wb-float-tip');
+        document.body.appendChild(floatTip);
+      }
+      floatTip.textContent = text;
+      floatTip.style.display = 'block';
+      const r = t.getBoundingClientRect();
+      const w = floatTip.offsetWidth;
+      floatTip.style.left = Math.max(8, Math.min(r.left - 8, window.innerWidth - w - 8)) + 'px';
+      floatTip.style.top = (r.bottom + 6) + 'px';
+    };
+    const hide = () => {
+      if (floatTip) floatTip.style.display = 'none';
+    };
+    t.addEventListener('mouseenter', show);
+    t.addEventListener('focus', show);
+    t.addEventListener('mouseleave', hide);
+    t.addEventListener('blur', hide);
+    t.addEventListener('click', (e) => {
+      e.stopPropagation();
+      show();
+    });
     return t;
   }
 
@@ -1083,6 +1119,7 @@
       loadTables();
     }
 
+    let tableList = [];
     async function loadTables() {
       resultRun = Number(runSel.value);
       const h = new URLSearchParams(location.hash.slice(1));
@@ -1102,14 +1139,25 @@
         side.appendChild(el('p', 'tg-err', e.message));
         return;
       }
+      tableList = list;
       for (const [g, label] of TABLE_GROUPS) {
         const items = list.filter((t) => t.group === g);
         if (!items.length) continue;
         side.appendChild(el('h4', null, label));
         const ul = el('ul');
+        let section = null;
         for (const t of items) {
+          // sub-heading of the change detection entries: ▸ 변경 영향도 (기준 #95 대비)
+          if (t.section && t.section !== section) {
+            const h = el('li', 'wb-section');
+            h.dataset.testid = 'wb-section-' + g;
+            h.append(el('span', null, '▸ ' + t.section), el('em', null, t.sectionNote ? ' (' + t.sectionNote + ')' : ''));
+            ul.appendChild(h);
+          }
+          section = t.section || null;
           const li = el('li', (t.rows ? '' : 'empty') + (state.table === t.name ? ' on' : '') + (t.filtered === false ? ' na' : ''));
           li.dataset.testid = 'wb-table-' + t.name;
+          if (t.section) li.classList.add('sec-item');
           li.title = t.name + (t.error ? ' — ' + t.error : '') + (t.filtered === false ? ' — 화면 구분과 무관 (RUN 전체 행)' : '');
           li.append(el('span', null, t.label), el('b', null, t.rows == null ? '-' : Number(t.rows).toLocaleString()));
           li.addEventListener('click', () => {
@@ -1118,7 +1166,7 @@
             loadRows();
           });
           ul.appendChild(li);
-          // per-value sub-items (screen link: 화면 연결 / 미호출 함수 / 화면 없음); a click lists those rows
+          // per-value sub-items (screen link: 화면 연결 / 미호출 함수 / 서버 호출 / 화면 없음); a click lists those rows
           for (const b of t.breakdown || []) {
             const sub = el('li', 'sub' + (b.rows ? '' : ' empty'));
             sub.dataset.testid = 'wb-table-' + t.name + '-' + b.value;
@@ -1156,10 +1204,13 @@
 
     async function loadRows() {
       main.textContent = '';
+      if (floatTip) floatTip.style.display = 'none';
       const base = '/api/v1/runs/' + resultRun + '/tables/' + enc(state.table);
       let r;
       try {
-        r = await Api.get(base + '?' + query({ page: state.page, size: state.size }));
+        // the menu tree is read whole (up to 500 rows) so folding does not stop at a page edge
+        const treeSize = state.table === 'TB_FE_MENU' && !state.sort ? 500 : state.size;
+        r = await Api.get(base + '?' + query({ page: state.page, size: treeSize }));
       } catch (e) {
         main.appendChild(el('p', 'tg-err', e.message));
         return;
@@ -1170,6 +1221,8 @@
       if (r.screenGroup && !r.groupApplied) {
         main.appendChild(el('p', 'muted', '이 테이블은 화면 구분과 무관해 RUN 전체 행을 보여줍니다.'));
       }
+      const entry = tableList.find((x) => x.name === state.table);
+      if (entry && entry.section) main.appendChild(impactSummaryBox(entry));
 
       const bar = el('div', 'wb-actions');
       const colSel = select([['', '전체 문자 열']].concat(r.columns.map((x) => [x.name, x.name + (x.comment ? ' (' + x.comment + ')' : '')])), state.col);
@@ -1218,7 +1271,7 @@
         const th = el('th');
         th.title = col.name + ' · ' + col.type + (col.comment ? '\n' + col.comment : '');
         th.appendChild(el('span', null, col.name + (state.sort === col.name ? (state.desc ? ' ▼' : ' ▲') : '')));
-        if (col.comment) th.appendChild(el('small', null, col.comment));
+        if (col.comment) th.appendChild(headTip(col.comment));
         if (!/LOB/.test(col.type)) {
           th.classList.add('sortable');
           th.addEventListener('click', () => {
@@ -1231,13 +1284,34 @@
         hr.appendChild(th);
       });
       t.appendChild(hr);
+      const tree = r.tree ? menuTree(r) : null;
+      const unusedCol = r.columns.findIndex((c) => c.name === 'UNUSED_HINT');
       for (const [ri, rowVals] of r.rows.entries()) {
         const tr = el('tr');
+        // an UNLINKED endpoint no screen source even names: shown in red (TB_FE_ENDPOINT_LINK.UNUSED_HINT)
+        const unused = unusedCol >= 0 && rowVals[unusedCol] != null ? String(rowVals[unusedCol]) : null;
+        if (unused) tr.classList.add('wb-row-unused');
         tr.appendChild(el('td', 'wb-rowno', String(r.page * r.size + ri + 1)));
         rowVals.forEach((v, i) => {
           const s = v == null ? '' : String(v);
           const td = el('td', v == null ? 'null' : null, s.length > 120 ? s.slice(0, 120) + '…' : s);
-          if (s.length > 120) td.title = s.slice(0, 2000);
+          if (s.length > 24) td.title = s.slice(0, 2000);
+          if (unused && i === unusedCol) td.classList.add('wb-unused-text');
+          // impact level: A red, B orange, C blue, D grey (TB_IMPACT_ITEM.IMPACT_LEVEL)
+          if (r.columns[i].name === 'IMPACT_LEVEL' && /^[ABCD]$/.test(s)) {
+            td.textContent = '';
+            td.appendChild(el('span', 'wb-level wb-level-' + s, { A: 'A 직접', B: 'B 영향', C: 'C 간접', D: 'D 참고' }[s]));
+          }
+          // link risk severity (TB_IMPACT_RISK.SEVERITY): same colours as levels A / B / C
+          if (r.columns[i].name === 'SEVERITY' && /^(HIGH|MEDIUM|LOW)$/.test(s)) {
+            td.textContent = '';
+            td.appendChild(el('span', 'wb-level wb-level-' + { HIGH: 'A', MEDIUM: 'B', LOW: 'C' }[s], { HIGH: '높음', MEDIUM: '보통', LOW: '낮음' }[s]));
+          }
+          if (unused && r.columns[i].name === 'LINK_STATUS') {
+            const badge = el('span', 'wb-unused-badge', '미사용 추정');
+            badge.title = unused;
+            td.append(' ', badge);
+          }
           if (v != null && /(^|_)SCREEN_ID$/.test(r.columns[i].name)) {
             td.textContent = '';
             const a = el('a', 'wb-screen-link', s);
@@ -1262,11 +1336,74 @@
         });
         const rid = (r.rids || [])[r.rows.indexOf(rowVals)];
         tr.addEventListener('click', () => rowDialog(r, rowVals, rid));
+        if (tree) tree.decorate(tr, rowVals);
         t.appendChild(tr);
       }
+      if (tree) main.appendChild(tree.bar);
       const sc = el('div', 'wb-scroll wb-result-scroll');
       sc.appendChild(t);
       main.appendChild(sc);
+    }
+
+    /**
+     * Menu table in tree order: MENU_NAME indented by level, a row with children folds or unfolds when its name
+     * is clicked, and a bar shows the tree down to a level. Rows must come parent first (backend tree order).
+     */
+    function menuTree(r) {
+      const ix = (n) => r.columns.findIndex((c) => c.name === n);
+      const iId = ix('MENU_ID');
+      const iParent = ix('PARENT_MENU_ID');
+      const iLevel = ix('MENU_LEVEL');
+      const iName = ix('MENU_NAME');
+      if (iId < 0 || iParent < 0 || iName < 0) return null;
+      const parents = new Set(r.rows.map((v) => v[iParent]).filter((v) => v != null));
+      const collapsed = new Set();
+      const rows = [];
+      const refresh = () => {
+        const hidden = new Set();
+        for (const row of rows) {
+          const hide = row.parent != null && (hidden.has(row.parent) || collapsed.has(row.parent));
+          row.tr.style.display = hide ? 'none' : '';
+          if (hide && row.id != null) hidden.add(row.id);
+          if (row.icon) row.icon.textContent = collapsed.has(row.id) ? '▸' : '▾';
+        }
+      };
+      const showTo = (level) => {
+        collapsed.clear();
+        rows.forEach((row) => { if (row.icon && row.lv >= level) collapsed.add(row.id); });
+        refresh();
+      };
+      const decorate = (tr, v) => {
+        const id = v[iId];
+        const lv = Math.max(1, Number(iLevel < 0 ? 1 : v[iLevel]) || 1);
+        const hasKids = id != null && parents.has(id);
+        const td = tr.children[iName + 1];
+        const name = v[iName] == null ? '' : String(v[iName]);
+        td.textContent = '';
+        td.classList.add('wb-menu-name');
+        td.style.paddingLeft = (0.5 + (lv - 1) * 1.5) + 'rem';
+        const icon = hasKids ? el('span', 'wb-fold-icon', '▾') : null;
+        if (icon) td.appendChild(icon);
+        td.append((lv > 1 && !hasKids ? '└ ' : '') + name);
+        if (lv === 1) tr.classList.add('wb-menu-top');
+        if (hasKids) {
+          td.classList.add('wb-menu-fold');
+          td.title = '클릭하면 하위 메뉴를 접거나 펼칩니다';
+          td.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
+            refresh();
+          });
+        }
+        rows.push({ id, parent: v[iParent], lv, tr, icon });
+      };
+      const bar = el('div', 'wb-actions wb-fold-bar');
+      bar.append(el('span', 'muted', '메뉴 구조 보기:'),
+        button('수준 1만', 'btn-sec btn-sm', () => showTo(1), 'wb-menu-fold-1'),
+        button('수준 2까지', 'btn-sec btn-sm', () => showTo(2), 'wb-menu-fold-2'),
+        button('모두 펼치기', 'btn-sec btn-sm', () => showTo(99), 'wb-menu-fold-all'),
+        el('span', 'muted', '▾ 메뉴명을 누르면 접고 펼칩니다 · 열 제목을 눌러 정렬하면 트리 보기가 풀립니다'));
+      return { decorate, bar };
     }
 
     /**
@@ -1290,6 +1427,20 @@
       const s = info.screen;
       const box = el('div', 'wb-screen-open');
       box.appendChild(el('p', null, (s.screenName ? s.screenName + ' · ' : '') + (s.filePath || s.screenKey)));
+      const desc = info.description;
+      if (desc && desc.summary) {
+        const d = el('div', 'wb-screen-desc');
+        d.dataset.testid = 'wb-screen-desc';
+        d.appendChild(el('h4', null, '기능 설명'));
+        d.appendChild(el('p', null, desc.summary));
+        if ((desc.points || []).length) {
+          const ul = el('ul', 'muted');
+          // how the screen is chosen (request parameter) is the key to opening it: shown in bold blue
+          for (const p of desc.points) ul.appendChild(el('li', p.startsWith('화면 선택 방식:') ? 'wb-desc-key' : null, p));
+          d.appendChild(ul);
+        }
+        box.appendChild(d);
+      }
 
       const baseKey = 'TM_SCREEN_BASE_' + proj;
       // the system's default environment first (system management › 실행 환경), then the last typed address
@@ -1307,12 +1458,18 @@
         baseRow.appendChild(envSel);
       }
       baseRow.appendChild(base);
-      box.appendChild(field('대상 시스템 주소', baseRow));
 
-      const path = input('text', info.urls.length ? info.urls[0].url : '');
-      path.placeholder = '/cosy/auth/list.do';
+      const inc = info.includedBy || { total: 0, menus: [] };
+      const parents = info.parents || [];
+      // a fragment with nothing visible is never opened by itself: no screen URL, candidates or 새 탭에서 열기
+      const noView = !!(desc && desc.noView);
+      if (!noView || inc.total || parents.length) box.appendChild(field('대상 시스템 주소', baseRow));
+      const firstInc = (inc.menus || []).find((m) => m.url);
+      const path = input('text', info.urls.length ? info.urls[0].url : firstInc ? firstInc.url : '');
+      // a screen picked by a request parameter: the example is only a hint, never filled in for the user
+      path.placeholder = (desc && desc.urlExample) || '/cosy/auth/list.do';
       path.dataset.testid = 'wb-screen-path';
-      box.appendChild(field('화면 URL', path));
+      if (!noView) box.appendChild(field('화면 URL', path));
 
       const err = el('p', 'tg-err');
       const open = (p) => {
@@ -1332,7 +1489,10 @@
         return true;
       };
 
-      if (info.urls.length) {
+      if (noView) {
+        // the description already says it is not opened alone; point at the containing screens when there are any
+        if (inc.total || parents.length) box.appendChild(el('p', 'muted', '아래 이 조각을 포함하는 화면을 열어 동작을 확인하세요.'));
+      } else if (info.urls.length) {
         const SRC = { MENU: '메뉴 매핑', CONTROLLER: '컨트롤러', DIRECT: '직접', ROUTE: '라우트', FOLDER_GUESS: '추정' };
         const t = el('table', 'tg-kv');
         for (const c of info.urls) {
@@ -1358,11 +1518,44 @@
           box.appendChild(el('p', 'muted', '분석 결과로 확정된 URL이 없어 같은 폴더의 메뉴 URL을 추정으로 보여줍니다. '
             + '목록이 아닌 상세·등록 화면은 보통 파라미터가 필요하므로 목록에서 들어가세요.'));
         }
+      } else if (inc.total) {
+        box.appendChild(el('p', 'muted', '이 화면을 직접 여는 URL은 없습니다. 메뉴 화면 안에 끼워 쓰는 조각이라, 아래 메뉴를 열면 그 화면 안에서 함께 동작합니다.'));
+      } else if (desc && desc.urlExample) {
+        box.appendChild(el('p', 'muted', '이 화면은 고정 URL 없이 요청 파라미터로 지정해 여는 화면입니다. 기능 설명의 "화면 선택 방식"을 보고 '
+          + 'URL을 직접 입력하세요 (입력 칸의 회색 글자는 예시입니다).'));
+      } else if (s.techType && !/^(JSP|HTML)/i.test(s.techType)) {
+        box.appendChild(el('p', 'muted', '이 ' + s.techType + ' 화면의 라우트(URL)를 분석 결과에서 찾지 못했습니다. '
+          + 'SPA 화면은 소스 파일 경로(.tsx 등)로는 열리지 않고 라우트 주소(예: /reports)로 열립니다. '
+          + '앱의 라우트 정의(routes, paths)에서 주소를 확인해 직접 입력하세요.'));
       } else {
         box.appendChild(el('p', 'muted', '이 화면의 URL을 분석 결과에서 찾지 못했습니다 (WEB-INF 아래 JSP는 컨트롤러를 거쳐야 열립니다). '
           + 'URL을 직접 입력하세요. 같은 프로젝트에 Java 소스를 분석한 백엔드 RUN이 있으면 그 컨트롤러 URL이 후보로 나옵니다.'));
       }
-      const parents = info.parents || [];
+      if (inc.total) {
+        box.appendChild(el('h4', null, '이 화면을 포함하는 메뉴 (' + inc.total + ')'));
+        box.appendChild(el('p', 'muted', '이 메뉴들의 화면이 이 조각을 include합니다. 메뉴 URL은 이 조각이 아니라 그 메뉴 화면을 엽니다'
+          + (inc.total > inc.menus.length ? ' (처음 ' + inc.menus.length + '개만 표시).' : '.')));
+        const mt = el('table', 'tg-kv');
+        mt.dataset.testid = 'wb-screen-included-by';
+        for (const m of inc.menus) {
+          const tr = el('tr');
+          tr.append(el('td', null, m.menuId || ''), el('td', null, m.menuName || ''), el('td', m.url ? null : 'muted', m.url || 'URL 없음'), el('td'));
+          if (m.url) {
+            tr.lastChild.appendChild(button('열기', 'btn-sm', () => {
+              path.value = m.url;
+              open(m.url);
+            }));
+            tr.addEventListener('click', () => {
+              path.value = m.url;
+            });
+          }
+          mt.appendChild(tr);
+        }
+        const sc = el('div', 'wb-scroll');
+        sc.style.maxHeight = '14rem';
+        sc.appendChild(mt);
+        box.appendChild(sc);
+      }
       if (parents.length) {
         box.appendChild(el('h4', null, '이 화면을 포함하는 화면 (' + parents.length + (parents.length >= 30 ? '+' : '') + ')'));
         box.appendChild(el('p', 'muted', '다른 화면 안에 끼워 쓰는 컴포넌트입니다. 단독으로 열면 레이아웃·스타일 없이 보이거나 '
@@ -1388,21 +1581,253 @@
         sc.appendChild(pt);
         box.appendChild(sc);
       }
-      box.appendChild(el('p', 'muted', '대상 시스템이 실행 중이어야 하며, 로그인이 필요한 화면은 새 탭에서 먼저 로그인하세요.'));
+      if (!noView || inc.total || parents.length) {
+        box.appendChild(el('p', 'muted', '대상 시스템이 실행 중이어야 하며, 로그인이 필요한 화면은 새 탭에서 먼저 로그인하세요.'));
+      }
       box.appendChild(err);
-      Tg.dialog('화면 열기 · SCREEN_ID ' + screenId, box, [['닫기', false], ['새 탭에서 열기', true, 'wb-screen-go']],
+      Tg.dialog('화면 열기 · SCREEN_ID ' + screenId, box,
+        noView ? [['닫기', false]] : [['닫기', false], ['새 탭에서 열기', true, 'wb-screen-go']],
         () => open(path.value), true);
+    }
+
+    // ---------------------------------------------------------------- change impact (영향도 4차)
+
+    /** Opens one catalog entry, optionally filtered (col + q, q "=VALUE" exact). */
+    function showTable(name, col, q) {
+      Object.assign(state, { table: name, col: col || '', q: q || '', sort: '', desc: false, page: 0 });
+      side.querySelectorAll('li').forEach((x) => x.classList.toggle('on', x.dataset.testid === 'wb-table-' + name));
+      loadRows();
+    }
+
+    const IMPACT_LEVEL_NAMES = { A: 'A 직접', B: 'B 영향', C: 'C 간접', D: 'D 참고' };
+
+    /** Summary of the RUN's change detection and impact above the change / impact lists, with report and re-run. */
+    function impactSummaryBox(entry) {
+      const box = el('div', 'wb-impact-sum');
+      box.dataset.testid = 'wb-impact-summary';
+      box.appendChild(el('span', 'muted', '변경 영향도 요약 불러오는 중…'));
+      Api.get('/api/v1/runs/' + resultRun + '/impact/summary').then((s) => {
+        box.textContent = '';
+        if (!s || !s.status) {
+          box.appendChild(el('span', 'muted', '이 RUN은 변경 감지를 하지 않았습니다.'));
+          return;
+        }
+        const sum = s.summary || {};
+        const imp = s.impact || {};
+        const line = el('div', 'wb-impact-line');
+        line.appendChild(el('b', null, s.baseRunId ? '기준 #' + s.baseRunId + ' 대비' : '기준 회차 없음'));
+        line.appendChild(el('span', null, ' · 변경 ' + (sum.total || 0) + '건'
+          + (sum.analyzerOnly ? ' (분석 결과만 다른 변경 ' + sum.analyzerOnly + '건 포함)' : '')));
+        line.appendChild(el('span', null, ' · 검증 대상 '));
+        for (const l of ['A', 'B', 'C', 'D']) {
+          const n = (imp.byLevel || {})[l];
+          if (n) line.append(el('span', 'wb-level wb-level-' + l, IMPACT_LEVEL_NAMES[l] + ' ' + n), ' ');
+        }
+        if (!imp.total) line.appendChild(el('span', 'muted', '0건 '));
+        const risks = Object.values(imp.risks || {}).reduce((a, b) => a + b, 0);
+        line.appendChild(el('span', risks ? 'wb-impact-risk' : 'muted', ' · 연결 위험 ' + risks + '건'));
+        // review progress of this list's domain (items) or of the risks
+        const rv = s.review || {};
+        const counts = entry.table === 'TB_IMPACT_RISK' ? (rv.risks || {}).FRONTEND : (rv.items || {})[entry.group];
+        if (counts && entry.table !== 'TB_CHG_ITEM') {
+          const total = Object.values(counts).reduce((a, b) => a + b, 0);
+          const done = (counts.CHECKED || 0) + (counts.NA || 0);
+          const p = el('span', 'wb-impact-review', ' · 검토 ' + done + ' / ' + total + ' (확인 ' + (counts.CHECKED || 0) + ', 해당 없음 ' + (counts.NA || 0) + ')');
+          p.dataset.testid = 'wb-impact-review';
+          line.appendChild(p);
+        }
+        box.appendChild(line);
+        for (const m of [s.message, s.impactMessage]) if (m) box.appendChild(el('div', 'muted', m));
+        if (s.status !== 'DONE') box.appendChild(el('div', 'muted', '변경 감지 상태: ' + s.status));
+        const acts = el('div', 'wb-actions');
+        const rep = link('보고서 (인쇄·PDF)', Api.base + '/api/v1/runs/' + resultRun + '/impact/report', 'wb-impact-report');
+        rep.target = '_blank';
+        acts.append(rep,
+          button('기준 회차 바꿔 다시 비교', 'btn-sec btn-sm', () => recompare(s.baseRunId), 'wb-impact-recompare'),
+          button('다시 전파', 'btn-sec btn-sm', () => rerun('/propagate', '다시 전파'), 'wb-impact-repropagate'));
+        box.appendChild(acts);
+      }).catch((e) => {
+        box.textContent = '';
+        box.appendChild(el('span', 'tg-err', e.message));
+      });
+      return box;
+    }
+
+    async function rerun(path, title) {
+      const wait = el('p', 'muted', title + ' 중… (큰 프로젝트는 수십 초 걸릴 수 있습니다)');
+      const p = Api.post('/api/v1/runs/' + resultRun + '/impact' + path);
+      Tg.dialog(title, wait, []);
+      try {
+        await p;
+        document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+        loadTables();
+      } catch (e) {
+        wait.className = 'tg-err';
+        wait.textContent = e.message;
+      }
+    }
+
+    async function recompare(curBase) {
+      const run = runs.find((x) => x.runId === resultRun) || {};
+      const cands = runs.filter((x) => x.runId !== resultRun && x.status === 'COMPLETED' && x.projectCode === run.projectCode
+        && (x.sourceKind || 'BACKEND') === (run.sourceKind || 'BACKEND'));
+      const box = el('div');
+      if (!cands.length) {
+        box.appendChild(el('p', null, '같은 프로젝트·분석 종류의 완료된 다른 회차가 없습니다.'));
+        Tg.dialog('기준 회차 바꿔 다시 비교', box, [['닫기', false]]);
+        return;
+      }
+      const sel = select(cands.map((x) => [String(x.runId), '#' + x.runId + ' · ' + dt(x.startedAt || x.createdAt)
+        + ' · ' + (x.sourcePath || x.repoUrl || '')]), String(curBase || cands[0].runId));
+      sel.dataset.testid = 'wb-impact-base';
+      box.append(el('p', null, 'RUN #' + resultRun + '를 고른 회차와 다시 비교하고 영향을 다시 전파합니다. 변경 목록은 새로 만들어지고, 다시 찾은 대상의 검토 상태는 유지됩니다.'), sel);
+      const ok = await Tg.dialog('기준 회차 바꿔 다시 비교', box, [['취소', false], ['비교', true, 'wb-impact-recompare-ok']]);
+      if (ok) rerun('/changes?baseRunId=' + enc(sel.value), '다시 비교');
+    }
+
+    /** "a ← b ⇐ c … d ⋯ e" → numbered steps with what links each to the previous one. */
+    function pathSteps(text) {
+      const ol = el('ol', 'wb-impact-path');
+      const parts = String(text).split(/ (←|⇐|…|⋯) /);
+      const how = { '←': '을(를) 호출', '⇐': '구현한 인터페이스를 통해 호출', '…': '흐름으로 연결', '⋯': '화면·테이블·메뉴로 연결' };
+      for (let i = 0; i < parts.length; i += 2) {
+        const li = el('li');
+        if (i > 0) li.appendChild(el('small', 'muted', '↑ ' + how[parts[i - 1]] + '  '));
+        li.appendChild(el('span', null, parts[i]));
+        ol.appendChild(li);
+      }
+      return ol;
+    }
+
+    /** Impact row popup: reach path, links (cause, screen, caused items) and review buttons. */
+    function impactPanel(r, vals) {
+      const v = (name) => {
+        const i = r.columns.findIndex((c) => c.name === name);
+        return i < 0 ? null : vals[i];
+      };
+      const panel = el('div', 'wb-impact-panel');
+      panel.dataset.testid = 'wb-impact-panel';
+      const close = () => panel.closest('dialog') && panel.closest('dialog').close();
+      const links = el('div', 'wb-actions');
+      if (v('PATH_TEXT')) {
+        panel.appendChild(el('h4', null, '도달 경로 (바뀐 곳 → 이 대상)'));
+        panel.appendChild(pathSteps(v('PATH_TEXT')));
+      }
+      if (v('CAUSE_CHG_ID') != null) {
+        links.appendChild(button('원인 변경 보기', 'btn-sec btn-sm', async () => {
+          try {
+            const c = await Api.get('/api/v1/runs/' + resultRun + '/impact/changes/' + v('CAUSE_CHG_ID'));
+            close();
+            showTable('TB_CHG_ITEM@' + c.DOMAIN, 'CHG_ID', '=' + c.CHG_ID);
+          } catch (e) {
+            Tg.dialog('원인 변경', el('p', 'tg-err', e.message), [['닫기', true]]);
+          }
+        }, 'wb-impact-cause'));
+      }
+      if (r.table.startsWith('TB_CHG_ITEM')) {
+        for (const [d, label] of [['BACKEND', '백엔드'], ['FRONTEND', '화면']]) {
+          if (tableList.some((t) => t.name === 'TB_IMPACT_ITEM@' + d && t.rows)) {
+            links.appendChild(button('이 변경 때문인 ' + label + ' 검증 대상', 'btn-sec btn-sm', () => {
+              close();
+              showTable('TB_IMPACT_ITEM@' + d, 'CAUSE_CHG_ID', '=' + v('CHG_ID'));
+            }, 'wb-impact-caused-' + d));
+          }
+        }
+      }
+      // a screen of a screen RUN (for a backend RUN: the screen RUN in DETAIL_JSON)
+      let detail = {};
+      try {
+        detail = v('DETAIL_JSON') ? JSON.parse(v('DETAIL_JSON')) : {};
+      } catch (e) {
+        detail = {};
+      }
+      const screenId = v('OBJ_TYPE') === 'SCREEN' ? v('OBJ_ID') : v('SCREEN_ID');
+      const feRun = detail.feRunId || v('FE_RUN_ID') || resultRun;
+      if (screenId != null && Number(feRun) === resultRun) {
+        links.appendChild(button('화면 열기', 'btn-sec btn-sm', () => openScreenDialog(Number(screenId)), 'wb-impact-screen'));
+      } else if (screenId != null) {
+        links.appendChild(el('span', 'muted', '화면 분석 회차 #' + feRun + '의 화면입니다'));
+      }
+      if (links.childNodes.length) panel.appendChild(links);
+      // review
+      const idCol = r.table.startsWith('TB_IMPACT_ITEM') ? 'IMPACT_ID' : r.table === 'TB_IMPACT_RISK' ? 'RISK_ID' : null;
+      if (idCol && v(idCol) != null) {
+        const rv = el('div', 'wb-impact-reviewbox');
+        const st = v('REVIEW_STATUS');
+        rv.appendChild(el('h4', null, '검토 · ' + (st === 'CHECKED' ? '확인 완료' : st === 'NA' ? '해당 없음' : '미검토')
+          + (v('REVIEWED_BY') ? ' (' + v('REVIEWED_BY') + (v('REVIEWED_AT') ? ', ' + v('REVIEWED_AT') : '') + ')' : '')));
+        const note = el('input');
+        note.value = v('REVIEW_NOTE') || '';
+        note.placeholder = '검토 메모 (선택)';
+        note.dataset.testid = 'wb-impact-note';
+        const msg = el('span', 'tg-err');
+        const send = async (status) => {
+          try {
+            await Api.put('/api/v1/runs/' + resultRun + '/impact/review', {
+              kind: idCol === 'IMPACT_ID' ? 'ITEM' : 'RISK', ids: [v(idCol)], status, note: note.value.trim(),
+            });
+            close();
+            loadRows();
+          } catch (e) {
+            msg.textContent = e.message;
+          }
+        };
+        const acts = el('div', 'wb-actions');
+        acts.append(note, button('확인 완료', 'btn-sm', () => send('CHECKED'), 'wb-impact-checked'),
+          button('해당 없음', 'btn-sec btn-sm', () => send('NA'), 'wb-impact-na'),
+          button('미검토로', 'btn-sec btn-sm', () => send(null), 'wb-impact-open'), msg);
+        rv.appendChild(acts);
+        panel.appendChild(rv);
+      }
+      return panel;
     }
 
     /** Row detail; editable columns become inputs (empty = NULL) and 저장 sends only the changed cells. */
     async function rowDialog(r, vals, rid) {
       const box = el('div');
       const t = el('table', 'tg-kv wb-row-edit');
+      // column / value split: drag the line between them; the share of the label column is kept for next time
+      const labelCol = el('col');
+      const valueCol = el('col');
+      const KEY = 'TM_ROW_LABEL_PCT';
+      const pct = Math.min(80, Math.max(10, Number(localStorage.getItem(KEY)) || 35));
+      labelCol.style.width = pct + '%';
+      const cg = el('colgroup');
+      cg.append(labelCol, valueCol);
+      t.appendChild(cg);
+      const splitter = (th) => {
+        const h = el('span', 'wb-col-split');
+        h.title = '끌어서 항목·값 칸 폭 조절 (두 번 누르면 기본 폭)';
+        h.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const total = t.getBoundingClientRect().width;
+          const start = th.getBoundingClientRect().width;
+          h.setPointerCapture(e.pointerId);
+          const move = (m) => {
+            const p = Math.min(80, Math.max(10, ((start + m.clientX - e.clientX) / total) * 100));
+            labelCol.style.width = p.toFixed(1) + '%';
+          };
+          const up = () => {
+            h.removeEventListener('pointermove', move);
+            h.removeEventListener('pointerup', up);
+            localStorage.setItem(KEY, parseFloat(labelCol.style.width));
+          };
+          h.addEventListener('pointermove', move);
+          h.addEventListener('pointerup', up);
+        });
+        h.addEventListener('dblclick', () => {
+          labelCol.style.width = '35%';
+          localStorage.removeItem(KEY);
+        });
+        th.appendChild(h);
+      };
       const fields = [];
       r.columns.forEach((col, i) => {
         const tr = el('tr');
         const th = el('th', null, col.name);
         if (col.comment) th.appendChild(el('small', null, ' ' + col.comment));
+        splitter(th);
         const td = el('td');
         const v = vals[i] == null ? '' : String(vals[i]);
         // CLOB longer than the cell cap arrives cut ("… (N자)"): editing it would lose the rest
@@ -1427,6 +1852,15 @@
       });
       const err = el('p', 'tg-err');
       box.append(t, err);
+      if (/^TB_(IMPACT_ITEM|IMPACT_RISK|CHG_ITEM)(@|$)/.test(r.table)) box.insertBefore(impactPanel(r, vals), t);
+      const ui = r.columns.findIndex((c) => c.name === 'UNUSED_HINT');
+      if (ui >= 0 && vals[ui] != null) {
+        const warn = el('div', 'wb-unused-note');
+        warn.dataset.testid = 'wb-unused-note';
+        warn.append(el('strong', null, '미사용 추정'), el('span', null, ' · ' + vals[ui]
+          + '. 분석기가 놓친 호출이 아니라 화면에서 쓰지 않는 API일 가능성이 큽니다. 다른 시스템·배치에서 부르는지 확인한 뒤 정리하세요.'));
+        box.insertBefore(warn, t);
+      }
       if (!fields.length) {
         Tg.dialog(r.label + ' · ' + r.table, box, [], null, true);
         return;

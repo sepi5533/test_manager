@@ -114,7 +114,7 @@ public final class TestGenEngine {
         sc.setTestKind(StepPlanner.testKind(f, channel));
         sc.setHeader(HeaderBuilder.scenario(f, channel, profile, scope, o.requirements(), sc.getScenarioName()));
         sc.getOrigin().put("screenLink", f.getScreenLink());
-        if ("DEFINED_ONLY".equals(f.getScreenLink()) || "UNLINKED".equals(f.getScreenLink())) {
+        if (StepPlanner.backendOnly(f) && !"NO_SCREEN".equals(f.getScreenLink())) {
             warnings.add("W3:화면에서 호출하지 않는 엔드포인트(" + f.getScreenLink() + ") — 백엔드 API 테스트로 생성: 권한·응답·DB 반영 확인");
         }
         if ("UI".equals(channel) && f.getMenus().size() > 1) {

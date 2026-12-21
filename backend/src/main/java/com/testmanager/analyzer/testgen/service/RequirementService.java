@@ -19,6 +19,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.testmanager.analyzer.common.ScenarioRunSql;
 import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
 
@@ -134,7 +135,7 @@ public class RequirementService {
                 + "(SELECT LISTAGG(DISTINCT c.MENU_ID, ' ') FROM TEST_CASE_SPEC c WHERE c.SCENARIO_ID = s.SCENARIO_ID) AS \"menus\" "
                 + "FROM TEST_SCENARIO_MASTER s LEFT JOIN TB_USER_FLOW u ON u.UFLOW_ID = s.FLOW_ID "
                 + "WHERE s.PROJECT_CODE = :p AND s.STATUS <> 'RETIRED' "
-                + (analysisRunId == null ? "" : "AND u.BASE_RUN_ID = :run ") + "ORDER BY s.SCENARIO_ID", p);
+                + (analysisRunId == null ? "" : "AND " + ScenarioRunSql.inRun("run") + " ") + "ORDER BY s.SCENARIO_ID", p);
         int changed = 0;
         int kept = 0;
         int cases = 0;
@@ -252,7 +253,7 @@ public class RequirementService {
         List<Map<String, Object>> scen = jdbc.queryForList("SELECT s.SCENARIO_ID AS \"scenarioId\", s.SCENARIO_NAME AS \"scenarioName\", "
                 + "s.STATUS AS \"status\", JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(1000)) AS \"reqId\" "
                 + "FROM TEST_SCENARIO_MASTER s WHERE s.PROJECT_CODE = :p AND s.STATUS <> 'RETIRED' "
-                + (analysisRunId == null ? "" : "AND EXISTS (SELECT 1 FROM TB_USER_FLOW u WHERE u.UFLOW_ID = s.FLOW_ID AND u.BASE_RUN_ID = :run) ")
+                + (analysisRunId == null ? "" : "AND " + ScenarioRunSql.inRun("run") + " ")
                 + "ORDER BY s.SCENARIO_ID", new MapSqlParameterSource("p", projectCode).addValue("run", analysisRunId));
         Map<String, Map<String, Object>> tcStats = new LinkedHashMap<>();
         for (Map<String, Object> r : jdbc.queryForList("SELECT c.SCENARIO_ID AS \"sid\", COUNT(*) AS \"tc\", "

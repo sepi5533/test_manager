@@ -20,7 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
 import com.testmanager.analyzer.common.JsonUtil;
+import com.testmanager.analyzer.frontend.link.EndpointUsage;
 import com.testmanager.analyzer.frontend.link.ScreenLinkAnalyzer;
+import com.testmanager.analyzer.frontend.link.ServerCallScanner;
 
 /**
  * Screen link of the endpoints of a backend RUN, judged by a frontend RUN (TB_FE_ENDPOINT_LINK). Written at the end
@@ -89,30 +91,107 @@ public class ScreenLinkService {
             throw new AnalyzerException(ErrorCode.API_001, "화면 소스 읽기 실패: " + e.getMessage());
         }
         links = ScreenLinkAnalyzer.withScreenCalls(links, screenCalls(p));
+        links = ScreenLinkAnalyzer.withServerCalls(links, endpoints, serverRefs(p, root));
+        Map<Long, String> words;
+        try {
+            words = ScreenLinkAnalyzer.unusedHints(root, links);
+        } catch (IOException e) {
+            words = Map.of(); // the guess is extra: the link itself is already judged
+        }
+        Map<Long, EndpointUsage.Verdict> usage = EndpointUsage.judge(links, callRefs(p), urlRefs(p), words);
+        long unusedCount = usage.values().stream().filter(v -> v.unusedHint() != null).count();
         jdbc.update("DELETE FROM TB_FE_ENDPOINT_LINK WHERE FE_RUN_ID = :fe", p);
         List<MapSqlParameterSource> batch = new ArrayList<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
         counts.put(ScreenLinkAnalyzer.LINKED, 0);
         counts.put(ScreenLinkAnalyzer.DEFINED_ONLY, 0);
+        counts.put(ScreenLinkAnalyzer.SERVER_ONLY, 0);
         counts.put(ScreenLinkAnalyzer.UNLINKED, 0);
+        counts.put("UNUSED_GUESS", (int) unusedCount);
         for (ScreenLinkAnalyzer.Link l : links) {
             counts.merge(l.status(), 1, Integer::sum);
             batch.add(new MapSqlParameterSource("fe", feRunId).addValue("be", beRunId).addValue("m", l.methodId())
                     .addValue("url", cut(l.urlPath(), 1000)).addValue("st", l.status()).addValue("lr", l.linkedRefs())
                     .addValue("dr", l.definedRefs()).addValue("tr", cut(l.trigger(), 500)).addValue("sf", cut(l.screenFile(), 1000))
-                    .addValue("ev", new SqlParameterValue(Types.CLOB, l.evidence().isEmpty() ? null : JsonUtil.toJson(l.evidence()))));
+                    .addValue("ev", new SqlParameterValue(Types.CLOB, l.evidence().isEmpty() ? null : JsonUtil.toJson(l.evidence())))
+                    .addValue("uh", cut(usage.containsKey(l.methodId()) ? usage.get(l.methodId()).unusedHint() : null, 500))
+                    .addValue("un", cut(usage.containsKey(l.methodId()) ? usage.get(l.methodId()).usageNote() : null, 500)));
         }
         if (!batch.isEmpty()) {
             jdbc.batchUpdate("""
                     INSERT INTO TB_FE_ENDPOINT_LINK (FE_RUN_ID, BE_RUN_ID, METHOD_ID, URL_PATH, LINK_STATUS, LINKED_REFS, DEFINED_REFS,
-                                                     TRIGGER_TEXT, SCREEN_FILE, EVIDENCE_JSON)
-                    VALUES (:fe, :be, :m, :url, :st, :lr, :dr, :tr, :sf, :ev)""", batch.toArray(MapSqlParameterSource[]::new));
+                                                     TRIGGER_TEXT, SCREEN_FILE, EVIDENCE_JSON, UNUSED_HINT, USAGE_NOTE)
+                    VALUES (:fe, :be, :m, :url, :st, :lr, :dr, :tr, :sf, :ev, :uh, :un)""", batch.toArray(MapSqlParameterSource[]::new));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("feRunId", feRunId);
         out.put("beRunId", beRunId);
         out.put("endpoints", links.size());
         out.put("counts", counts);
+        return out;
+    }
+
+    /** Screen calls of the frontend RUN: URL, match status and ambiguous candidates (the unused guess). */
+    private List<EndpointUsage.CallRef> callRefs(MapSqlParameterSource p) {
+        List<EndpointUsage.CallRef> out = new ArrayList<>();
+        jdbc.query("SELECT URL_NORM, MATCH_STATUS, JSON_SERIALIZE(CANDIDATES_JSON RETURNING CLOB) FROM TB_FE_API_CALL WHERE RUN_ID = :fe",
+                p, rs -> {
+                    java.sql.Clob c = rs.getClob(3);
+                    out.add(new EndpointUsage.CallRef(rs.getString(1), rs.getString(2), c == null ? null : clob(c)));
+                });
+        return out;
+    }
+
+    /** URL strings of the frontend RUN's sources (TB_FE_URL_REF). */
+    private List<EndpointUsage.UrlRef> urlRefs(MapSqlParameterSource p) {
+        List<EndpointUsage.UrlRef> out = new ArrayList<>();
+        jdbc.query("SELECT URL_NORM, FILE_PATH, LINE_NO FROM TB_FE_URL_REF WHERE RUN_ID = :fe", p, rs -> {
+            out.add(new EndpointUsage.UrlRef(rs.getString(1), rs.getString(2), rs.getObject(3) == null ? null : rs.getInt(3)));
+        });
+        return out;
+    }
+
+    /** Replaces the URL strings of a frontend RUN: {url (normalized), file, line}. */
+    @Transactional
+    public void saveUrlRefs(long feRunId, List<EndpointUsage.UrlRef> refs) {
+        MapSqlParameterSource p = new MapSqlParameterSource("fe", feRunId);
+        jdbc.update("DELETE FROM TB_FE_URL_REF WHERE RUN_ID = :fe", p);
+        List<MapSqlParameterSource> batch = new ArrayList<>();
+        for (EndpointUsage.UrlRef r : refs) {
+            batch.add(new MapSqlParameterSource("fe", feRunId).addValue("u", cut(r.url(), 1000)).addValue("f", cut(r.file(), 1000))
+                    .addValue("l", r.line()));
+        }
+        if (!batch.isEmpty()) {
+            jdbc.batchUpdate("INSERT INTO TB_FE_URL_REF (RUN_ID, URL_NORM, FILE_PATH, LINE_NO) VALUES (:fe, :u, :f, :l)",
+                    batch.toArray(MapSqlParameterSource[]::new));
+        }
+    }
+
+    /**
+     * Server-side calls of endpoints: URLs in the XML configuration under the screen root and the backend RUN's source
+     * root, and redirects or forwards in the backend RUN's methods.
+     */
+    private List<ServerCallScanner.ServerRef> serverRefs(MapSqlParameterSource p, Path feRoot) {
+        List<Path> roots = new ArrayList<>();
+        if (feRoot != null) {
+            roots.add(feRoot);
+        }
+        List<String> be = jdbc.queryForList("SELECT SOURCE_PATH FROM TB_ANALYSIS_RUN WHERE RUN_ID = :be", p, String.class);
+        if (!be.isEmpty() && be.get(0) != null && !be.get(0).isBlank()) {
+            Path b = Path.of(be.get(0).strip()).toAbsolutePath().normalize();
+            if (feRoot == null || !b.equals(feRoot.toAbsolutePath().normalize())) {
+                roots.add(b);
+            }
+        }
+        List<ServerCallScanner.ServerRef> out = new ArrayList<>(ServerCallScanner.configRefs(roots));
+        List<ServerCallScanner.Method> methods = new ArrayList<>();
+        jdbc.query("SELECT METHOD_ID, CLASS_FQN, METHOD_NAME, CODE_SNIPPET FROM TB_SRC_METHOD WHERE RUN_ID = :be "
+                + "AND (DBMS_LOB.INSTR(CODE_SNIPPET, 'edirect') > 0 OR DBMS_LOB.INSTR(CODE_SNIPPET, 'forward:') > 0 "
+                + "OR DBMS_LOB.INSTR(CODE_SNIPPET, 'getRequestDispatcher') > 0)", p, rs -> {
+                    java.sql.Clob c = rs.getClob(4);
+                    methods.add(new ServerCallScanner.Method(rs.getLong(1), rs.getString(2), rs.getString(3), c == null ? null : clob(c)));
+                });
+        out.addAll(ServerCallScanner.javaRefs(methods, ServerCallScanner.urlConstants(roots)));
         return out;
     }
 

@@ -60,8 +60,9 @@
               WHERE u.PROJECT_CODE = s.PROJECT_CODE AND u.FLOW_KEY_HASH = s.FLOW_KEY_HASH AND u.STATUS = 'CONFIRMED'
                 AND u.UFLOW_ID &lt;&gt; s.FLOW_ID))</if>
         <if test="hashChunks != null">AND (<foreach collection="hashChunks" item="ch" separator=" OR ">s.FLOW_KEY_HASH IN <foreach collection="ch" item="h" open="(" separator="," close=")">#{h}</foreach></foreach>)</if>
-        <if test="analysisRunId != null">AND <if test="otherRuns">NOT</if> EXISTS (SELECT 1 FROM TB_USER_FLOW ur
-              WHERE ur.UFLOW_ID = s.FLOW_ID AND ur.BASE_RUN_ID = #{analysisRunId})</if>
+        <!-- a scenario belongs to every RUN whose analysis has its flow key (as the flow list carries confirmation): ScenarioRunSql -->
+        <if test="analysisRunId != null">AND <if test="otherRuns">NOT</if> EXISTS (SELECT 1 FROM TB_ANALYSIS_FLOW rf
+              WHERE rf.RUN_ID = #{analysisRunId} AND rf.FLOW_KEY_HASH = s.FLOW_KEY_HASH)</if>
     </sql>
 
     <select id="selectScenarios" resultType="map">
@@ -69,7 +70,9 @@
                s.STALE_YN AS "staleYn", s.SPEC_VERSION AS "specVersion", s.FLOW_ID AS "flowId", s.FLOW_VERSION_NO AS "flowVersionNo",
                s.LOCK_VERSION AS "lockVersion", s.OWNER_ID AS "ownerId", s.FLOW_KEY AS "flowKey", s.TEST_KIND AS "testKind",
                TO_CHAR(s.MOD_DT, 'YYYY-MM-DD"T"HH24:MI:SS') AS "modDt",
-               (SELECT ur.BASE_RUN_ID FROM TB_USER_FLOW ur WHERE ur.UFLOW_ID = s.FLOW_ID) AS "analysisRunId",
+               NVL((SELECT MAX(rf.RUN_ID) FROM TB_ANALYSIS_FLOW rf JOIN TB_ANALYSIS_RUN rr ON rr.RUN_ID = rf.RUN_ID
+                     WHERE rf.FLOW_KEY_HASH = s.FLOW_KEY_HASH AND rr.PROJECT_CODE = s.PROJECT_CODE),
+                   (SELECT ur.BASE_RUN_ID FROM TB_USER_FLOW ur WHERE ur.UFLOW_ID = s.FLOW_ID)) AS "analysisRunId",
                (SELECT u.UFLOW_ID FROM TB_USER_FLOW u WHERE u.PROJECT_CODE = s.PROJECT_CODE AND u.FLOW_KEY_HASH = s.FLOW_KEY_HASH
                    AND u.STATUS = 'CONFIRMED') AS "latestUflowId",
                (SELECT u.VERSION_NO FROM TB_USER_FLOW u WHERE u.PROJECT_CODE = s.PROJECT_CODE AND u.FLOW_KEY_HASH = s.FLOW_KEY_HASH

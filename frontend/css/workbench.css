@@ -93,10 +93,13 @@ table.wb-table a { color: var(--primary); cursor: pointer; }
 .wb-tables-main { min-width: 0; }
 .wb-tables-main h3 .muted { font-size: 0.82rem; font-weight: 400; }
 .wb-result-scroll { max-height: 65vh; }
-.wb-result th small { display: block; font-weight: 400; font-size: 0.72rem; color: #9ca3af; white-space: nowrap; }
+.wb-result th { white-space: nowrap; }
+.wb-result th .wb-head-help { margin-left: 0.3rem; vertical-align: middle; }
+.wb-head-help::after, .wb-head-help::before { display: none; }
+.wb-float-tip { position: fixed; z-index: 1000; display: none; max-width: 22rem; padding: 0.45rem 0.6rem; border-radius: 6px; background: #1f2937; color: #fff; font-size: 0.78rem; line-height: 1.45; white-space: normal; box-shadow: 0 4px 12px rgba(0,0,0,.2); pointer-events: none; }
 .wb-result th.sortable { cursor: pointer; }
 .wb-result th.sortable:hover { color: var(--primary); }
-.wb-tables-main .wb-result td { white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+.wb-tables-main .wb-result td { white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .wb-tables-main .wb-result tr:hover td { background: #F8F8F8; cursor: pointer; }
 pre.wb-cell { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 0.8rem; max-height: 240px; overflow: auto; }
 @media (max-width: 900px) { .wb-tables { grid-template-columns: 1fr; } }
@@ -107,6 +110,13 @@ pre.wb-cell { margin: 0; white-space: pre-wrap; word-break: break-all; font-size
 table.wb-row-edit textarea { font: inherit; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; width: 100%; padding: 0.15rem 0.3rem; border: 1px solid var(--border); border-radius: 3px; resize: vertical; box-sizing: border-box; }
 table.wb-row-edit input::placeholder, table.wb-row-edit textarea::placeholder { color: #9ca3af; font-style: italic; }
 table.wb-row-edit tr.changed th { color: #b45309; }
+/* label / value split of the row dialog: fixed layout so the colgroup width rules, a grip on each label cell's edge */
+table.wb-row-edit { table-layout: fixed; }
+table.wb-row-edit th { position: relative; overflow-wrap: anywhere; }
+table.wb-row-edit td input, table.wb-row-edit td textarea { width: 100%; box-sizing: border-box; }
+table.wb-row-edit td pre.wb-cell { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+table.wb-row-edit .wb-col-split { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
+table.wb-row-edit .wb-col-split:hover { background: linear-gradient(90deg, transparent 3px, #9DBCE0 3px 5px, transparent 5px); }
 table.wb-row-edit tr.changed input, table.wb-row-edit tr.changed textarea { border-color: #f59e0b; background: #fffbeb; }
 a.wb-screen-link { color: #0058AB; text-decoration: underline; cursor: pointer; }
 a.wb-screen-link:hover { color: #004484; }
@@ -114,6 +124,11 @@ a.wb-screen-link:hover { color: #004484; }
 .wb-screen-open label.tg-field { display: block; margin-bottom: 0.5rem; }
 .wb-screen-open input[data-testid="wb-screen-path"] { width: 100%; box-sizing: border-box; }
 .wb-screen-open table.tg-kv tr { cursor: pointer; }
+.wb-screen-desc { background: #f5f7fa; border-left: 3px solid #1f5fae; padding: 0.5rem 0.75rem; margin: 0.25rem 0 0.75rem; }
+.wb-screen-desc h4 { margin: 0 0 0.25rem; }
+.wb-screen-desc p { margin: 0 0 0.25rem; }
+.wb-screen-desc ul { margin: 0.25rem 0 0; padding-left: 1.2rem; font-size: 0.9em; }
+.wb-screen-desc li { margin: 0.1rem 0; word-break: break-all; }
 .wb-tables-side li.na { opacity: 0.45; }
 .wb-group-list { max-height: 15rem; overflow: auto; margin: 0.6rem 0 0.2rem; border: 1px solid var(--border); border-radius: 6px; }
 .wb-group-list table.wb-group-table { width: 100%; margin: 0; font-size: 0.85rem; }
@@ -150,3 +165,43 @@ table.wb-table td.wb-menu { background: #f8fafc; font-weight: 600; border-right:
 .wb-scroll .btn-danger, .wb-monitor .btn-danger { border-color: #b91c1c; background: #fff; color: #b91c1c; }
 .wb-scroll .btn-danger:hover { background: #b91c1c; color: #fff; }
 .wb-actions > .tg-field.inline > span { white-space: nowrap; }
+table.wb-result tr.wb-menu-top td { font-weight: 600; background: #f3f6fb; }
+table.wb-result td.wb-menu-name { white-space: nowrap; }
+table.wb-result td.wb-menu-fold { cursor: pointer; }
+table.wb-result td.wb-menu-fold:hover { text-decoration: underline; }
+.wb-fold-icon { display: inline-block; width: 1.1rem; color: #4b5563; }
+.wb-fold-bar { margin: 0.3rem 0; }
+.wb-screen-desc li.wb-desc-key { color: #0058AB; font-weight: 700; }
+
+/* screen link: UNLINKED endpoint no screen source names (TB_FE_ENDPOINT_LINK.UNUSED_HINT) */
+.wb-result tr.wb-row-unused td { background: #FEF2F2; }
+.wb-tables-main .wb-result tr.wb-row-unused:hover td { background: #FDE2E2; }
+.wb-result td.wb-unused-text { color: var(--fail); font-weight: 600; }
+.wb-unused-badge { display: inline-block; padding: 0 0.35rem; border: 1px solid var(--fail); border-radius: 4px;
+  color: var(--fail); font-size: 0.75rem; font-weight: 600; line-height: 1.4; background: #fff; }
+.wb-unused-note { margin: 0 0 0.6rem; padding: 0.5rem 0.7rem; border: 1px solid var(--fail); border-left-width: 4px; border-radius: 4px;
+  background: #FEF2F2; color: var(--fail); font-size: 0.85rem; }
+
+/* 변경 영향도 sub-heading in the result table list (impact analysis 7.0) */
+.wb-tables-side li.wb-section { cursor: default; margin-top: 0.35rem; font-weight: 600; color: #0b3d62; border-top: 1px dashed var(--border); border-radius: 0; padding-top: 0.4rem; }
+.wb-tables-side li.wb-section:hover { background: none; }
+.wb-tables-side li.wb-section em { font-style: normal; font-weight: 400; color: var(--muted); font-size: 0.78rem; }
+.wb-tables-side li.sec-item { padding-left: 1.1rem; }
+
+/* impact levels (TB_IMPACT_ITEM.IMPACT_LEVEL) */
+.wb-level { display: inline-block; padding: 0 0.45rem; border-radius: 8px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+.wb-level-A { background: #fde2e1; color: #a1260d; }
+.wb-level-B { background: #fff0c7; color: #7a5200; }
+.wb-level-C { background: #e3effa; color: #134e78; }
+.wb-level-D { background: #eceff1; color: #4a5560; }
+
+/* change impact summary and row panel (영향도 4차) */
+.wb-impact-sum { margin: 0.4rem 0 0.6rem; padding: 0.5rem 0.7rem; border: 1px solid #d6dde4; border-radius: 6px; background: #f7f9fb; font-size: 0.85rem; }
+.wb-impact-sum .wb-actions { margin: 0.35rem 0 0; }
+.wb-impact-line .wb-level { margin-left: 0.15rem; }
+.wb-impact-risk { color: #a1260d; font-weight: 600; }
+.wb-impact-panel { margin-bottom: 0.6rem; padding: 0.5rem 0.7rem; border: 1px solid #d6dde4; border-radius: 6px; background: #f7f9fb; }
+.wb-impact-panel h4 { margin: 0.2rem 0 0.3rem; font-size: 0.85rem; }
+.wb-impact-path { margin: 0 0 0.4rem 1.2rem; padding: 0; font-size: 0.82rem; }
+.wb-impact-path li { margin: 0.1rem 0; }
+.wb-impact-reviewbox input { min-width: 16rem; }

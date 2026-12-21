@@ -92,7 +92,8 @@ public class FlowGenerator {
                     VerifySqlSynthesizer.auditPatterns(tg.getAuditColumns()), tg.getVerifySql().getMaxRows(), tg.getDefaultRoles().getDev(),
                     tg.getDefaultRoles().getTester(), tg.getDefaultRoles().getReviewer(), sidePatterns(tg), tg.getRiskCaseFactorHigh(),
                     tg.getRiskCaseFactorLow(), requirementsOf(project));
-            job.ai().context(f.getHeader().getBaseRunId(), f.getHeader().getBaseFlowId());
+            job.ai().context(f.getFactRunId() != null ? f.getFactRunId() : f.getHeader().getBaseRunId(),
+                    f.getFactFlowId() != null ? f.getFactFlowId() : f.getHeader().getBaseFlowId());
             TestGenEngine.Result r = TestGenEngine.generate(f, biz, job.user(), opt, job.ai(),
                     new PiiGuard(tg.getPii().getAccountPatterns()), parser);
             Spec.Scenario gen = r.scenario();
