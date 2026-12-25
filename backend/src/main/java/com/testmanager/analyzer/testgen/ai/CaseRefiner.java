@@ -7,7 +7,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.testgen.ai.TestGenPrompts.Pass;
+import com.testmanager.analyzer.testgen.data.DefaultValueGenerator;
 import com.testmanager.analyzer.testgen.data.ParamSchema;
 import com.testmanager.analyzer.testgen.fact.TestGenFacts;
 import com.testmanager.analyzer.testgen.gen.BranchHintExtractor.BranchHint;
@@ -17,9 +19,13 @@ import com.testmanager.analyzer.testgen.gen.QueryPlanner;
 import com.testmanager.analyzer.testgen.naming.TcKeys;
 
 /**
- * T1 (step4 7.3): the LLM refines the rule candidates. Every case must cite existing IDs (G-E2),
- * NORMAL must exist, keys must be unique and the cap holds (G-E3). Rejected cases are reported; a
- * failed call returns the candidates unchanged.
+ * T1 (step4 7.3): the LLM refines the texts of the rule candidates and may add cases. Every rule candidate is kept: one
+ * the answer leaves out (or gets wrong) stays with its rule texts, and added cases only take the room the candidates
+ * leave under the cap. Keys are unique (G-E3). Rejected additions are reported; a failed call returns the candidates
+ * unchanged.
+ * <p>
+ * Two answer formats, told apart by the prompt set's schema: {@code refined} + {@code added} (p4-20261225-1 on; an
+ * addition names technique + parameter and the program makes the input) and {@code cases} (p4-20261208-1).
  */
 public final class CaseRefiner {
 
@@ -39,18 +45,246 @@ public final class CaseRefiner {
         List<String> warnings = new ArrayList<>();
         Map<String, Object> facts = facts(f, schema, hints, plan, candidates, scenarioName, scenarioDesc, channel, maxCases);
         Set<String> ids = ids(facts);
-        TestGenAi.Outcome o = ai.call(Pass.T1, facts, null, a -> check(a, ids));
+        int room = Math.max(0, maxCases - candidates.size());
+        boolean split = splitFormat(ai.schema(Pass.T1));
+        TestGenAi.Outcome o = split
+                ? ai.call(Pass.T1, facts, splitSchema(ai.schema(Pass.T1), candidates, schema, room), a -> List.of())
+                : ai.call(Pass.T1, facts, null, a -> check(a, ids));
         if (!o.ok()) {
             if (o.error() != null && !"AI_OFF".equals(o.error())) {
                 warnings.add("T1 규칙 후보로 대체: " + o.error());
             }
             return new Result(rule(candidates), null, null, warnings, "RULE");
         }
-        Map<String, Candidate> byId = new LinkedHashMap<>();
-        candidates.forEach(c -> byId.put(c.id(), c));
+        Map<String, Refined> texts = new LinkedHashMap<>(); // rule candidate id → its AI texts (first wins)
+        List<Refined> added = new ArrayList<>();
+        if (split) {
+            readSplit(o.answer(), schema, hints, plan, candidates, texts, added, warnings);
+        } else {
+            readCases(o.answer(), ids, f, schema, candidates, texts, added, warnings);
+        }
+
         List<Refined> out = new ArrayList<>();
         Set<String> keys = new LinkedHashSet<>();
-        for (Object item : (List<?>) o.answer().get("cases")) {
+        List<String> untouched = new ArrayList<>();
+        for (Candidate c : candidates) {
+            Refined r = texts.get(c.id());
+            if (r == null) {
+                untouched.add(c.id());
+                r = new Refined(c, c.name(), c.purpose(), null, null, "RULE");
+            }
+            keys.add(c.tcKey());
+            out.add(r);
+        }
+        if (!untouched.isEmpty()) {
+            warnings.add("T1 응답에 없는 규칙 후보 " + untouched.size() + "건은 규칙 문구로 유지: " + String.join(", ", untouched));
+        }
+        for (Refined r : added) {
+            if (!keys.add(r.base().tcKey())) {
+                continue; // G-E3 duplicate key: first wins
+            }
+            if (room <= 0) {
+                warnings.add("T1 추가 TC는 최대 건수(" + maxCases + "건)를 넘어 제외: " + r.name());
+                continue;
+            }
+            room--;
+            out.add(r);
+        }
+        out.sort((a, b) -> Integer.compare(rank(a.base().type()), rank(b.base().type())));
+        String desc = o.answer().get("scenarioDesc") == null ? null : cut(String.valueOf(o.answer().get("scenarioDesc")), 4000);
+        return new Result(out, desc, o.answer(), warnings, o.source());
+    }
+
+    private static boolean splitFormat(Map<String, Object> schema) {
+        return schema != null && schema.get("properties") instanceof Map<?, ?> p && p.containsKey("refined");
+    }
+
+    /**
+     * The {@code refined} / {@code added} schema of this scenario: one refined item per candidate, IDs limited to the
+     * existing ones, additions limited to the room left (no room or no parameter: no {@code added} at all).
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> splitSchema(Map<String, Object> base, List<Candidate> candidates, ParamSchema params, int room) {
+        Map<String, Object> sc = JsonUtil.toMap(JsonUtil.toJson(base));
+        Map<String, Object> props = (Map<String, Object>) sc.get("properties");
+        Map<String, Object> refined = (Map<String, Object>) props.get("refined");
+        refined.put("minItems", candidates.size());
+        refined.put("maxItems", candidates.size());
+        itemProperty(refined, "candidate").put("enum", candidates.stream().map(Candidate::id).toList());
+        if (room == 0 || params.nodes().isEmpty()) {
+            props.remove("added");
+            sc.put("required", ((List<Object>) sc.get("required")).stream().filter(r -> !"added".equals(r)).toList());
+            return sc;
+        }
+        Map<String, Object> added = (Map<String, Object>) props.get("added");
+        added.put("maxItems", Math.min(room, ((Number) added.get("maxItems")).intValue()));
+        itemProperty(added, "param").put("enum", params.nodes().stream().map(ParamSchema.Node::id).toList());
+        return sc;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> itemProperty(Map<String, Object> array, String name) {
+        return (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) array.get("items")).get("properties")).get(name);
+    }
+
+    private static void readSplit(Map<String, Object> answer, ParamSchema schema, List<BranchHint> hints,
+                                  QueryPlanner.Plan plan, List<Candidate> candidates, Map<String, Refined> texts,
+                                  List<Refined> added, List<String> warnings) {
+        Map<String, Candidate> byId = new LinkedHashMap<>();
+        candidates.forEach(c -> byId.put(c.id(), c));
+        for (Object item : (List<?>) answer.get("refined")) {
+            Candidate c = item instanceof Map<?, ?> m ? byId.get(str(m.get("candidate"))) : null;
+            if (c != null) {
+                texts.putIfAbsent(c.id(), refined(c, (Map<?, ?>) item));
+            }
+        }
+        if (!(answer.get("added") instanceof List<?> l)) {
+            return;
+        }
+        for (Object item : l) {
+            if (item instanceof Map<?, ?> m) {
+                Candidate c = addition(m, schema, hints, plan.stepSeqs(), candidates, warnings);
+                if (c != null) {
+                    added.add(new Refined(c, c.name(), c.purpose(), null, null, "AI"));
+                }
+            }
+        }
+    }
+
+    /**
+     * An {@code added} item: the parameter must have the property its technique tests, and the program makes the input
+     * from it. Null (with a warning, or silently when a candidate already covers the condition) when it does not hold.
+     */
+    static Candidate addition(Map<?, ?> m, ParamSchema schema, List<BranchHint> hints, List<Integer> verifySteps,
+                              List<Candidate> candidates, List<String> warnings) {
+        String name = str(m.get("name"));
+        String technique = str(m.get("technique"));
+        ParamSchema.Node n = schema.byId(str(m.get("param")));
+        if (n == null || technique == null) {
+            warnings.add("T1 추가 TC의 대상 파라미터가 없어 폐기: " + name);
+            return null;
+        }
+        boolean num = "integer".equals(n.type()) || "number".equals(n.type());
+        String type = CaseCandidateDeriver.EXCEPTION;
+        String expected = CaseCandidateDeriver.NOT_REFLECTED;
+        String key = null;
+        Object value = null;
+        Set<String> omit = Set.of();
+        Map<String, Object> branch = null;
+        List<String> evidence = new ArrayList<>();
+        switch (technique) {
+            case "BRANCH_VALUE" -> {
+                String v = str(m.get("value"));
+                BranchHint hint = hints.stream().filter(h -> h.branchValue() && n.path().equals(h.path())
+                        && h.value().equals(v)).findFirst().orElse(null);
+                if (hint != null) {
+                    type = CaseCandidateDeriver.ALTERNATE;
+                    expected = CaseCandidateDeriver.REFLECTED;
+                    key = TcKeys.alternate(n.path(), "=", v);
+                    value = CaseCandidateDeriver.typed(n, v);
+                    branch = new LinkedHashMap<>();
+                    branch.put("param", n.path());
+                    branch.put("op", "=");
+                    branch.put("value", v);
+                    evidence.add(hint.id());
+                }
+            }
+            case "REQUIRED" -> {
+                if (n.required()) {
+                    key = TcKeys.inputError(n.path(), "REQUIRED");
+                    omit = Set.of(n.path());
+                }
+            }
+            case "OVER_LENGTH" -> {
+                if ("string".equals(n.type()) && n.maxLength() != null) {
+                    key = TcKeys.inputError(n.path(), "OVER_LENGTH");
+                    value = DefaultValueGenerator.overLength(n);
+                }
+            }
+            case "ABOVE_MAX" -> {
+                if (num && n.maximum() != null) {
+                    key = TcKeys.inputError(n.path(), "RANGE_MAX");
+                    value = DefaultValueGenerator.aboveMax(n);
+                }
+            }
+            case "BELOW_MIN" -> {
+                if (num && n.minimum() != null) {
+                    key = TcKeys.inputError(n.path(), "RANGE_MIN");
+                    value = DefaultValueGenerator.belowMin(n);
+                }
+            }
+            case "MIN_EDGE" -> {
+                if (num && n.minimum() != null) {
+                    type = CaseCandidateDeriver.BOUNDARY;
+                    expected = CaseCandidateDeriver.REFLECTED;
+                    key = TcKeys.boundary(n.path(), "MIN");
+                    value = n.minimum();
+                }
+            }
+            case "FORMAT" -> {
+                if (n.pattern() != null) {
+                    key = TcKeys.inputError(n.path(), "PATTERN");
+                    value = "!@#$";
+                }
+            }
+            default -> {
+                // unknown technique: rejected below
+            }
+        }
+        if (key == null) {
+            warnings.add("T1 추가 TC의 조건(" + technique + " " + n.path() + ")이 소스 사실에 없어 폐기: " + name);
+            return null;
+        }
+        Map<String, Object> overrides = normalOverrides(candidates);
+        if (value != null) {
+            if (value.equals(overrides.get(n.path()))) {
+                return null; // the normal case already runs this value
+            }
+            overrides.put(n.path(), value);
+        }
+        for (Candidate c : candidates) {
+            if (key.equals(c.tcKey()) || value != null && String.valueOf(value).equals(String.valueOf(c.overrides().get(n.path())))
+                    && c.type().equals(type)) {
+                return null; // a rule candidate already tests it
+            }
+        }
+        evidence.add(n.id());
+        verifySteps.forEach(s -> evidence.add("S" + s));
+        String label = n.label() != null ? n.label() : n.lastName();
+        String title = name == null || name.isBlank() ? label + " " + technique : cut(name, 255);
+        String purpose = str(m.get("purpose"));
+        return new Candidate("AI", type, key, title, purpose == null || purpose.isBlank() ? title + " 확인" : cut(purpose, 1000), branch,
+                List.copyOf(verifySteps), expected, evidence, overrides, omit, null);
+    }
+
+    private static Map<String, Object> normalOverrides(List<Candidate> candidates) {
+        Map<String, Object> ov = new LinkedHashMap<>();
+        candidates.stream().filter(c -> CaseCandidateDeriver.NORMAL.equals(c.type())).findFirst()
+                .ifPresent(c -> ov.putAll(c.overrides()));
+        return ov;
+    }
+
+    /**
+     * AI texts on a case; blank texts keep the rule's. The refined / added format does not ask for a verify method: the
+     * 7B model invented HTTP codes and copied the few-shot text there, so the rule text (from the real queries) stands.
+     */
+    private static Refined refined(Candidate c, Map<?, ?> m) {
+        String name = text(m.get("name"));
+        String purpose = text(m.get("purpose"));
+        return new Refined(c, name == null ? c.name() : cut(name, 255), purpose == null ? c.purpose() : cut(purpose, 1000),
+                cut(text(m.get("precondition")), 1000), cut(text(m.get("verifyMethod")), 1000), "AI");
+    }
+
+    private static String text(Object o) {
+        return o == null || String.valueOf(o).isBlank() ? null : String.valueOf(o).strip();
+    }
+
+    /** The {@code cases} format of p4-20261208-1: every case cites existing IDs (G-E2); no candidate id means a new case. */
+    private static void readCases(Map<String, Object> answer, Set<String> ids, TestGenFacts f, ParamSchema schema,
+                                  List<Candidate> candidates, Map<String, Refined> texts, List<Refined> added, List<String> warnings) {
+        Map<String, Candidate> byId = new LinkedHashMap<>();
+        candidates.forEach(c -> byId.put(c.id(), c));
+        for (Object item : (List<?>) answer.get("cases")) {
             if (!(item instanceof Map<?, ?> m)) {
                 continue;
             }
@@ -73,33 +307,23 @@ public final class CaseRefiner {
                 continue;
             }
             String type = String.valueOf(m.get("type"));
-            String expected = String.valueOf(m.get("expected"));
             Candidate base = m.get("candidate") == null ? null : byId.get(String.valueOf(m.get("candidate")));
             if (base == null) {
-                base = newCandidate(m, type, expected, targets, ev, f, schema, candidates, warnings);
+                base = newCandidate(m, type, String.valueOf(m.get("expected")), targets, ev, f, schema, candidates, warnings);
                 if (base == null) {
                     continue;
                 }
             } else if (!base.type().equals(type)) {
                 warnings.add("T1이 후보 " + base.id() + " 유형을 " + type + "로 바꾸려 해 규칙 유형 유지");
             }
-            if (!keys.add(base.tcKey())) {
-                continue; // G-E3 duplicate key: first wins
+            String key = base.tcKey();
+            Candidate same = candidates.stream().filter(c -> c.tcKey().equals(key)).findFirst().orElse(null);
+            if (same != null) {
+                texts.putIfAbsent(same.id(), refined(same, m)); // the rule already makes this case: AI texts, rule values
+            } else {
+                added.add(refined(base, m));
             }
-            out.add(new Refined(base, cut(str(m.get("name")), 255), cut(str(m.get("purpose")), 1000), cut(str(m.get("precondition")), 1000),
-                    cut(str(m.get("verifyMethod")), 1000), "AI"));
         }
-        if (out.stream().noneMatch(r -> CaseCandidateDeriver.NORMAL.equals(r.base().type()))) {
-            Candidate n = candidates.stream().filter(c -> CaseCandidateDeriver.NORMAL.equals(c.type())).findFirst().orElseThrow();
-            out.add(0, new Refined(n, n.name(), n.purpose(), null, null, "RULE"));
-            warnings.add("T1 응답에 NORMAL이 없어 규칙 NORMAL 추가");
-        }
-        out.sort((a, b) -> Integer.compare(rank(a.base().type()), rank(b.base().type())));
-        if (out.size() > maxCases) {
-            out = new ArrayList<>(out.subList(0, maxCases));
-        }
-        String desc = o.answer().get("scenarioDesc") == null ? null : cut(String.valueOf(o.answer().get("scenarioDesc")), 4000);
-        return new Result(out, desc, o.answer(), warnings, o.source());
     }
 
     static List<Refined> rule(List<Candidate> candidates) {
@@ -113,20 +337,25 @@ public final class CaseRefiner {
         Map<String, Object> overrides = new LinkedHashMap<>();
         String key;
         if (m.get("branch") instanceof Map<?, ?> b && b.get("param") != null) {
-            ParamSchema.Node n = schema.byId(String.valueOf(b.get("param")));
+            ParamSchema.Node byId = schema.byId(String.valueOf(b.get("param")));
+            ParamSchema.Node n = byId != null ? byId : schema.byPath(String.valueOf(b.get("param")));
             if (n == null) {
                 warnings.add("T1 branch.param이 P ID가 아니어서 TC 폐기: " + m.get("name"));
                 return null;
             }
             String op = b.get("op") == null ? "=" : String.valueOf(b.get("op"));
+            if (!"=".equals(op) && !"==".equals(op)) {
+                // no input value follows from ">", "!=" ...: the case would run the normal input under another name
+                warnings.add("T1 추가 TC의 분기 연산자(" + op + ")로는 입력값을 정할 수 없어 폐기: " + m.get("name"));
+                return null;
+            }
+            op = "=";
             Object value = b.get("value");
             branch = new LinkedHashMap<>();
             branch.put("param", n.path());
             branch.put("op", op);
             branch.put("value", value);
-            if ("=".equals(op)) {
-                overrides.put(n.path(), value);
-            }
+            overrides.put(n.path(), value);
             key = switch (type) {
                 case CaseCandidateDeriver.EXCEPTION -> TcKeys.inputError(n.path(), "AI" + op + value);
                 case CaseCandidateDeriver.BOUNDARY -> TcKeys.boundary(n.path(), "AI" + op + value);
@@ -175,17 +404,17 @@ public final class CaseRefiner {
                 omit = Set.of(n.path());
             } else if (OVER.matcher(text).find() && str && n.maxLength() != null) {
                 rule = boundary ? "MAX" : "OVER_LENGTH";
-                value = boundary ? com.testmanager.analyzer.testgen.data.DefaultValueGenerator.atLength(n)
-                        : com.testmanager.analyzer.testgen.data.DefaultValueGenerator.overLength(n);
+                value = boundary ? DefaultValueGenerator.atLength(n)
+                        : DefaultValueGenerator.overLength(n);
             } else if (OVER.matcher(text).find() && num && n.maximum() != null) {
                 rule = boundary ? "MAX" : "RANGE_MAX";
-                value = boundary ? n.maximum() : com.testmanager.analyzer.testgen.data.DefaultValueGenerator.aboveMax(n);
+                value = boundary ? n.maximum() : DefaultValueGenerator.aboveMax(n);
             } else if (UNDER.matcher(text).find() && num && n.minimum() != null) {
                 rule = boundary ? "MIN" : "RANGE_MIN";
-                value = boundary ? n.minimum() : com.testmanager.analyzer.testgen.data.DefaultValueGenerator.belowMin(n);
+                value = boundary ? n.minimum() : DefaultValueGenerator.belowMin(n);
             } else if (!boundary && FORMAT.matcher(text).find()) {
                 rule = "PATTERN";
-                String wrong = com.testmanager.analyzer.testgen.data.DefaultValueGenerator.wrongType(n);
+                String wrong = DefaultValueGenerator.wrongType(n);
                 value = wrong != null ? wrong : "!@#$";
             }
             if (rule != null && CaseCandidateDeriver.EXCEPTION.equals(type) || rule != null && boundary) {

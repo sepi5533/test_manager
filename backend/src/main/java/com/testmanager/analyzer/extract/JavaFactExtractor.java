@@ -27,6 +27,7 @@ import com.testmanager.analyzer.common.ErrorCode;
 import com.testmanager.analyzer.common.Texts;
 import com.testmanager.analyzer.model.CallFact;
 import com.testmanager.analyzer.model.IssueCollector;
+import com.testmanager.analyzer.model.MemberRefFact;
 import com.testmanager.analyzer.model.MethodFact;
 import com.testmanager.analyzer.model.ResolveStatus;
 import com.testmanager.analyzer.parse.ParsedUnit;
@@ -61,7 +62,8 @@ public class JavaFactExtractor {
     public record Settings(List<String> customEntryAnnotations, int snippetMaxChars) {
     }
 
-    public record Result(TypeIndex types, List<MethodFact> methods, List<CallFact> calls, Map<String, Object> stats) {
+    public record Result(TypeIndex types, List<MethodFact> methods, List<CallFact> calls, List<MemberRefFact> refs,
+                         Map<String, Object> stats) {
     }
 
     private final Settings settings;
@@ -176,15 +178,19 @@ public class JavaFactExtractor {
         // calls
         CallExtractor callExtractor = new CallExtractor(types, names, byKey, ids, issues);
         List<CallFact> calls = new ArrayList<>();
+        RefExtractor refExtractor = new RefExtractor(types, names, ids);
+        List<MemberRefFact> refs = new ArrayList<>();
         for (MethodFact m : methods) {
             MethodDeclaration md = declOf.get(m);
             if (md.getBody().isPresent()) {
                 calls.addAll(callExtractor.extract(m, md, typeOf.get(m)));
+                refs.addAll(refExtractor.extract(m, md, typeOf.get(m)));
             }
         }
         Map<String, Object> st = stats(types, methods, calls);
         st.put("inheritedMethodCopies", copies);
-        return new Result(types, methods, calls, st);
+        st.put("memberRefs", refs.size());
+        return new Result(types, methods, calls, refs, st);
     }
 
     record Inherited(TypeInfo owner, MethodDeclaration decl) {

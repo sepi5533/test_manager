@@ -43,8 +43,10 @@
                s.FLOW_TITLE AS "title",
                JSON_VALUE(s.UI_CONTEXT_JSON, '$[0].menuPath') AS "menuPath",
                <choose>
-                   <when test="menuRunId != null">um.MENU_ID AS "urlMenuId", um.MENU_NAME AS "urlMenuName",</when>
-                   <otherwise>CAST(NULL AS VARCHAR2(50)) AS "urlMenuId", CAST(NULL AS VARCHAR2(200)) AS "urlMenuName",</otherwise>
+                   <when test="menuRunId != null">um.MENU_ID AS "urlMenuId", um.MENU_NAME AS "urlMenuName",
+                       um.UI_MENUS AS "uiMenuCount", um.COMMON_API AS "commonApi", mo.MENU_SEQ AS "menuSeq",</when>
+                   <otherwise>CAST(NULL AS VARCHAR2(50)) AS "urlMenuId", CAST(NULL AS VARCHAR2(200)) AS "urlMenuName",
+                       CAST(NULL AS NUMBER) AS "uiMenuCount", 0 AS "commonApi", CAST(NULL AS NUMBER) AS "menuSeq",</otherwise>
                </choose>
                JSON_VALUE(s.UI_CONTEXT_JSON, '$.size()' RETURNING NUMBER) AS "menuCount",
                c.UFLOW_ID AS "confirmedUflowId", c.VERSION_NO AS "versionNo", c.CONFIRMED_BY AS "confirmedBy",
@@ -76,6 +78,7 @@
           </if>
           <if test="menuRunId != null">
           OUTER APPLY (<include refid="menuOfFlow"><property name="url" value="f.URL_PATH"/><property name="method" value="f.ENTRY_METHOD_ID"/></include>) um
+          LEFT JOIN (<include refid="menuTreeOrder"/>) mo ON mo.MENU_ID = um.MENU_ID
           </if>
          WHERE f.RUN_ID = #{runId} AND f.STEP_COUNT &gt; 0
     </sql>
@@ -95,21 +98,50 @@
     <!--
       menu of a flow: by URL (JSP: the menu URL is the controller URL), else through the screens (React: a menu's
       screens call the entry method; the menu URL is a page route or a legacy .do URL the backend never serves).
-      ENTRY screens first, then the nearest, then menu order.
+      Through the screens: the home menu first (its screen's route starts with the API's business segment, e.g.
+      /api/v1/approvals/{id}/process and the /approvals screen), then ENTRY screens, the nearest, menu order.
+      An API many menus call (UI_MENUS >= 5) with no URL match and no home menu is a common API (csrf, codes, button
+      rights): COMMON_API 1 and no menu, instead of the first menu in ID order.
     -->
     <sql id="menuOfFlow">
-        SELECT MENU_ID, MENU_NAME FROM (
-            SELECT 0 AS PR, 0 AS DP, 0 AS SO, u.MENU_ID, u.MENU_NAME
-              FROM (<include refid="menuByUrl"><property name="url" value="${url}"/></include>) u
-            UNION ALL
-            SELECT 1, CASE WHEN ms.REACH_TYPE = 'ENTRY' THEN 0 ELSE 1 + NVL(ms.DEPTH, 0) END, NVL(m.SORT_ORDER, 0), m.MENU_ID, m.MENU_NAME
-              FROM TB_FE_API_CALL c
-              JOIN TB_FE_MENU_SCREEN ms ON ms.RUN_ID = c.RUN_ID AND ms.SCREEN_ID = c.SCREEN_ID
-              JOIN TB_FE_MENU m ON m.RUN_ID = ms.RUN_ID AND m.MENU_ID = ms.MENU_ID
-             WHERE c.RUN_ID = #{menuRunId} AND c.TARGET_METHOD_ID = ${method} AND c.MATCH_STATUS = 'MATCHED'
-               AND m.USE_YN = 'Y'
-        ) ORDER BY PR, DP, SO, MENU_ID
-        FETCH FIRST 1 ROW ONLY
+        SELECT CASE WHEN COMMON_API = 1 THEN NULL ELSE MENU_ID END AS MENU_ID,
+               CASE WHEN COMMON_API = 1 THEN NULL ELSE MENU_NAME END AS MENU_NAME, UI_MENUS, COMMON_API
+          FROM (
+            SELECT z.MENU_ID, z.MENU_NAME, z.UI_MENUS,
+                   CASE WHEN z.PR = 1 AND z.HM = 1 AND z.UI_MENUS &gt;= 5 THEN 1 ELSE 0 END AS COMMON_API
+              FROM (
+                SELECT y.*, COUNT(DISTINCT CASE WHEN y.PR = 1 THEN y.MENU_ID END) OVER () AS UI_MENUS
+                  FROM (
+                    SELECT 0 AS PR, 0 AS HM, 0 AS DP, 0 AS SO, u.MENU_ID, u.MENU_NAME
+                      FROM (<include refid="menuByUrl"><property name="url" value="${url}"/></include>) u
+                    UNION ALL
+                    SELECT 1,
+                           CASE WHEN g.SEG IS NOT NULL AND (s.ROUTE_PATH LIKE '/' || g.SEG || '%' OR s.ROUTE_PATHS LIKE '%"/' || g.SEG || '%')
+                                THEN 0 ELSE 1 END,
+                           CASE WHEN ms.REACH_TYPE = 'ENTRY' THEN 0 ELSE 1 + NVL(ms.DEPTH, 0) END, NVL(m.SORT_ORDER, 0), m.MENU_ID, m.MENU_NAME
+                      FROM TB_FE_API_CALL c
+                      JOIN TB_FE_MENU_SCREEN ms ON ms.RUN_ID = c.RUN_ID AND ms.SCREEN_ID = c.SCREEN_ID
+                      JOIN TB_FE_MENU m ON m.RUN_ID = ms.RUN_ID AND m.MENU_ID = ms.MENU_ID
+                      JOIN TB_FE_SCREEN s ON s.SCREEN_ID = ms.SCREEN_ID
+                     CROSS JOIN (SELECT REGEXP_SUBSTR(${url}, '^/api(/v[0-9]+)?/([^/{]+)', 1, 1, NULL, 2) AS SEG FROM DUAL) g
+                     WHERE c.RUN_ID = #{menuRunId} AND c.TARGET_METHOD_ID = ${method} AND c.MATCH_STATUS = 'MATCHED'
+                       AND m.USE_YN = 'Y'
+                  ) y
+              ) z
+             ORDER BY z.PR, z.HM, z.DP, z.SO, z.MENU_ID
+             FETCH FIRST 1 ROW ONLY
+          )
+    </sql>
+
+    <!-- menus of a RUN in the order of the menu tree (top menu order, then each level's order): MENU_SEQ -->
+    <sql id="menuTreeOrder">
+        SELECT MENU_ID, ROWNUM AS MENU_SEQ
+          FROM (SELECT t.MENU_ID
+                  FROM (SELECT MENU_ID, PARENT_MENU_ID, SORT_ORDER FROM TB_FE_MENU WHERE RUN_ID = #{menuRunId}) t
+                 START WITH t.PARENT_MENU_ID IS NULL
+                         OR t.PARENT_MENU_ID NOT IN (SELECT MENU_ID FROM TB_FE_MENU WHERE RUN_ID = #{menuRunId})
+                 CONNECT BY NOCYCLE PRIOR t.MENU_ID = t.PARENT_MENU_ID
+                 ORDER SIBLINGS BY t.SORT_ORDER, t.MENU_ID)
     </sql>
 
     <select id="findMenuRunId" resultType="long">
@@ -158,8 +190,8 @@
          ORDER BY x."urlPath", x."flowId"
              </when>
              <when test="sort == 'MENU'">
-         ORDER BY CASE WHEN x."menuPath" IS NOT NULL OR x."urlMenuId" IS NOT NULL THEN 0 ELSE 1 END,
-                  NVL(x."urlMenuId", x."menuPath"), x."title", x."urlPath", x."flowId"
+         ORDER BY CASE WHEN x."menuPath" IS NOT NULL OR x."urlMenuId" IS NOT NULL THEN 0 WHEN x."commonApi" = 1 THEN 1 ELSE 2 END,
+                  x."menuSeq" NULLS LAST, NVL(x."urlMenuId", x."menuPath"), x."title", x."urlPath", x."flowId"
              </when>
              <otherwise>
          ORDER BY CASE WHEN x."menuPath" IS NOT NULL THEN 0 WHEN x."urlMenuId" IS NOT NULL THEN 1 ELSE 2 END,

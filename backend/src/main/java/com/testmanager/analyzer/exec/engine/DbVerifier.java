@@ -53,7 +53,33 @@ public class DbVerifier implements AutoCloseable {
             throw new DbFailure(false, "GUARD", "SQL 안전 검사 위반: " + g.violations().stream().map(SqlGuard.Violation::message)
                     .reduce((a, b) -> a + "; " + b).orElse(""));
         }
-        TargetSqlService.Positional p = TargetSqlService.positional(g.sql());
+        return run(g.sql(), binds, cap);
+    }
+
+    private static final Pattern PROBE_FORBIDDEN = Pattern.compile(
+            "\\b(INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE|CALL|EXECUTE|EXEC|BEGIN|DECLARE|COMMIT|ROLLBACK|LOCK)\\b"
+                    + "|\\bFOR\\s+UPDATE\\b|@");
+
+    /**
+     * A query the system's own mapper defines (data fitting, FIT_QUERY): the function allow-list of verify SQL does
+     * not fit application SQL, so only "one SELECT, no writing keyword" is checked here; the connection is read only
+     * (READ ONLY transaction, rolled back) as for every query of this class.
+     */
+    public ExpectedJudge.Rows probe(String sql, Map<String, Object> binds, int cap) throws DbFailure {
+        String bare = com.testmanager.analyzer.testgen.sql.SqlGuard.stripLiteralsAndCommentsPublic(sql).toUpperCase(Locale.ROOT);
+        if (PROBE_FORBIDDEN.matcher(bare).find() || bare.contains(";")) {
+            throw new DbFailure(false, "GUARD", "조회 SQL이 아님 (쓰기·잠금 구문)");
+        }
+        try {
+            com.testmanager.analyzer.testgen.sql.SqlRelaxer.parse(sql);
+        } catch (Exception e) {
+            throw new DbFailure(false, "PARSE", "SQL 해석 실패: " + firstLine(String.valueOf(e.getMessage())));
+        }
+        return run(sql, binds, cap);
+    }
+
+    private ExpectedJudge.Rows run(String sql, Map<String, Object> binds, int cap) throws DbFailure {
+        TargetSqlService.Positional p = TargetSqlService.positional(sql);
         try {
             Connection c = connection();
             try (PreparedStatement ps = c.prepareStatement(p.sql())) {

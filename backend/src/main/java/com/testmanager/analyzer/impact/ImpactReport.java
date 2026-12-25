@@ -20,7 +20,7 @@ final class ImpactReport {
             Map.entry("SQL", "SQL"), Map.entry("TABLE", "테이블"), Map.entry("SCENARIO", "시나리오"), Map.entry("TC", "테스트 케이스"),
             Map.entry("USER_FLOW", "확정 흐름"), Map.entry("CONFIG", "설정"), Map.entry("HUB", "공통 메서드"), Map.entry("SCREEN", "화면"),
             Map.entry("MENU", "메뉴"), Map.entry("ELEMENT", "버튼·입력"), Map.entry("FE_CALL", "화면 호출"), Map.entry("FILE", "파일"),
-            Map.entry("CLASS", "클래스"), Map.entry("ROUTE", "화면 주소"));
+            Map.entry("CLASS", "클래스"), Map.entry("MEMBER", "클래스 멤버"), Map.entry("ROUTE", "화면 주소"));
     static final Map<String, String> CHANGES = Map.of("ADDED", "추가", "REMOVED", "삭제", "MODIFIED", "변경", "MOVED", "이동",
             "SIGNATURE_CHANGED", "시그니처 변경", "ENTRY_CHANGED", "진입점 변경", "CLASS_LEVEL", "클래스 수준");
     static final Map<String, String> LEVELS = Map.of("A", "A 직접", "B", "B 영향", "C", "C 간접", "D", "D 참고");

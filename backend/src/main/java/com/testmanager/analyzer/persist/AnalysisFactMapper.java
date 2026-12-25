@@ -28,6 +28,10 @@ public interface AnalysisFactMapper {
 
     void insertCall(@Param("runId") long runId, @Param("f") CallFact f);
 
+    void insertMemberRef(@Param("runId") long runId, @Param("f") com.testmanager.analyzer.model.MemberRefFact f);
+
+    void deleteMemberRefs(@Param("runId") long runId);
+
     void insertSql(@Param("runId") long runId, @Param("f") SqlStmtFact f);
 
     void insertSqlMap(@Param("runId") long runId, @Param("f") MethodSqlLink f);

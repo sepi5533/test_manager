@@ -103,6 +103,8 @@ public final class TestGenEngine {
                 warnings.add("W8:" + why);
             }
         }
+        // query scenarios: fit the search inputs to the data (and add data for the login user) before the steps
+        Map<String, Object> fit = prep == null ? QueryFitBuilder.build(f, schema) : null;
 
         // G1 skeleton
         Spec.Scenario sc = ScenarioBuilder.build(f, plan, biz.bizCode(), owner);
@@ -193,6 +195,8 @@ public final class TestGenEngine {
             String category = String.valueOf(c.getHeader().get("testCategory"));
             if (prep != null && !"NOT_FOUND".equals(category)) {
                 c.setDataPrep(prep.spec("ALREADY_DONE".equals(category)));
+            } else if (fit != null && ("NORMAL".equals(category) || "BRANCH".equals(category))) {
+                c.setDataPrep(new LinkedHashMap<>(fit));
             }
             if (c.getPrecondition() == null || c.getPrecondition().isBlank()) {
                 c.setPrecondition(Texts.cut(casePrecondition(sc, category, prep), 1000));

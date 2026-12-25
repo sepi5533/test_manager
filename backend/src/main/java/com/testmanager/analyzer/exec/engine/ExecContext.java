@@ -36,6 +36,9 @@ public class ExecContext {
     public int seq = 1;
     public boolean baselineTaken;
     public boolean loggedIn;
+    /** CSRF header name and token of the session (env csrfUrl): sent on every state-changing request. */
+    public String csrfHeader;
+    public String csrfToken;
     /** An action step failed or was blocked: later action steps are skipped (7.1). */
     public String actionOutcome = null;
     /** Input keys the browser could not put in the request (no element, disabled field): DB checks do not compare them. */
@@ -55,6 +58,8 @@ public class ExecContext {
         m.put("seq", seq);
         m.put("baselineTaken", baselineTaken);
         m.put("loggedIn", loggedIn);
+        m.put("csrfHeader", csrfHeader);
+        m.put("csrfToken", csrfToken);
         m.put("actionOutcome", actionOutcome);
         m.put("notSent", new java.util.ArrayList<>(notSent));
         return m;
@@ -92,6 +97,8 @@ public class ExecContext {
         }
         c.baselineTaken = Boolean.TRUE.equals(m.get("baselineTaken"));
         c.loggedIn = Boolean.TRUE.equals(m.get("loggedIn"));
+        c.csrfHeader = m.get("csrfHeader") == null ? null : String.valueOf(m.get("csrfHeader"));
+        c.csrfToken = m.get("csrfToken") == null ? null : String.valueOf(m.get("csrfToken"));
         c.actionOutcome = m.get("actionOutcome") == null ? null : String.valueOf(m.get("actionOutcome"));
         if (m.get("notSent") instanceof List<?> ns) {
             ns.forEach(k -> c.notSent.add(String.valueOf(k)));

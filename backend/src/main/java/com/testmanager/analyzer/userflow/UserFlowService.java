@@ -1093,10 +1093,14 @@ public class UserFlowService {
             m.put("rawTitle", title);
             Map<String, Object> menus = new LinkedHashMap<>();
             Object uiMenu = r.get("menuPath");
-            menus.put("first", uiMenu != null ? uiMenu : urlMenu == null ? null : urlMenu.path());
-            menus.put("source", uiMenu != null ? "UI" : urlMenu == null ? null : "URL");
+            // an API many menus call with no home menu (csrf, codes, button rights): common, not the first menu by ID
+            boolean common = uiMenu == null && urlMenu == null && r.get("commonApi") != null && Uf.num(r.get("commonApi")) == 1;
+            int uiMenus = r.get("uiMenuCount") == null ? 0 : Uf.num(r.get("uiMenuCount"));
+            menus.put("first", uiMenu != null ? uiMenu : urlMenu != null ? urlMenu.path() : common ? "공통 API" : null);
+            menus.put("source", uiMenu != null ? "UI" : urlMenu != null ? "URL" : common ? "COMMON" : null);
             menus.put("menuId", urlMenu == null ? null : urlMenu.menuId());
             menus.put("count", r.get("menuCount") == null ? 0 : Uf.num(r.get("menuCount")));
+            menus.put("uiMenus", uiMenus);
             m.put("menus", menus);
             m.put("stepCount", r.get("stepCount"));
             m.put("verifyCount", r.get("verifyCount"));

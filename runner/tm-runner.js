@@ -230,8 +230,20 @@ async function fill(c) {
         continue;
       }
       if (info.tag === 'select') {
-        await hit.el.selectOption(v).catch(async () => hit.el.selectOption({ label: v }));
+        // pick from the options the page has: by value, then by label; ALL / 전체 = the "all" option. A value the
+        // list does not offer fails at once (selectOption would wait for it until the timeout, per field)
+        const opts = await hit.el.evaluate((n) => Array.from(n.options).map((o) => ({ value: o.value, label: (o.textContent || '').trim() })));
+        const all = /^(all|전체|\*)$/i.test(v) || v === '';
+        const pick = opts.find((o) => o.value === v) || opts.find((o) => o.label === v)
+          || (all ? opts.find((o) => o.value === '' || /^(전체|all)$/i.test(o.label)) : null);
+        if (!pick) {
+          r.error = "선택지에 없는 값 '" + v + "' (선택지: " + opts.slice(0, 10).map((o) => o.label || o.value).join(', ') + ')';
+          results.push(r);
+          continue;
+        }
+        await hit.el.selectOption(pick.value, { timeout: 5000 });
         r.how = 'select';
+        if (pick.value !== v) r.chosen = pick.label || pick.value;
       } else if (info.type === 'checkbox' || info.type === 'radio') {
         const on = !(v === '' || v === 'N' || v === 'false' || v === '0');
         if (on) await hit.el.check({ force: !visible }); else await hit.el.uncheck({ force: !visible }).catch(() => {});

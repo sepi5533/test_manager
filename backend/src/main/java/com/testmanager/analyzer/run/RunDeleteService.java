@@ -17,7 +17,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -36,12 +37,20 @@ public class RunDeleteService {
 
     private static final Logger log = LoggerFactory.getLogger(RunDeleteService.class);
 
+    /**
+     * One RUN delete at a time (also the system purge): a delete cascades over dozens of result tables, and two at
+     * once locked them in different orders (ORA-00060). Held until the transaction has committed.
+     */
+    public static final java.util.concurrent.locks.ReentrantLock LOCK = new java.util.concurrent.locks.ReentrantLock(true);
+
     private final NamedParameterJdbcTemplate jdbc;
     private final AnalyzerProperties props;
+    private final TransactionTemplate tx;
 
-    public RunDeleteService(DataSource dataSource, AnalyzerProperties props) {
+    public RunDeleteService(DataSource dataSource, AnalyzerProperties props, PlatformTransactionManager txm) {
         this.jdbc = new NamedParameterJdbcTemplate(dataSource);
         this.props = props;
+        this.tx = new TransactionTemplate(txm);
     }
 
     /** What deleting {@code runId} removes, what stays, and what blocks it. */
@@ -89,9 +98,26 @@ public class RunDeleteService {
      * @param withLinked also delete the frontend RUNs linked to this one; without it a RUN that has linked RUNs is
      *                   refused, so that a screen analysis is never left pointing at nothing by accident
      */
-    @Transactional
     public Map<String, Object> delete(long runId, boolean withLinked, String user) {
         String u = SysValues.requireUser(user);
+        boolean locked;
+        try {
+            locked = LOCK.tryLock(10, java.util.concurrent.TimeUnit.MINUTES);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AnalyzerException(ErrorCode.API_001, "RUN 삭제 대기 중 중단됨");
+        }
+        if (!locked) {
+            throw new AnalyzerException(ErrorCode.API_001, "다른 RUN 삭제가 오래 걸리고 있습니다 — 잠시 후 다시 시도하세요");
+        }
+        try {
+            return tx.execute(st -> deleteLocked(runId, withLinked, u));
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private Map<String, Object> deleteLocked(long runId, boolean withLinked, String u) {
         Map<String, Object> chk = check(runId);
         @SuppressWarnings("unchecked")
         List<String> blockers = (List<String>) chk.get("blockers");

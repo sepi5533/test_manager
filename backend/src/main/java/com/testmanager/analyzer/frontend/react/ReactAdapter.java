@@ -156,6 +156,7 @@ public class ReactAdapter implements FrontendAdapter {
             sc.setFileName(Texts.cut(name, 200));
             sc.setComponentName(Texts.cut(s(r, "component"), 200));
             sc.setRoutePath(Texts.cut(s(r, "route"), 1000));
+            sc.setRoutePathsJson(routesJson(r));
             String base = sc.getComponentName() != null ? sc.getComponentName() : name;
             if ("MODAL".equals(s(r, "kind"))) {
                 sc.setScreenType("P");
@@ -183,6 +184,25 @@ public class ReactAdapter implements FrontendAdapter {
             out.add(sc);
         }
         return out;
+    }
+
+    /** Every route of a screen record as a JSON array (when more than one), kept under the column's 4000 characters. */
+    static String routesJson(Map<String, Object> r) {
+        Object v = r.get("routes");
+        if (!(v instanceof List<?> l) || l.size() < 2) {
+            return null;
+        }
+        List<String> keep = new ArrayList<>();
+        int len = 2;
+        for (Object x : l) {
+            String route = String.valueOf(x);
+            len += route.length() + 3;
+            if (len > 3900) {
+                break;
+            }
+            keep.add(route);
+        }
+        return keep.size() < 2 ? null : JsonUtil.toJson(keep);
     }
 
     @Override

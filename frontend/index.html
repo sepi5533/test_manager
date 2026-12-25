@@ -183,6 +183,15 @@
           <div class="set-grid">
             <label for="set-env-login-url">로그인 주소</label>
             <input id="set-env-login-url" data-testid="set-env-login-url" placeholder="/loginProc.do">
+            <label for="set-env-body-type">본문 형식</label>
+            <div><select id="set-env-body-type" data-testid="set-env-body-type">
+                <option value="FORM">폼 (ID=…&amp;비밀번호=…)</option>
+                <option value="JSON">JSON ({"ID 필드": …, "비밀번호 필드": …})</option>
+              </select>
+              <span class="set-hint">로그인 API가 JSON 본문을 받으면 JSON (newcpms: /api/v1/auth/login, ID 필드 userCode)</span></div>
+            <label for="set-env-csrf-url">CSRF 토큰 주소</label>
+            <div><input id="set-env-csrf-url" data-testid="set-env-csrf-url" placeholder="비우면 CSRF 토큰 사용 안 함 (예: /api/v1/auth/csrf)">
+              <span class="set-hint">로그인 전·후에 GET으로 토큰을 받아 로그인과 등록·수정·삭제 요청 헤더에 붙입니다 (JSON token·headerName 또는 XSRF-TOKEN 쿠키)</span></div>
             <label for="set-env-id-field">ID 필드 이름</label>
             <input id="set-env-id-field" placeholder="userId">
             <label for="set-env-pw-field">비밀번호 필드 이름</label>

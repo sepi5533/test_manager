@@ -19,6 +19,8 @@ public class ScreenFact {
     private String filePath;
     private String viewName;
     private String routePath;
+    /** Every route of the screen as a JSON array, when it has more than one (one component on several routes). */
+    private String routePathsJson;
     private String componentName;
     private boolean common;
     private boolean layout;
@@ -30,4 +32,20 @@ public class ScreenFact {
     private transient String webPath;
     /** Not persisted: absolute file. */
     private transient java.nio.file.Path file;
+
+    /** routePath and the other routes of routePathsJson, without duplicates; empty when the screen has no route. */
+    public java.util.List<String> routes() {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        if (routePath != null) {
+            out.add(routePath);
+        }
+        if (routePathsJson != null && !routePathsJson.isBlank()) {
+            for (Object r : com.testmanager.analyzer.common.JsonUtil.toList(routePathsJson)) {
+                if (r != null) {
+                    out.add(String.valueOf(r));
+                }
+            }
+        }
+        return new java.util.ArrayList<>(out);
+    }
 }

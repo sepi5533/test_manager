@@ -55,7 +55,8 @@ public class UiTargetResolver {
             NamedParameterJdbcTemplate j = store.jdbc();
             String entry = null;
             if (menuId != null) {
-                entry = first(j.queryForList("SELECT m.ENTRY_URL FROM TB_FE_MENU m JOIN TB_ANALYSIS_RUN r ON r.RUN_ID = m.RUN_ID "
+                // React: the route the app maps the legacy menu URL to (OPEN_ROUTE); opening the .do URL itself shows "page not found"
+                entry = first(j.queryForList("SELECT NVL(m.OPEN_ROUTE, m.ENTRY_URL) FROM TB_FE_MENU m JOIN TB_ANALYSIS_RUN r ON r.RUN_ID = m.RUN_ID "
                         + "WHERE r.PROJECT_CODE = :p AND m.MENU_ID = :id AND m.ENTRY_URL IS NOT NULL ORDER BY m.RUN_ID DESC FETCH FIRST 1 ROWS ONLY",
                         Map.of("p", project, "id", menuId), String.class));
             }

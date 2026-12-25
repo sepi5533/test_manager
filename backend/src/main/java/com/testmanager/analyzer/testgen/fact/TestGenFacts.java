@@ -68,6 +68,11 @@ public class TestGenFacts {
                        String className, String methodName, String stepType, String callKind, String sqlKey, String sqlType,
                        List<String> tables, String bizTerm, String desc, boolean verifyPoint, String verifyNote,
                        Integer phaseNo, String stepName) {
+        public Step withMethodId(Long id) {
+            return new Step(stepSeq, originSeq, stepPathHash, parentStepSeq, callDepth, id, className, methodName, stepType, callKind,
+                    sqlKey, sqlType, tables, bizTerm, desc, verifyPoint, verifyNote, phaseNo, stepName);
+        }
+
         public String label() {
             if (bizTerm != null && !bizTerm.isBlank()) {
                 return bizTerm;
@@ -107,8 +112,12 @@ public class TestGenFacts {
         }
     }
 
+    /** @param templateSql MyBatis template (includes inlined, dynamic tags kept); null before V34 RUNs */
     public record Sql(String sqlKey, String stmtType, String staticSql, boolean dynamic, boolean hasDollar,
-                      String dynamicTagsJson) {
+                      String dynamicTagsJson, String templateSql) {
+        public Sql(String sqlKey, String stmtType, String staticSql, boolean dynamic, boolean hasDollar, String dynamicTagsJson) {
+            this(sqlKey, stmtType, staticSql, dynamic, hasDollar, dynamicTagsJson, null);
+        }
     }
 
     public record Menu(String menuId, String menuPath, String roleType, String entryScreenKey, boolean confirmed) {

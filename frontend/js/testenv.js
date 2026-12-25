@@ -132,6 +132,8 @@
     $('set-env-auth-kind').value = editing.authKind || 'NONE';
     $('set-env-login-url').value = a.loginUrl || '';
     $('set-env-id-field').value = a.idField || '';
+    $('set-env-body-type').value = a.bodyType || 'FORM';
+    $('set-env-csrf-url').value = a.csrfUrl || '';
     $('set-env-pw-field').value = a.pwField || '';
     $('set-env-pw-transform').value = a.pwTransform || 'NONE';
     $('set-env-login-id').value = a.loginId || '';
@@ -176,6 +178,8 @@
     const auth = {
       loginUrl: $('set-env-login-url').value.trim(),
       idField: $('set-env-id-field').value.trim(),
+      bodyType: ak === 'FORM' ? $('set-env-body-type').value : '',
+      csrfUrl: ak === 'FORM' ? $('set-env-csrf-url').value.trim() : '',
       pwField: $('set-env-pw-field').value.trim(),
       pwTransform: ak === 'FORM' ? $('set-env-pw-transform').value : '',
       loginId: $('set-env-login-id').value.trim(),

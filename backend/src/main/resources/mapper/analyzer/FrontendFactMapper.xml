@@ -4,8 +4,8 @@
 <mapper namespace="com.testmanager.analyzer.persist.FrontendFactMapper">
 
     <insert id="insertMenu">
-        INSERT INTO TB_FE_MENU (RUN_ID, MENU_ID, PARENT_MENU_ID, MENU_LEVEL, SYSTEM_NAME, MENU_GROUP_NAME, MID_MENU_NAME, MENU_NAME, ENTRY_URL, ENTRY_URL_NORM, SORT_ORDER, USE_YN, COMMON_FEATURES, MENU_SOURCE, SOURCE_REF, MENU_TYPE, SOURCE_ROW_NO)
-        VALUES (#{runId}, #{f.menuId,jdbcType=VARCHAR}, #{f.parentMenuId,jdbcType=VARCHAR}, #{f.menuLevel,jdbcType=NUMERIC}, #{f.systemName,jdbcType=VARCHAR}, #{f.menuGroupName,jdbcType=VARCHAR}, #{f.midMenuName,jdbcType=VARCHAR}, #{f.menuName,jdbcType=VARCHAR}, #{f.entryUrl,jdbcType=VARCHAR}, #{f.entryUrlNorm,jdbcType=VARCHAR}, #{f.sortOrder,jdbcType=NUMERIC}, #{f.use,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.commonFeatures,jdbcType=VARCHAR}, #{f.menuSource,jdbcType=VARCHAR}, #{f.sourceRef,jdbcType=VARCHAR}, #{f.menuType,jdbcType=VARCHAR}, #{f.sourceRowNo,jdbcType=NUMERIC})
+        INSERT INTO TB_FE_MENU (RUN_ID, MENU_ID, PARENT_MENU_ID, MENU_LEVEL, SYSTEM_NAME, MENU_GROUP_NAME, MID_MENU_NAME, MENU_NAME, ENTRY_URL, ENTRY_URL_NORM, SORT_ORDER, USE_YN, COMMON_FEATURES, MENU_SOURCE, SOURCE_REF, MENU_TYPE, SOURCE_ROW_NO, OPEN_ROUTE)
+        VALUES (#{runId}, #{f.menuId,jdbcType=VARCHAR}, #{f.parentMenuId,jdbcType=VARCHAR}, #{f.menuLevel,jdbcType=NUMERIC}, #{f.systemName,jdbcType=VARCHAR}, #{f.menuGroupName,jdbcType=VARCHAR}, #{f.midMenuName,jdbcType=VARCHAR}, #{f.menuName,jdbcType=VARCHAR}, #{f.entryUrl,jdbcType=VARCHAR}, #{f.entryUrlNorm,jdbcType=VARCHAR}, #{f.sortOrder,jdbcType=NUMERIC}, #{f.use,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.commonFeatures,jdbcType=VARCHAR}, #{f.menuSource,jdbcType=VARCHAR}, #{f.sourceRef,jdbcType=VARCHAR}, #{f.menuType,jdbcType=VARCHAR}, #{f.sourceRowNo,jdbcType=NUMERIC}, #{f.openRoute,jdbcType=VARCHAR})
     </insert>
     <select id="selectMenus" resultType="com.testmanager.analyzer.frontend.model.MenuFact">
         SELECT MENU_ID AS "menuId",
@@ -17,6 +17,7 @@
                MENU_NAME AS "menuName",
                ENTRY_URL AS "entryUrl",
                ENTRY_URL_NORM AS "entryUrlNorm",
+               OPEN_ROUTE AS "openRoute",
                SORT_ORDER AS "sortOrder",
                CASE USE_YN WHEN 'Y' THEN 1 ELSE 0 END AS "use",
                COMMON_FEATURES AS "commonFeatures",
@@ -29,8 +30,8 @@
     <delete id="deleteMenus">DELETE FROM TB_FE_MENU WHERE RUN_ID = #{runId}</delete>
 
     <insert id="insertScreen">
-        INSERT INTO TB_FE_SCREEN (SCREEN_ID, RUN_ID, SCREEN_KEY, SCREEN_KEY_HASH, TECH_TYPE, SCREEN_NAME, SCREEN_TYPE, TYPE_RULE, FOLDER_PATH, FILE_NAME, FILE_PATH, VIEW_NAME, ROUTE_PATH, COMPONENT_NAME, COMMON_YN, LAYOUT_YN, PARSE_STATUS, ELEMENT_COUNT, API_CALL_COUNT, CONTENT_HASH)
-        VALUES (#{f.screenId,jdbcType=NUMERIC}, #{runId}, #{f.screenKey,jdbcType=VARCHAR}, #{f.screenKeyHash,jdbcType=VARCHAR}, #{f.techType,jdbcType=VARCHAR}, #{f.screenName,jdbcType=VARCHAR}, #{f.screenType,jdbcType=VARCHAR}, #{f.typeRule,jdbcType=VARCHAR}, #{f.folderPath,jdbcType=VARCHAR}, #{f.fileName,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.viewName,jdbcType=VARCHAR}, #{f.routePath,jdbcType=VARCHAR}, #{f.componentName,jdbcType=VARCHAR}, #{f.common,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.layout,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.parseStatus,jdbcType=VARCHAR}, #{f.elementCount,jdbcType=NUMERIC}, #{f.apiCallCount,jdbcType=NUMERIC}, #{f.contentHash,jdbcType=VARCHAR})
+        INSERT INTO TB_FE_SCREEN (SCREEN_ID, RUN_ID, SCREEN_KEY, SCREEN_KEY_HASH, TECH_TYPE, SCREEN_NAME, SCREEN_TYPE, TYPE_RULE, FOLDER_PATH, FILE_NAME, FILE_PATH, VIEW_NAME, ROUTE_PATH, ROUTE_PATHS, COMPONENT_NAME, COMMON_YN, LAYOUT_YN, PARSE_STATUS, ELEMENT_COUNT, API_CALL_COUNT, CONTENT_HASH)
+        VALUES (#{f.screenId,jdbcType=NUMERIC}, #{runId}, #{f.screenKey,jdbcType=VARCHAR}, #{f.screenKeyHash,jdbcType=VARCHAR}, #{f.techType,jdbcType=VARCHAR}, #{f.screenName,jdbcType=VARCHAR}, #{f.screenType,jdbcType=VARCHAR}, #{f.typeRule,jdbcType=VARCHAR}, #{f.folderPath,jdbcType=VARCHAR}, #{f.fileName,jdbcType=VARCHAR}, #{f.filePath,jdbcType=VARCHAR}, #{f.viewName,jdbcType=VARCHAR}, #{f.routePath,jdbcType=VARCHAR}, #{f.routePathsJson,jdbcType=VARCHAR}, #{f.componentName,jdbcType=VARCHAR}, #{f.common,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.layout,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.parseStatus,jdbcType=VARCHAR}, #{f.elementCount,jdbcType=NUMERIC}, #{f.apiCallCount,jdbcType=NUMERIC}, #{f.contentHash,jdbcType=VARCHAR})
     </insert>
     <select id="selectScreens" resultType="com.testmanager.analyzer.frontend.model.ScreenFact">
         SELECT SCREEN_ID AS "screenId",
@@ -45,6 +46,7 @@
                FILE_PATH AS "filePath",
                VIEW_NAME AS "viewName",
                ROUTE_PATH AS "routePath",
+               ROUTE_PATHS AS "routePathsJson",
                COMPONENT_NAME AS "componentName",
                CASE COMMON_YN WHEN 'Y' THEN 1 ELSE 0 END AS "common",
                CASE LAYOUT_YN WHEN 'Y' THEN 1 ELSE 0 END AS "layout",

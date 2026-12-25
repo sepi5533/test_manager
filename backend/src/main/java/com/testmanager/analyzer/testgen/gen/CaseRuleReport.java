@@ -44,15 +44,17 @@ public final class CaseRuleReport {
         Map<String, Set<String>> values = new LinkedHashMap<>();
         int valueHints = 0;
         for (BranchHint h : hints) {
-            if (("DYN_SQL".equals(h.kind()) || "CODE".equals(h.kind())) && "=".equals(h.op()) && h.path() != null && h.value() != null) {
+            if (h.branchValue()) {
                 values.computeIfAbsent(h.path(), k -> new HashSet<>()).add(h.value());
                 valueHints++;
             }
         }
         long multi = values.values().stream().filter(v -> v.size() >= 2).count();
+        long refused = hints.stream().filter(h -> "REJECTED".equals(h.kind())).count()
+                + hints.stream().filter(h -> "ALLOWED".equals(h.kind())).map(BranchHint::path).distinct().count();
         rows.add(row("ALTERNATE", "대체 흐름", possibleByRule.getOrDefault("ALTERNATE", 0), madeByType.getOrDefault("ALTERNATE", 0),
-                "분기 " + hints.size() + "개 중 값 비교(=) " + valueHints + "개, 같은 파라미터를 2개 이상 값으로 비교 " + multi + "개"
-                        + (multi == 0 ? " — 대부분 != null 같은 조건이라 해당 없음" : "")));
+                "분기 " + hints.size() + "개 중 값 비교(=) " + valueHints + "개, 같은 파라미터를 2개 이상 값으로 비교 " + multi + "개, 1개 값으로 비교 "
+                        + (values.size() - multi) + "개" + (values.isEmpty() ? " — 대부분 != null 같은 조건이라 해당 없음" : "")));
 
         long required = schema.nodes().stream().filter(ParamSchema.Node::required).count();
         StringBuilder rq = new StringBuilder("파라미터 " + schema.nodes().size() + "개 중 필수 " + required + "개");
@@ -70,7 +72,7 @@ public final class CaseRuleReport {
         long thresholds = hints.stream().filter(h -> "THRESHOLD".equals(h.kind())).count();
         long patterns = schema.nodes().stream().filter(n -> n.pattern() != null).count();
         rows.add(row("INPUT_RULE", "예외: 범위·형식", possibleByRule.getOrDefault("INPUT_RULE", 0), madeByType.getOrDefault("INPUT_RULE", 0),
-                "비교 후 예외를 던지는 코드 " + thresholds + "개, 형식(pattern) 파라미터 " + patterns + "개"));
+                "범위 비교 후 예외 " + thresholds + "개, 허용값·금지값 검사 " + refused + "개, 형식(pattern) 파라미터 " + patterns + "개"));
 
         long ext = hints.stream().filter(h -> "EXTERNAL".equals(h.kind())).count();
         long val = hints.stream().filter(h -> "VALIDATOR".equals(h.kind())).count();

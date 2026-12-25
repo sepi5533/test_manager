@@ -55,6 +55,10 @@ public class TcRunner {
     }
 
     private static final Set<String> ACTIONS = Set.of("API_CALL", "UI_ACTION", "MQ_SEND", "BATCH_RUN");
+    /** The search button of a list screen, for an action with no trigger element (a load request). */
+    public static final List<String> SEARCH_BUTTONS = List.of("button:text-is('검색')", "button:text-is('조회')", "a:text-is('검색')",
+            "a:text-is('조회')", "input[type=submit][value='검색']", "input[type=button][value='검색']", "input[type=button][value='조회']",
+            "form button[type=submit]"); // exact text: "검색 조건" (filter toggle) must not match
     private static final Set<String> BROWSER_ACTIONS = Set.of("OPEN_MENU", "UI_INPUT", "UI_ACTION", "VERIFY_UI");
     private static final Pattern ID_NAME = Pattern.compile("(?i).*(id|no|seq|sn|key|cd|code)$");
     private static final Pattern WRITE_VERB = Pattern.compile("(?i)(insert|save|update|delete|regist|modify|create|del|remove|proc|exec|store|apply|confirm|cancel|upload|send|submit)");
@@ -481,6 +485,7 @@ public class TcRunner {
         int scalar = 0;
         List<String> missing = new ArrayList<>();
         List<String> disabled = new ArrayList<>();
+        List<String> noOption = new ArrayList<>();
         Set<String> opened = screenParams().keySet();
         if (r.get("fields") instanceof List<?> rs) {
             for (Object o : rs) {
@@ -495,7 +500,11 @@ public class TcRunner {
                     ctx.notSent.remove(key);
                     continue;
                 }
-                (Boolean.TRUE.equals(fr.get("disabled")) ? disabled : missing).add(key);
+                if (str(fr.get("error")) != null && str(fr.get("error")).startsWith("선택지에 없는 값")) {
+                    noOption.add(key + "=" + str(fr.get("error")).replaceFirst("^선택지에 없는 값 ", ""));
+                } else {
+                    (Boolean.TRUE.equals(fr.get("disabled")) ? disabled : missing).add(key);
+                }
                 if (!opened.contains(key)) {
                     ctx.notSent.add(key); // the screen sends its own value (or none): not the test input
                 }
@@ -503,7 +512,8 @@ public class TcRunner {
         }
         String msg = "화면 입력 " + ok + "/" + scalar + "개" + (missing.isEmpty() ? "" : " · 화면에 없는 항목: "
                 + String.join(", ", missing.subList(0, Math.min(8, missing.size()))) + (missing.size() > 8 ? " 외 " + (missing.size() - 8) + "개" : ""))
-                + (disabled.isEmpty() ? "" : " · 비활성 항목(전송 안 됨): " + String.join(", ", disabled));
+                + (disabled.isEmpty() ? "" : " · 비활성 항목(전송 안 됨): " + String.join(", ", disabled))
+                + (noOption.isEmpty() ? "" : " · 선택지에 없는 값: " + String.join(" / ", noOption));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("fields", r.get("fields"));
         resp.put("screenshot", r.get("screenshot"));
@@ -521,6 +531,11 @@ public class TcRunner {
             cs.forEach(c -> locs.add(String.valueOf(c)));
         }
         String text = str(target.get("text"));
+        if (locs.isEmpty() && text == null) {
+            // no trigger element in the analysis: a list the screen loads by itself and reloads on its search condition
+            // (useListPage load). Press the screen's search button, which re-runs that request.
+            locs.addAll(SEARCH_BUTTONS);
+        }
         String waitMethod = null;
         String waitUrl = null;
         Matcher m = Pattern.compile("^\\s*(GET|POST|PUT|DELETE|PATCH|ANY)?\\s*(\\S+)\\s*$", Pattern.CASE_INSENSITIVE)
@@ -1174,6 +1189,10 @@ public class TcRunner {
     private boolean prepareData() {
         Map<String, Object> dp = map(spec.get("dataPrep"));
         String mode = str(dp.get("mode"));
+        if ("FIT_QUERY".equals(mode)) {
+            fitData(dp);
+            return true;
+        }
         if (dp.isEmpty() || mode == null || "NONE".equals(mode) || dp.get("sql") == null) {
             return true;
         }
@@ -1231,6 +1250,61 @@ public class TcRunner {
         applied.forEach((k, v) -> parts.add(k + "=" + Masker.text(String.valueOf(v))));
         record(st, "PASS", "AUTO", "대상 데이터 준비: " + String.join(", ", parts), request, response, null, null, System.currentTimeMillis() - t0);
         return true;
+    }
+
+    /**
+     * FIT_QUERY: checks the screen's query with the TC input against the DB; moves search inputs that find nothing to
+     * values the data has and, when the login user has no data at all (and the run allows it), adds a copy of another
+     * user's row. Never stops the TC: without a fit it runs with its own input.
+     */
+    @SuppressWarnings("unchecked")
+    private void fitData(Map<String, Object> dp) {
+        Map<String, Object> st = new LinkedHashMap<>();
+        st.put("seq", 0);
+        st.put("action", "PREP");
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("mode", "FIT_QUERY");
+        request.put("sqlKey", dp.get("sqlKey"));
+        request.put("binds", dp.get("binds"));
+        if (Boolean.FALSE.equals(options.get("dataPrep")) || Boolean.FALSE.equals(options.get("dataFit"))) {
+            record(st, "SKIP", "AUTO", "조회 데이터 맞춤 끔(실행 옵션) — 명세의 입력값 그대로 실행", request, null, null, null, 0);
+            return;
+        }
+        if (db == null) {
+            record(st, "SKIP", "AUTO", "검증 DB가 설정되지 않아 조회 데이터를 확인하지 못함 — 명세의 입력값 그대로 실행", request, null, null, null, 0);
+            return;
+        }
+        long t0 = System.currentTimeMillis();
+        Object lv = env.vars().get("loginUserId");
+        String login = lv != null && !String.valueOf(lv).isBlank() ? String.valueOf(lv) : env.str("loginId", null);
+        Map<String, Object> input = new LinkedHashMap<>(ctx.input);
+        for (Map<String, Object> s : steps()) {
+            if (s.get("input") instanceof Map<?, ?> in) {
+                ((Map<String, Object>) in).forEach(input::putIfAbsent);
+            }
+        }
+        DataFitter.Outcome o;
+        boolean gen = !Boolean.FALSE.equals(options.get("dataGen"));
+        try (DataSynth w = gen ? new DataSynth(env) : null) {
+            o = DataFitter.fit(dp, input, login, (sql, b, cap) -> db.probe(sql, b, cap), w);
+        }
+        for (Map.Entry<String, Object> e : o.applied().entrySet()) {
+            for (Map<String, Object> s : steps()) {
+                if (s.get("input") instanceof Map<?, ?> in) {
+                    setPath((Map<String, Object>) in, e.getKey(), e.getValue());
+                }
+            }
+            ctx.input.put(e.getKey(), e.getValue());
+            ctx.capture.put("prep." + e.getKey(), e.getValue());
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("applied", o.applied());
+        if (!o.created().isEmpty()) {
+            response.put("created", o.created()); // test data added to the system's DB (with the DELETE to take it out)
+        }
+        response.put("trace", o.trace());
+        String status = "PASS".equals(o.status()) ? "PASS" : "SKIP"; // WARN: no data, the TC still runs (message says why)
+        record(st, status, "AUTO", o.message(), request, response, null, null, System.currentTimeMillis() - t0);
     }
 
     /** A resumed TC re-reads its spec: the prepared key values (capture prep.*) go into the step inputs again. */
@@ -1634,6 +1708,15 @@ public class TcRunner {
                 } else if ("PASS".equals(status)) {
                     actionPass = true;
                 }
+            } else if (!action.startsWith("VERIFY") && "BLOCK".equals(status)) {
+                // a preparing step the next steps need (menu entry, screen input, data) could not run: nothing after it is judged
+                verdict = "BLOCK";
+                failStep = seq;
+                summary = "단계 " + seq + " " + action + " 실행 불가: " + nz(s.get("message"), "");
+                break;
+            } else if (("OPEN_MENU".equals(action) || "UI_INPUT".equals(action)) && "PASS".equals(status)) {
+                // entering the screen and typing the input prepare the action; they verify nothing
+                continue;
             } else if (action.startsWith("VERIFY") || "PASS".equals(status) || "FAIL".equals(status)) {
                 if ("FAIL".equals(status)) {
                     verifyJudged++;

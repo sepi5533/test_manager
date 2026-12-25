@@ -89,6 +89,11 @@ public class TestGenAi {
         return prompts.version();
     }
 
+    /** Output schema of the pass in this job's prompt set. */
+    public Map<String, Object> schema(Pass pass) {
+        return prompts.schemas().get(pass);
+    }
+
     public String model(Pass pass) {
         return ai.profile(profile(pass)).getModel();
     }

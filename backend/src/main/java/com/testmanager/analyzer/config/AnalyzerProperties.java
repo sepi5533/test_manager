@@ -462,7 +462,7 @@ public class AnalyzerProperties {
         private boolean enabled = true;
         /** AI of test generation: LOCAL (analyzer.ai engine — LM Studio, Ollama, vLLM) or CLAUDE (external). */
         private String aiProvider = "LOCAL";
-        private String promptVersion = "p4-20261208-1";
+        private String promptVersion = "p4-20261225-1";
         private String caseProfile = "quality";
         private String dataProfile = "fast";
         private String sqlProfile = "quality";

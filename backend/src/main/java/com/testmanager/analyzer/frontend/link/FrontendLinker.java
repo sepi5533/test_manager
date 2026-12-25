@@ -158,7 +158,7 @@ public class FrontendLinker {
             if (c == null) {
                 if (r.getToScreenId() == null && r.getToUrl() != null && r.getTargetRef() == null) {
                     // React navigate('/route'): route → screen
-                    facts.screens.stream().filter(s -> ScreenClosureBuilder.routeMatches(s.getRoutePath(), r.getToUrl()))
+                    ScreenClosureBuilder.bestRouteScreens(facts.screens, r.getToUrl()).stream()
                             .findFirst().ifPresent(s -> {
                                 r.setToScreenId(s.getScreenId());
                                 r.setResolveStatus("RESOLVED");
@@ -185,7 +185,12 @@ public class FrontendLinker {
                 m.setEntryUrlNorm(Texts.cut(UrlNormalizer.normalize(m.getEntryUrl(), allContextPaths(facts)).norm(), 1000));
             }
         }
-        closure.setRouteAliases(routeAliases(facts));
+        Map<String, String> aliases = routeAliases(facts);
+        closure.setRouteAliases(aliases);
+        for (MenuFact m : facts.menus) {
+            String to = m.getEntryUrlNorm() == null ? null : aliases.get(m.getEntryUrlNorm());
+            m.setOpenRoute(to == null ? null : Texts.cut(to, 1000));
+        }
         List<MenuFact> rowMenus = facts.menus.stream().filter(m -> m.isUse()
                 && (!settings.getMenu().isLeafOnly() || m.getEntryUrl() != null)).toList();
         Map<String, List<Long>> entries = closure.entryScreens(rowMenus);

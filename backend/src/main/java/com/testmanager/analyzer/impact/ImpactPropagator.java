@@ -20,7 +20,10 @@ import java.util.Set;
  * signature; one implementation MEDIUM, several LOW); R4 the methods using a changed SQL (A); R5 SQL reading a table a
  * changed SQL writes (C); R7 entry points reached (B, C from class level changes); R8 flows with a changed method or SQL
  * as a step (B); R12 scenarios, test cases and confirmed user flows of those flows; CLS methods of a class changed outside
- * its method bodies (B); CFG changed settings keys (D); HUB methods with too many callers are not expanded (D).
+ * its method bodies (B, only when the base RUN has no member keys); MBR the methods using a changed member: constructor
+ * calls of a record whose components changed, readers of a removed / changed component, field, constant or enum constant (A),
+ * the methods of a type whose declaration changed (B), the APIs taking the type as input (C, D when a member was only
+ * added); CFG changed settings keys (D); HUB methods with too many callers are not expanded (D).
  */
 public final class ImpactPropagator {
 
@@ -43,11 +46,31 @@ public final class ImpactPropagator {
     public record UserFlow(long id, String flowKeyHash, int version, String title) {
     }
 
+    /**
+     * A use of a type member by a method: NEW constructor call, FIELD field / constant / enum constant, MREF method reference,
+     * CALL a call with no project method behind it (record component and Lombok accessors). argc: arguments, null unknown.
+     */
+    public record Ref(long methodId, String kind, String member, Integer argc) {
+    }
+
+    /** Uses of the types with a MEMBER change: type FQN → uses; type FQN → methods taking it as a parameter. */
+    public record Members(Map<String, List<Ref>> refsOfType, Map<String, List<Long>> paramUsers) {
+        public static final Members EMPTY = new Members(Map.of(), Map.of());
+    }
+
     /** The RUN's graph. baseCallers: removed / re-signed method key → caller method keys in the base RUN. */
     public record Graph(Map<Long, Method> methods, List<Call> calls, Map<Long, Sql> sqls, Map<Long, List<Long>> methodsOfSql,
                         Map<Long, List<SqlTableExtractor.Use>> tablesOfSql, Map<Long, Flow> flows, Map<Long, List<Long>> flowsOfMethod,
                         Map<Long, List<Long>> flowsOfSql, List<Scenario> scenarios, List<UserFlow> userFlows,
-                        Map<String, List<String>> baseCallers, Map<String, List<String>> baseSqlMethods) {
+                        Map<String, List<String>> baseCallers, Map<String, List<String>> baseSqlMethods, Members members) {
+
+        public Graph(Map<Long, Method> methods, List<Call> calls, Map<Long, Sql> sqls, Map<Long, List<Long>> methodsOfSql,
+                     Map<Long, List<SqlTableExtractor.Use>> tablesOfSql, Map<Long, Flow> flows, Map<Long, List<Long>> flowsOfMethod,
+                     Map<Long, List<Long>> flowsOfSql, List<Scenario> scenarios, List<UserFlow> userFlows,
+                     Map<String, List<String>> baseCallers, Map<String, List<String>> baseSqlMethods) {
+            this(methods, calls, sqls, methodsOfSql, tablesOfSql, flows, flowsOfMethod, flowsOfSql, scenarios, userFlows, baseCallers,
+                    baseSqlMethods, Members.EMPTY);
+        }
     }
 
     /** A change of TB_CHG_ITEM (SOURCE origin only). baseKey: the object's key in the base RUN (moved / re-signed method). */
@@ -136,6 +159,7 @@ public final class ImpactPropagator {
                     }
                 }
                 case "CLASS" -> classSeeds(c, seeds);
+                case "MEMBER" -> memberSeeds(c, seeds);
                 case "CONFIG" -> put(item(c.domain(), "CONFIG", "D", "HIGH", c.objName(), c.objKey(), null, 0, "CFG",
                         c.detail() + ": 이 키를 쓰는 코드(@Value 등)는 자동으로 찾지 않음, 사용처 확인", c.objName(), c, c.file(), null, null));
                 default -> {
@@ -220,6 +244,149 @@ public final class ImpactPropagator {
                 seeds.add(new Seed(m.id(), "B", 1, "MEDIUM", path, c, "R1"));
             }
         }
+    }
+
+    // ------------------------------------------------------------------ MBR: member level changes
+
+    private void memberSeeds(Change c, List<Seed> seeds) {
+        String kind = ChangeDetector.part(c.objKey(), 0);
+        String type = ChangeDetector.part(c.objKey(), 1);
+        String name = ChangeDetector.part(c.objKey(), 2);
+        String ct = c.changeType();
+        boolean added = "ADDED".equals(ct);
+        List<Ref> refs = g.members().refsOfType().getOrDefault(type, List.of());
+        String label = ChangeDetector.typeName(type);
+        switch (kind) {
+            case "COMP" -> {
+                // the constructor calls must pass one argument more / less: a compile fix, not a change of behavior, so their
+                // callers are not walked (once fixed, the next RUN sees the method's body change and propagates it)
+                users(c, null, refs, r -> "NEW".equals(r.kind()), "A",
+                        (added ? "레코드 " + label + "에 항목 " + name + " 추가: 생성자 호출(new)에 인자 추가 필요"
+                                : "레코드 " + label + "의 항목 " + name + (("REMOVED".equals(ct)) ? " 삭제" : " 변경") + ": 생성자 호출(new) 인자 수정 필요")
+                                + " (호출부만 고치면 됨, 고친 뒤 다음 분석에서 그 메서드 변경으로 다시 전파)");
+                if (!added) {
+                    // r.kind() outside, kind inside the record (a field read), Request::kind
+                    users(c, seeds, refs, r -> name.equals(r.member()) && !"NEW".equals(r.kind())
+                                    && (r.argc() == null || r.argc() == 0), "A",
+                            "레코드 항목 " + label + "." + name + "()을 읽는 곳: " + ("REMOVED".equals(ct) ? "읽기 코드 수정 필요" : "타입 변경 반영 확인"));
+                }
+                inputApis(c, type, added);
+            }
+            case "SHAPE" -> users(c, null, refs, r -> "NEW".equals(r.kind()), "A",
+                    "레코드 " + label + "의 항목 순서·타입이 바뀜: 생성자 호출(new) 인자 순서 확인");
+            case "FIELD" -> {
+                if (!added) {
+                    Set<String> names = accessorNames(name);
+                    users(c, seeds, refs, r -> "FIELD".equals(r.kind()) ? name.equals(r.member()) : !"NEW".equals(r.kind()) && names.contains(r.member()),
+                            "A", "필드 " + label + "." + name + (("REMOVED".equals(ct)) ? "가 삭제됨" : "의 선언(타입·초기값·어노테이션)이 바뀜")
+                                    + ": 이 필드(또는 getter·setter)를 쓰는 메서드 확인");
+                }
+                inputApis(c, type, added);
+            }
+            case "ENUM" -> {
+                if (added) {
+                    users(c, null, refs, r -> "FIELD".equals(r.kind()), "C",
+                            "enum " + label + "에 상수 " + name + " 추가: 이 enum으로 분기(switch·if)하는 곳에 새 값 처리가 필요한지 확인");
+                } else {
+                    users(c, seeds, refs, r -> "FIELD".equals(r.kind()) && name.equals(r.member()), "A",
+                            "enum 상수 " + label + "." + name + (("REMOVED".equals(ct)) ? " 삭제" : " 변경") + ": 이 상수를 쓰는 곳 확인");
+                }
+            }
+            case "CTOR" -> {
+                if (!added) {
+                    Integer argc = argc(name);
+                    // a removed constructor: a compile fix at the calls; a changed one: the objects they build behave differently
+                    int n = users(c, "REMOVED".equals(ct) ? null : seeds, refs,
+                            r -> "NEW".equals(r.kind()) && (argc == null || r.argc() == null || argc.equals(r.argc())), "A",
+                            "생성자 " + label + name + (("REMOVED".equals(ct)) ? " 삭제" : " 변경") + ": 이 생성자로 객체를 만드는 곳 확인");
+                    if (n == 0) { // a bean built by the container: its fields are set there, its methods use them
+                        typeMethods(c, seeds, type, "생성자 " + label + name + "가 바뀜 (스프링 빈 등 직접 생성하지 않는 클래스): 이 클래스의 메서드 동작 확인");
+                    }
+                }
+            }
+            case "TYPE" -> {
+                if ("MODIFIED".equals(ct)) {
+                    typeMethods(c, seeds, type, "클래스 " + label + "의 선언(어노테이션·상속·구현)이 바뀜: 이 클래스의 메서드 동작 확인");
+                }
+            }
+            case "INIT", "OTHER" -> typeMethods(c, seeds, type, label + "의 " + ChangeDetector.MEMBER_KINDS.get(kind) + "이 바뀜: 이 클래스의 메서드 동작 확인");
+            default -> {
+                // IMPORT, AMEM: listed as changes only (an import alone, an annotation's attribute: no use is tracked)
+            }
+        }
+    }
+
+    /** The methods with a use matching the filter: an item at the level, and a seed to walk on (seeds null: not walked). */
+    private int users(Change c, List<Seed> seeds, List<Ref> refs, java.util.function.Predicate<Ref> filter, String level, String reason) {
+        Set<Long> done = new HashSet<>();
+        for (Ref r : refs) {
+            Method m = filter.test(r) ? g.methods().get(r.methodId()) : null;
+            if (m == null || !done.add(m.id())) {
+                continue;
+            }
+            String path = c.objName() + " ← " + m.name();
+            if (m.entry() != null) {
+                put(entryItem(m, level, "HIGH", 1, "MBR", reason + " (API 메서드)", path, c));
+            } else {
+                put(methodItem(m, level, "HIGH", 1, "MBR", reason, path, c));
+            }
+            if (seeds != null) {
+                seeds.add(new Seed(m.id(), level, 1, "HIGH", path, c, "R1"));
+            }
+        }
+        return done.size();
+    }
+
+    /** The methods of the type (CLS scoped to one type instead of the whole file). */
+    private void typeMethods(Change c, List<Seed> seeds, String type, String reason) {
+        for (Method m : g.methods().values()) {
+            if (m.key().startsWith(type + "#")) {
+                String path = c.objName() + " ← " + m.name();
+                put(methodItem(m, "B", "MEDIUM", 1, "MBR", reason, path, c));
+                seeds.add(new Seed(m.id(), "B", 1, "MEDIUM", path, c, "R1"));
+            }
+        }
+    }
+
+    /** APIs taking the type as input (request body, form object): D when a member was only added, else C. Not walked. */
+    private void inputApis(Change c, String type, boolean added) {
+        for (Long id : g.members().paramUsers().getOrDefault(type, List.of())) {
+            Method m = g.methods().get(id);
+            if (m != null && m.entry() != null) {
+                put(entryItem(m, added ? "D" : "C", "MEDIUM", 1, "MBR", (added
+                        ? "요청 형식(" + ChangeDetector.typeName(type) + ")에 항목 추가: 기존 화면은 그대로 동작, 새 항목을 보내는 화면만 확인"
+                        : "요청 형식(" + ChangeDetector.typeName(type) + ")의 항목이 바뀜: 이 API를 부르는 화면의 요청 값 확인"), c.objName() + " ← " + m.name(), c));
+            }
+        }
+    }
+
+    /** name → name, getName, isName, setName (Lombok accessors and record component accessor). */
+    static Set<String> accessorNames(String field) {
+        String cap = field.isEmpty() ? field : Character.toUpperCase(field.charAt(0)) + field.substring(1);
+        return Set.of(field, "get" + cap, "is" + cap, "set" + cap);
+    }
+
+    /** "(String,int)" → 2, "()" → 0, "(compact)" or unknown → null. */
+    static Integer argc(String ctorName) {
+        if (!ctorName.startsWith("(") || "(compact)".equals(ctorName)) {
+            return null;
+        }
+        String in = ctorName.substring(1, ctorName.length() - 1).strip();
+        if (in.isEmpty()) {
+            return 0;
+        }
+        int depth = 0;
+        int n = 1;
+        for (char ch : in.toCharArray()) {
+            if (ch == '<') {
+                depth++;
+            } else if (ch == '>') {
+                depth--;
+            } else if (ch == ',' && depth == 0) {
+                n++;
+            }
+        }
+        return n;
     }
 
     // ------------------------------------------------------------------ R1 / R3 / R7: backwards over the calls

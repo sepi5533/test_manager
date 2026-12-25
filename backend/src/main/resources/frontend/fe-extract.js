@@ -368,6 +368,9 @@ function evalStr(n, bind, depth) {
     return l.includes(ANY) || l === '' ? evalStr(n.right, bind, depth + 1) : l;
   }
   if (ts.isConditionalExpression(n)) {
+    // view === 'list' ? '' : `/${view}` with view bound (a route loop): the branch the condition picks
+    const decided = evalCond(n.condition, bind, depth);
+    if (decided !== null) return evalStr(decided ? n.whenTrue : n.whenFalse, bind, depth + 1);
     // both branches known: an alternation the call emitter expands; else unknown
     const a = evalStr(n.whenTrue, bind, depth + 1);
     const b = evalStr(n.whenFalse, bind, depth + 1);
@@ -469,13 +472,38 @@ function constObject(n) {
  * String values of an array literal (`['new', 'edit'] as const`), of `Object.keys(constObject)` or of a const holding
  * either; null when any element is not a plain string.
  */
-function stringArray(n, depth) {
+/**
+ * a === 'x' / a !== 'x' (either side) with a evaluating to a known string (a bound loop variable): true / false; null when
+ * not such a comparison or a side is unknown.
+ */
+function evalCond(c, bind, depth) {
+  while (c && ts.isParenthesizedExpression(c)) c = c.expression;
+  if (!c || !bind || !ts.isBinaryExpression(c)) return null;
+  const k = c.operatorToken.kind;
+  const eq = k === ts.SyntaxKind.EqualsEqualsEqualsToken || k === ts.SyntaxKind.EqualsEqualsToken;
+  const ne = k === ts.SyntaxKind.ExclamationEqualsEqualsToken || k === ts.SyntaxKind.ExclamationEqualsToken;
+  if (!eq && !ne) return null;
+  const known = (x) => !x.includes(ANY) && !/[{}|]/.test(x);
+  const l = evalStr(c.left, bind, (depth || 0) + 1);
+  const r = evalStr(c.right, bind, (depth || 0) + 1);
+  if (!known(l) || !known(r)) return null;
+  return eq ? l === r : l !== r;
+}
+function stringArray(n, depth, bind) {
   depth = depth || 0;
   while (n && (ts.isAsExpression(n) || ts.isParenthesizedExpression(n))) n = n.expression;
   if (!n || depth > 5) return null;
   if (ts.isIdentifier(n)) {
     const d = declOf(n);
-    return d && ts.isVariableDeclaration(d) && (d.parent.flags & ts.NodeFlags.Const) ? stringArray(d.initializer, depth + 1) : null;
+    return d && ts.isVariableDeclaration(d) && (d.parent.flags & ts.NodeFlags.Const) ? stringArray(d.initializer, depth + 1, bind) : null;
+  }
+  if (ts.isConditionalExpression(n)) {
+    // scope === 'manage' ? ['list', 'new'] : ['list']: the branch the bound loop variable picks, else both
+    const decided = evalCond(n.condition, bind, depth);
+    if (decided !== null) return stringArray(decided ? n.whenTrue : n.whenFalse, depth + 1, bind);
+    const a = stringArray(n.whenTrue, depth + 1, bind);
+    const b = stringArray(n.whenFalse, depth + 1, bind);
+    return a && b ? [...new Set(a.concat(b))] : null;
   }
   if (ts.isCallExpression(n) && n.expression.getText() === 'Object.keys' && n.arguments.length === 1) {
     const obj = constObject(n.arguments[0]);
@@ -634,9 +662,13 @@ function addScreen(file, route, kind, component) {
   const key = path.resolve(file);
   let s = screens.get(key);
   if (!s) {
-    s = { t: 'screen', file: rel(key), component: component || path.basename(key).replace(/\.\w+$/, ''), route: route || null, kind: kind || 'PAGE' };
+    s = { t: 'screen', file: rel(key), component: component || path.basename(key).replace(/\.\w+$/, ''), route: route || null, routes: route ? [route] : [], kind: kind || 'PAGE' };
     screens.set(key, s);
-  } else if (route && !s.route) s.route = route;
+  } else if (route) {
+    // one component on several routes (<AdminPage area="menus"/> on /admin/menus, /admin/codes ...): keep them all
+    if (!s.route) s.route = route;
+    if (!s.routes.includes(route)) s.routes.push(route);
+  }
   return s;
 }
 const joinRoute = (a, b) => {
@@ -670,13 +702,63 @@ function routePathOf(n, bind) {
   const v = evalStr(n, bind);
   return v.includes(ANY) || /[{}|]/.test(v) ? null : v;
 }
-/** `['a', 'b'].map((x) => ...)` / `.flatMap`: the callback body once per value with x bound; null when not such a loop. */
-function stringLoop(n) {
+/** components a route loop binds: `([path, Page]) => <Route element={<Page />} />` (symbol key, so evalStr never sees it) */
+const COMP = Symbol('components');
+/** elements of a constant array literal (a const, `as const`, `satisfies`); null otherwise */
+function constElements(n, depth) {
+  depth = depth || 0;
+  while (n && (ts.isAsExpression(n) || ts.isParenthesizedExpression(n) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(n)))) n = n.expression;
+  if (!n || depth > 5) return null;
+  if (ts.isIdentifier(n)) {
+    const d = declOf(n);
+    return d && ts.isVariableDeclaration(d) && (d.parent.flags & ts.NodeFlags.Const) ? constElements(d.initializer, depth + 1) : null;
+  }
+  return ts.isArrayLiteralExpression(n) ? n.elements : null;
+}
+/**
+ * `['a', 'b'].map((x) => ...)` / `.flatMap`: the callback body once per value with x bound. Also tables of routes:
+ * `[['/a', PageA], ['/b', PageB]].map(([path, Page]) => ...)` and `[{ path, Page, Editor }].flatMap(({ path, Page }) => ...)`,
+ * the strings bound like x and the components under COMP. Null when not such a loop.
+ */
+function stringLoop(n, bind) {
   if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression) || !/^(map|flatMap|forEach)$/.test(n.expression.name.text)) return null;
-  const values = stringArray(n.expression.expression);
   const fn = n.arguments[0];
-  if (!values || !fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.parameters.length || !ts.isIdentifier(fn.parameters[0].name)) return null;
-  return { values, param: fn.parameters[0].name.text, body: fn.body };
+  if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.parameters.length) return null;
+  const p0 = fn.parameters[0].name;
+  if (ts.isIdentifier(p0)) {
+    const values = stringArray(n.expression.expression, 0, bind);
+    return values ? { binds: values.map((v) => ({ [p0.text]: v })), body: fn.body } : null;
+  }
+  if (!ts.isArrayBindingPattern(p0) && !ts.isObjectBindingPattern(p0)) return null;
+  const items = constElements(n.expression.expression);
+  if (!items || !items.length) return null;
+  const binds = [];
+  for (const item of items) {
+    const b = { [COMP]: {} };
+    p0.elements.forEach((e, i) => {
+      if (!ts.isBindingElement(e) || !ts.isIdentifier(e.name)) return;
+      let v = null;
+      if (ts.isArrayBindingPattern(p0) && ts.isArrayLiteralExpression(item)) v = item.elements[i];
+      else if (ts.isObjectBindingPattern(p0) && ts.isObjectLiteralExpression(item)) {
+        const key = e.propertyName ? propName(e.propertyName) : e.name.text;
+        const prop = item.properties.find((q) => (ts.isPropertyAssignment(q) || ts.isShorthandPropertyAssignment(q)) && propName(q.name) === key);
+        v = prop ? (ts.isPropertyAssignment(prop) ? prop.initializer : prop.name) : null;
+      }
+      if (!v) return;
+      if (ts.isIdentifier(v) && /^[A-Z]/.test(v.text)) b[COMP][e.name.text] = v;
+      else {
+        const str = evalStr(v, bind);
+        if (!str.includes(ANY)) b[e.name.text] = str;
+      }
+    });
+    binds.push(b);
+  }
+  return { binds, body: fn.body };
+}
+/** file of a component tag, through the components a route loop bound (`<Page />` of `([path, Page]) => ...`) */
+function boundComponentFile(t, fromFile, bind) {
+  const alias = bind && bind[COMP] && bind[COMP][t.text];
+  return componentFile(alias || t, fromFile);
 }
 function routeObjects(arr, parentRoute, parentFile, fromFile) {
   if (!arr || !ts.isArrayLiteralExpression(arr)) return;
@@ -706,10 +788,14 @@ function routeObjects(arr, parentRoute, parentFile, fromFile) {
 }
 function routeJsx(node, parentRoute, parentFile, fromFile, bind) {
   const visitKids = (kids) => kids.forEach((k) => routeJsx(k, parentRoute, parentFile, fromFile, bind));
-  const loop = stringLoop(node);
+  const loop = stringLoop(node, bind);
   if (loop) {
     // [...].map((mode) => <Route path={`${paths.reports}/${mode}`} .../>): one route per value
-    for (const v of loop.values) routeJsx(loop.body, parentRoute, parentFile, fromFile, Object.assign({}, bind, { [loop.param]: v }));
+    for (const lb of loop.binds) {
+      const nb = Object.assign({}, bind, lb);
+      nb[COMP] = Object.assign({}, bind && bind[COMP], lb[COMP]);
+      routeJsx(loop.body, parentRoute, parentFile, fromFile, nb);
+    }
     return;
   }
   if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -730,9 +816,9 @@ function routeJsx(node, parentRoute, parentFile, fromFile, bind) {
           const d = declOf(ea.initializer.expression);
           if (d && ts.isVariableDeclaration(d) && d.initializer && d.getSourceFile() === node.getSourceFile()) t = jsxTagOf(d.initializer);
         }
-        if (t && ts.isIdentifier(t)) file = componentFile(t, fromFile);
+        if (t && ts.isIdentifier(t)) file = boundComponentFile(t, fromFile, bind);
         // element={Page} / component={Page}; a lower-case local (const page = ...) is never a component of its own
-        else if (ea.initializer.expression && ts.isIdentifier(ea.initializer.expression) && /^[A-Z]/.test(ea.initializer.expression.text)) file = componentFile(ea.initializer.expression, fromFile);
+        else if (ea.initializer.expression && ts.isIdentifier(ea.initializer.expression) && /^[A-Z]/.test(ea.initializer.expression.text)) file = boundComponentFile(ea.initializer.expression, fromFile, bind);
       }
       const s = file && (pa || attr('index')) ? addScreen(file, route) : null;
       if (s && parentFile) emit({ t: 'rel', from: rel(parentFile), to: s.file, relType: 'CHILD_ROUTE', line: lineOf(node) });
@@ -875,6 +961,9 @@ const REACT_HOOKS = new Set(['useState', 'useReducer', 'useRef', 'useMemo', 'use
   'useLayoutEffect', 'useInsertionEffect', 'useImperativeHandle', 'useTransition', 'useDeferredValue', 'useId', 'useSyncExternalStore',
   'useQuery', 'useSuspenseQuery', 'useQueries', 'useMutation', 'useForm', 'useNavigate', 'useParams', 'useSearchParams', 'useLocation']);
 
+// one API call of a screen: wrapper calls all sit on the wrapper's line (request() in http.ts), so the URL tells them apart
+const callKey = (c) => c.file + ':' + c.line + ':' + (c.method || '') + ':' + (c.url || c.urlExpr || '');
+
 function processComponent(screen, file, compPath, depth, visited) {
   const abs = path.resolve(file);
   if (visited.has(abs) || depth > 6) return;
@@ -899,7 +988,7 @@ function processComponent(screen, file, compPath, depth, visited) {
         const calls = callsFrom(fn, null, [name], 0, new Set());
         emit({ t: 'event', screen: screen.file, key, element: null, eventType: 'LOAD', bindType: 'EFFECT', handler: name, file: rel(abs), line: lineOf(n), chain: [name] });
         calls.forEach((c) => emit(Object.assign({ t: 'call', screen: screen.file, event: key, load: true }, c.call, { chain: c.chain })));
-        calls.forEach((c) => handled.add(c.call.file + ':' + c.call.line));
+        calls.forEach((c) => handled.add(callKey(c.call)));
       }
     }
     // a project hook given callbacks it runs itself: useListPage({ load: (q, search) => request(...) }),
@@ -925,12 +1014,12 @@ function processComponent(screen, file, compPath, depth, visited) {
         } else if (fnOf(arg)) fns.push([hook, fnOf(arg)]);
       }
       for (const [name, fn] of fns) {
-        const calls = callsFrom(fn, null, [name], 0, new Set()).filter((c) => !handled.has(c.call.file + ':' + c.call.line));
+        const calls = callsFrom(fn, null, [name], 0, new Set()).filter((c) => !handled.has(callKey(c.call)));
         if (!calls.length) continue;
         const key = `E${++eventSeq}`;
         emit({ t: 'event', screen: screen.file, key, element: null, eventType: 'LOAD', bindType: 'HOOK', handler: name, file: rel(abs), line: lineOf(n), chain: [name] });
         calls.forEach((c) => emit(Object.assign({ t: 'call', screen: screen.file, event: key, load: true }, c.call, { chain: c.chain })));
-        calls.forEach((c) => handled.add(c.call.file + ':' + c.call.line));
+        calls.forEach((c) => handled.add(callKey(c.call)));
       }
     }
     // navigate('/x')
@@ -982,7 +1071,7 @@ function processComponent(screen, file, compPath, depth, visited) {
         if (!fn && (ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr))) fn = callableBodies(expr)[0] || null;
         const calls = fn ? callsFrom(fn, null, [handlerName], 0, new Set()) : [];
         emit({ t: 'event', screen: screen.file, key, element: type ? elKey : null, eventType: ev, bindType: 'JSX_PROP', handler: handlerName, file: rel(abs), line: lineOf(a), chain: calls.length ? calls[0].chain : [handlerName] });
-        calls.forEach((c) => { emit(Object.assign({ t: 'call', screen: screen.file, event: key, load: false }, c.call, { chain: c.chain })); handled.add(c.call.file + ':' + c.call.line); });
+        calls.forEach((c) => { emit(Object.assign({ t: 'call', screen: screen.file, event: key, load: false }, c.call, { chain: c.chain })); handled.add(callKey(c.call)); });
         if (fn) {
           // navigate('/x') inside the handler
           const nv = (k) => { if (ts.isCallExpression(k) && ts.isIdentifier(k.expression)) { const d = declOf(k.expression); if (d && ts.isVariableDeclaration(d) && d.initializer && /useNavigate\(\)$/.test(d.initializer.getText()) && k.arguments.length) { const to = evalStr(k.arguments[0]); if (!to.startsWith(ANY)) emit({ t: 'rel', from: screen.file, toRoute: to, relType: 'NAVIGATE', line: lineOf(k), element: type ? elKey : null }); } } ts.forEachChild(k, nv); };

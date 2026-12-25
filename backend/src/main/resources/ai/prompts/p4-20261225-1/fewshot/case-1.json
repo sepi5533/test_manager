@@ -1,0 +1,170 @@
+{
+  "input": {
+    "scenario": {
+      "name": "교육 신청 변경",
+      "desc": "교육 신청 내용을 변경한다.",
+      "channel": "UI",
+      "maxCases": 6
+    },
+    "phases": [
+      {
+        "id": "H1",
+        "name": "신청 변경"
+      }
+    ],
+    "steps": [
+      {
+        "id": "S1",
+        "label": "신청 변경 요청 접수",
+        "type": "CONTROLLER"
+      },
+      {
+        "id": "S4",
+        "label": "교육 신청 변경",
+        "type": "MAPPER",
+        "sql": "UPDATE",
+        "tables": [
+          "TB_EDU_REQ"
+        ],
+        "verify": true
+      }
+    ],
+    "params": [
+      {
+        "id": "P1",
+        "path": "reqNo",
+        "type": "string",
+        "required": true,
+        "label": "신청번호"
+      },
+      {
+        "id": "P2",
+        "path": "personCnt",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30,
+        "label": "신청인원"
+      },
+      {
+        "id": "P3",
+        "path": "eduType",
+        "type": "string",
+        "label": "교육구분"
+      }
+    ],
+    "branches": [
+      {
+        "id": "B1",
+        "kind": "CODE",
+        "param": "eduType",
+        "op": "=",
+        "value": "ON",
+        "step": "S4",
+        "text": "if (\"ON\".equals(req.getEduType()))"
+      }
+    ],
+    "candidates": [
+      {
+        "id": "C1",
+        "type": "NORMAL",
+        "name": "교육 신청 변경 정상 처리",
+        "expected": "REFLECTED",
+        "targetSteps": [
+          "S4"
+        ],
+        "evidence": [
+          "C1",
+          "S4"
+        ]
+      },
+      {
+        "id": "C2",
+        "type": "EXCEPTION",
+        "name": "존재하지 않는 대상 변경 시 처리",
+        "expected": "NOT_REFLECTED",
+        "targetSteps": [
+          "S4"
+        ],
+        "evidence": [
+          "S4"
+        ]
+      },
+      {
+        "id": "C3",
+        "type": "EXCEPTION",
+        "name": "신청번호 누락 시 오류",
+        "expected": "NOT_REFLECTED",
+        "targetSteps": [
+          "S4"
+        ],
+        "evidence": [
+          "C3",
+          "P1",
+          "S4"
+        ]
+      },
+      {
+        "id": "C4",
+        "type": "BOUNDARY",
+        "name": "신청인원 최대값 입력",
+        "expected": "REFLECTED",
+        "targetSteps": [
+          "S4"
+        ],
+        "evidence": [
+          "C4",
+          "P2",
+          "S4"
+        ]
+      }
+    ]
+  },
+  "output": {
+    "scenarioDesc": "신청자가 교육 신청의 인원과 구분을 변경하면 교육 신청 정보(TB_EDU_REQ)가 수정된다.",
+    "refined": [
+      {
+        "candidate": "C1",
+        "name": "교육 신청 내용 정상 변경",
+        "purpose": "신청번호가 있는 신청의 내용을 바꾸면 변경한 값으로 수정되는지 확인"
+      },
+      {
+        "candidate": "C2",
+        "name": "없는 신청번호로 변경 시 미반영",
+        "purpose": "존재하지 않는 신청을 변경하면 수정되는 데이터가 없는지 확인"
+      },
+      {
+        "candidate": "C3",
+        "name": "신청번호 누락 시 오류",
+        "purpose": "신청번호 없이 변경하면 오류가 나고 수정되지 않는지 확인"
+      },
+      {
+        "candidate": "C4",
+        "name": "신청인원 최대값 입력",
+        "purpose": "신청인원이 최대값일 때 정상 수정되는지 확인"
+      }
+    ],
+    "added": [
+      {
+        "technique": "BRANCH_VALUE",
+        "param": "P3",
+        "value": "ON",
+        "name": "온라인 교육 신청 변경",
+        "purpose": "교육구분이 ON일 때 해당 분기로 변경되는지 확인"
+      },
+      {
+        "technique": "ABOVE_MAX",
+        "param": "P2",
+        "value": "",
+        "name": "신청인원 최대값 초과 시 오류",
+        "purpose": "신청인원이 최대값을 넘으면 오류가 나고 수정되지 않는지 확인"
+      },
+      {
+        "technique": "BELOW_MIN",
+        "param": "P2",
+        "value": "",
+        "name": "신청인원 최소값 미만 시 오류",
+        "purpose": "신청인원이 최소값보다 작으면 오류가 나고 수정되지 않는지 확인"
+      }
+    ]
+  }
+}

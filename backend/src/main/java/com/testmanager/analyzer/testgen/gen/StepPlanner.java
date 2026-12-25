@@ -127,10 +127,20 @@ public final class StepPlanner {
                 } else if (f.getUrlPath() != null) {
                     trig.put("waitForResponse", (f.getHttpMethod() == null ? "" : f.getHttpMethod() + " ") + firstUrl(f.getUrlPath()));
                 }
-                String btn = call != null && call.triggerText() != null ? "'" + call.triggerText() + "' 버튼 클릭" : "처리 버튼 클릭";
+                // a call with no trigger element is the screen's own load (list loaded on entry, reloaded by its search
+                // condition): the step is the search, its result the list
+                boolean load = call != null && call.triggerLocator() == null && call.triggerText() == null
+                        && (call.triggerCandidates() == null || call.triggerCandidates().isEmpty());
+                if (load) {
+                    trig.put("text", "검색");
+                    trig.put("candidates", com.testmanager.analyzer.exec.engine.TcRunner.SEARCH_BUTTONS);
+                }
+                String btn = load ? "'검색' 버튼 클릭 (목록 조회)"
+                        : call != null && call.triggerText() != null ? "'" + call.triggerText() + "' 버튼 클릭" : "처리 버튼 클릭";
                 add(steps, "UI_ACTION", btn, screen, trig, null, null, null, null);
-                add(steps, "VERIFY_UI", ok ? "처리 결과 메시지 확인" : "오류 메시지 확인", screen, null, null, null, null,
-                        ok ? "정상 처리 메시지 표시" : "오류 메시지가 표시되고 처리되지 않음");
+                add(steps, "VERIFY_UI", load ? "조회 결과 확인" : ok ? "처리 결과 메시지 확인" : "오류 메시지 확인", screen, null, null, null, null,
+                        load ? (ok ? "조회 결과 목록 표시 (오류 메시지 없음)" : "오류 메시지가 표시되고 조회되지 않음")
+                                : ok ? "정상 처리 메시지 표시" : "오류 메시지가 표시되고 처리되지 않음");
             }
             case "MQ" -> add(steps, "MQ_SEND", "메시지 전송: " + entryName(f), null, Map.of("entry", entryName(f)), input, schemaJson,
                     null, ok ? "메시지 정상 처리" : "메시지 처리 오류");

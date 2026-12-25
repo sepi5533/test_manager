@@ -38,6 +38,61 @@ public class DynamicSqlExpander {
         return new Expansion(tidy(sb.toString()), ctx.tags, ctx.dynamic, ctx.errors);
     }
 
+    /**
+     * The statement as a MyBatis template: &lt;include&gt; replaced by its fragment (same depth / cycle rules), every
+     * other element kept, serialized as XML with the statement element as root. Null when an include is unresolved.
+     */
+    public String template(XNode stmt, String namespace) {
+        StringBuilder sb = new StringBuilder();
+        Deque<String> stack = new ArrayDeque<>();
+        return xml(stmt, namespace, sb, stack) ? sb.toString() : null;
+    }
+
+    private boolean xml(XNode n, String ns, StringBuilder sb, Deque<String> stack) {
+        sb.append('<').append(n.name);
+        n.attrs.forEach((k, v) -> sb.append(' ').append(k).append("=\"").append(esc(v, true)).append('"'));
+        sb.append('>');
+        if (!children(n, ns, sb, stack)) {
+            return false;
+        }
+        sb.append("</").append(n.name).append('>');
+        return true;
+    }
+
+    private boolean children(XNode n, String ns, StringBuilder sb, Deque<String> stack) {
+        for (Object c : n.children) {
+            if (c instanceof String s) {
+                sb.append(esc(s, false));
+                continue;
+            }
+            XNode x = (XNode) c;
+            if (!"include".equals(x.name)) {
+                if (!xml(x, ns, sb, stack)) {
+                    return false;
+                }
+                continue;
+            }
+            String refid = x.attr("refid");
+            String key = refid == null ? null : refid.contains(".") ? refid : ns + "." + refid;
+            XNode frag = key == null ? null : fragments.get(key);
+            if (frag == null || stack.contains(key) || stack.size() >= maxDepth) {
+                return false;
+            }
+            stack.addLast(key);
+            boolean ok = children(frag, key.substring(0, key.lastIndexOf('.')), sb, stack);
+            stack.removeLast();
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String esc(String s, boolean attr) {
+        String r = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return attr ? r.replace("\"", "&quot;") : r;
+    }
+
     private static final class Ctx {
         final List<Map<String, Object>> tags = new ArrayList<>();
         final List<String> errors = new ArrayList<>();

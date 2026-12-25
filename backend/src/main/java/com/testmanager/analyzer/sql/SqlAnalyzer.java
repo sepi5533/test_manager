@@ -98,6 +98,9 @@ public class SqlAnalyzer {
                 s.setResultType(Texts.cut(stmt.attr("resultType") != null ? stmt.attr("resultType") : stmt.attr("resultMap"), 500));
                 s.setRawSql(slice(lines, stmt.beginLine(), stmt.endLine()));
                 fill(s, x);
+                if ("select".equals(stmt.name())) {
+                    s.setTemplateSql(expander.template(stmt, ns));
+                }
                 add(byKey, s, ids, issues);
             }
         }
@@ -123,6 +126,9 @@ public class SqlAnalyzer {
                     s.setEndLine(md.getEnd().map(p -> p.line).orElse(0));
                     s.setRawSql(text);
                     fill(s, annotationExpansion(text, expander, t.getFqn(), s, issues));
+                    if ("SELECT".equals(s.getStmtType())) {
+                        s.setTemplateSql(annotationTemplate(text, expander, t.getFqn()));
+                    }
                     add(byKey, s, ids, issues);
                 }
             }
@@ -182,6 +188,17 @@ public class SqlAnalyzer {
             }
         }
         return new DynamicSqlExpander.Expansion(DynamicSqlExpander.tidy(text), List.of(), false, List.of());
+    }
+
+    /** Template of an annotation SELECT: the &lt;script&gt; body, or the plain text as one element. */
+    private static String annotationTemplate(String text, DynamicSqlExpander expander, String ns) {
+        String trimmed = text.strip();
+        try {
+            return expander.template(SecureXmlReader.parse(trimmed.startsWith("<script>") ? trimmed
+                    : "<select>" + trimmed.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</select>"), ns);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static void fill(SqlStmtFact s, DynamicSqlExpander.Expansion x) {

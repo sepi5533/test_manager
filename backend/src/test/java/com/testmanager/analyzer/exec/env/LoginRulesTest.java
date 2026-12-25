@@ -32,4 +32,26 @@ class LoginRulesTest {
         assertThat(LoginRules.failure(500, null, "http://h/x", "", null)).isEqualTo("HTTP 500");
         assertThat(LoginRules.failure(302, "/main.do", "http://h/loginCheck.do", "", null)).isNull();
     }
+
+    @Test
+    void jsonLoginApiJudgement() {
+        // newcpms ApiResponse: {success, data, error{code,message}}
+        assertThat(LoginRules.jsonFailure(200, "{\"success\":true,\"data\":{\"userId\":\"u1\"}}", null)).isNull();
+        assertThat(LoginRules.jsonFailure(401, "{\"success\":false,\"error\":{\"message\":\"bad credentials\"}}", null))
+                .isEqualTo("HTTP 401 · bad credentials");
+        assertThat(LoginRules.jsonFailure(403, "", null)).isEqualTo("HTTP 403");
+        assertThat(LoginRules.jsonFailure(200, "{\"success\":false}", null)).contains("success=false");
+        assertThat(LoginRules.jsonFailure(200, "{\"success\":true,\"data\":{\"mfaRequired\":true}}", null)).contains("MFA");
+    }
+
+    @Test
+    void csrfTokenFromJsonOrCookie() {
+        // Spring Security CsrfToken under data
+        assertThat(LoginRules.csrf("{\"success\":true,\"data\":{\"headerName\":\"X-CSRF-TOKEN\",\"token\":\"t1\"}}", java.util.Map.of()))
+                .containsExactly("X-CSRF-TOKEN", "t1");
+        assertThat(LoginRules.csrf("<html></html>", java.util.Map.of("XSRF-TOKEN", "a%2Bb"))).containsExactly("X-XSRF-TOKEN", "a+b");
+        assertThat(LoginRules.csrf("{}", java.util.Map.of())).isNull();
+        assertThat(LoginRules.csrfMethod("POST")).isTrue();
+        assertThat(LoginRules.csrfMethod("get")).isFalse();
+    }
 }

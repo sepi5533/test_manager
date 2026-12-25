@@ -147,4 +147,49 @@ class ImpactPropagatorTest {
         assertThat(find(r.items(), "METHOD", "OrderService#save").level()).isEqualTo("B");
         assertThat(r.items()).noneMatch(i -> i.objType().equals("ENTRY") && i.rule().equals("R7"));
     }
+
+    private Graph withMembers(Graph g, ImpactPropagator.Members members) {
+        return new Graph(g.methods(), g.calls(), g.sqls(), g.methodsOfSql(), g.tablesOfSql(), g.flows(), g.flowsOfMethod(), g.flowsOfSql(),
+                g.scenarios(), g.userFlows(), g.baseCallers(), g.baseSqlMethods(), members);
+    }
+
+    // record a.OrderController.Request(kind, id): OrderService.save builds one, OrderController.list reads kind(),
+    // OrderController.create takes one as its request body
+    private Graph recordGraph() {
+        String t = "a.OrderController.Request";
+        return withMembers(graph(Map.of()), new ImpactPropagator.Members(
+                Map.of(t, List.of(new ImpactPropagator.Ref(SAVE, "NEW", "<init>", 2), new ImpactPropagator.Ref(LIST, "CALL", "kind", 0))),
+                Map.of(t, List.of(CREATE))));
+    }
+
+    @Test
+    void addedRecordComponentReachesOnlyTheConstructorCallers() {
+        Change c = chg(1, "MEMBER", "ADDED", "COMP|a.OrderController.Request|desc", null, "src/a.OrderController.java");
+        List<Item> items = ImpactPropagator.propagate(recordGraph(), List.of(c), Options.defaults()).items();
+
+        Item save = find(items, "METHOD", "OrderService#save");
+        assertThat(save.level()).isEqualTo("A");
+        assertThat(save.rule()).isEqualTo("MBR");
+        // a compile fix at the constructor call, not a change of behavior: its callers are not walked; the API taking the record
+        // as its request body is listed for reference (D); the reader of another component is not affected
+        assertThat(find(items, "ENTRY", "OrderController#create").level()).isEqualTo("D");
+        assertThat(items).extracting(Item::key).containsExactlyInAnyOrder("a.OrderService#save(a.Order)", "a.OrderController#create(a.Order)");
+    }
+
+    @Test
+    void removedRecordComponentReachesItsReadersAndTheRequestApis() {
+        Change c = chg(1, "MEMBER", "REMOVED", "COMP|a.OrderController.Request|kind", null, "src/a.OrderController.java");
+        List<Item> items = ImpactPropagator.propagate(recordGraph(), List.of(c), Options.defaults()).items();
+
+        assertThat(find(items, "ENTRY", "OrderController#list").level()).isEqualTo("A"); // reads kind()
+        assertThat(find(items, "METHOD", "OrderService#save").level()).isEqualTo("A"); // new Request(..)
+        assertThat(find(items, "ENTRY", "OrderController#create").level()).isEqualTo("C"); // request body changed
+        assertThat(items).noneMatch(i -> i.key().contains("OrderService#list"));
+    }
+
+    @Test
+    void importOnlyChangeHasNoImpact() {
+        Change c = chg(1, "MEMBER", "ADDED", "IMPORT|src/a/OrderController.java|java.util.List", null, "src/a/OrderController.java");
+        assertThat(ImpactPropagator.propagate(recordGraph(), List.of(c), Options.defaults()).items()).isEmpty();
+    }
 }

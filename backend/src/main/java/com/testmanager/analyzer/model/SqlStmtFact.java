@@ -25,4 +25,6 @@ public class SqlStmtFact {
     private boolean dynamic;
     private boolean hasDollar;
     private String dynamicTagsJson;
+    /** MyBatis template: includes inlined, dynamic tags kept (XML); rendered with TC inputs at execution. */
+    private String templateSql;
 }

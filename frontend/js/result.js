@@ -430,6 +430,28 @@
     const aiAuto = chk('aiAutoConfirm', '문장 기대 결과 자동 확정 (신뢰도 높음일 때)',
       '끄면 AI 판정은 "제안"으로만 표시되고 사람이 확정합니다 (권장).', false);
     opts.appendChild(aiBox);
+    // test data: fit the search inputs of query TCs to the DB, add data for the login user when there is none
+    const dataBox = el('div', 'ex-ai');
+    dataBox.appendChild(el('h4', null, '테스트 데이터'));
+    const dchk = (key, label, desc, dflt) => {
+      const l = el('label', 'ex-check');
+      const c = el('input');
+      c.type = 'checkbox';
+      c.checked = saved[key] ?? dflt;
+      c.dataset.testid = 'ex-opt-' + key;
+      const t = el('span', null, label);
+      t.appendChild(el('small', null, desc));
+      l.append(c, t);
+      dataBox.appendChild(l);
+      return c;
+    };
+    const dataFit = dchk('dataFit', '조회 조건을 실제 데이터에 맞춤',
+      '실행 전에 화면의 조회 SQL로 대상 DB를 확인해, 조회되지 않는 검색 조건(연도·종류 등)을 데이터가 있는 값으로 바꿉니다.', true);
+    const dataGen = dchk('dataGen', '데이터가 없으면 테스트 데이터 생성 (대상 DB에 INSERT)',
+      '로그인 사용자로 조회되는 데이터가 전혀 없으면, 다른 사용자의 행을 로그인 사용자로 복사해 넣습니다. 넣은 행과 삭제 SQL은 실행 결과에 남습니다.', true);
+    dataFit.addEventListener('change', () => { dataGen.disabled = !dataFit.checked; });
+    dataGen.disabled = !dataFit.checked;
+    opts.appendChild(dataBox);
     const base = select([['AUTO', '자동 (INSERT 검증은 실행 전·후 차이로 판정)'], ['NONE', '사용 안 함']], saved.baseline || 'AUTO');
     opts.appendChild(field('기준선', base));
 
@@ -453,12 +475,13 @@
       }
       const o = {
         mode: modeSel.value, kind: kindSel.value, ai: aiSel.value, aiRequest: aiRequest.checked, aiAnalyze: aiAnalyze.checked,
-        aiAutoConfirm: aiAuto.checked, baseline: base.value,
+        aiAutoConfirm: aiAuto.checked, baseline: base.value, dataFit: dataFit.checked, dataGen: dataFit.checked && dataGen.checked,
       };
       localStorage.setItem('TM_EX_OPTS', JSON.stringify(o));
       const run = await Api.post(pj() + '/exec-runs', {
         envId: envSel.value || null, mode: o.mode, kind: o.kind, tcIds: [...checked], analysisRunId: $('ex-run').value || null,
-        options: { ai: o.ai, aiRequest: o.aiRequest, aiAnalyze: o.aiAnalyze, aiAutoConfirm: o.aiAutoConfirm, baseline: o.baseline },
+        options: { ai: o.ai, aiRequest: o.aiRequest, aiAnalyze: o.aiAnalyze, aiAutoConfirm: o.aiAutoConfirm, baseline: o.baseline,
+          dataFit: o.dataFit, dataGen: o.dataGen },
       });
       if (run.skipped && run.skipped.length) {
         await Tg.info('일부 TC 제외', el('div', null, run.skipped.map((s) => s.tcId + ': ' + s.reason).join('\n')));

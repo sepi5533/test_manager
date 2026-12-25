@@ -387,7 +387,42 @@ public class ImpactService {
             }
         }
         return new Graph(methods, calls, sqls, methodsOfSql, tablesOfSql, flows, flowsOfMethod, flowsOfSql,
-                new ArrayList<>(scen.values()), ufs, baseCallers, baseSqlMethods);
+                new ArrayList<>(scen.values()), ufs, baseCallers, baseSqlMethods, members(runId, cs));
+    }
+
+    /**
+     * Uses of the types with a MEMBER change in this RUN: constructor calls, field and constant accesses, method references
+     * (TB_MEMBER_REF), calls with no project method behind them on that type (record component and Lombok accessors), and the
+     * methods taking the type as a parameter.
+     */
+    ImpactPropagator.Members members(long runId, List<Change> cs) {
+        List<String> types = cs.stream().filter(c -> "MEMBER".equals(c.objType())).map(c -> ChangeDetector.part(c.objKey(), 1))
+                .filter(t -> !t.isEmpty() && !t.contains("/")).distinct().toList();
+        if (types.isEmpty()) {
+            return ImpactPropagator.Members.EMPTY;
+        }
+        Map<String, List<ImpactPropagator.Ref>> refs = new HashMap<>();
+        Map<String, List<Long>> params = new HashMap<>();
+        for (List<String> chunk : chunks(types)) {
+            MapSqlParameterSource p = new MapSqlParameterSource("r", runId).addValue("t", chunk);
+            jdbc.query("SELECT TARGET_TYPE, METHOD_ID, REF_KIND, MEMBER_NAME, ARG_COUNT FROM TB_MEMBER_REF WHERE RUN_ID = :r AND TARGET_TYPE IN (:t)",
+                    p, rs -> {
+                        int argc = rs.getInt(5);
+                        refs.computeIfAbsent(rs.getString(1), k -> new ArrayList<>())
+                                .add(new ImpactPropagator.Ref(rs.getLong(2), rs.getString(3), rs.getString(4), rs.wasNull() ? null : argc));
+                    });
+            jdbc.query("""
+                    SELECT SCOPE_TYPE, CALLER_METHOD_ID, CALLEE_NAME, ARG_COUNT FROM TB_METHOD_CALL
+                     WHERE RUN_ID = :r AND CALLEE_METHOD_ID IS NULL AND SCOPE_TYPE IN (:t)""", p, rs -> {
+                int argc = rs.getInt(4);
+                refs.computeIfAbsent(rs.getString(1), k -> new ArrayList<>())
+                        .add(new ImpactPropagator.Ref(rs.getLong(2), "CALL", rs.getString(3), rs.wasNull() ? null : argc));
+            });
+            jdbc.query("SELECT DISTINCT PARAM_TYPE_FQN, METHOD_ID FROM TB_METHOD_PARAM WHERE RUN_ID = :r AND PARAM_TYPE_FQN IN (:t)", p, rs -> {
+                params.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(rs.getLong(2));
+            });
+        }
+        return new ImpactPropagator.Members(refs, params);
     }
 
     /** Parses the tables of every SQL of the RUN once (TB_SQL_TABLE_USE); kept when already there. */

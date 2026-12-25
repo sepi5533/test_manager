@@ -25,6 +25,15 @@ public final class XNode {
         return attrs.get(key);
     }
 
+    /** Children in document order: XNode or String (text / CDATA). */
+    public List<Object> children() {
+        return java.util.Collections.unmodifiableList(children);
+    }
+
+    public Map<String, String> attrs() {
+        return java.util.Collections.unmodifiableMap(attrs);
+    }
+
     public List<XNode> elements() {
         List<XNode> list = new ArrayList<>();
         for (Object c : children) {

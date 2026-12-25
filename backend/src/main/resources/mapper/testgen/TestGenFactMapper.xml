@@ -20,6 +20,11 @@
          ORDER BY f.RUN_ID DESC FETCH FIRST 1 ROWS ONLY
     </select>
 
+    <select id="selectStepMethods" resultType="map">
+        SELECT DISTINCT STEP_KEY AS "stepKey", METHOD_ID AS "methodId"
+          FROM RAW_METHOD_MATRIX WHERE FLOW_ID = #{flowId} AND METHOD_ID IS NOT NULL AND STEP_KEY IS NOT NULL
+    </select>
+
     <resultMap id="methodRow" type="java.util.LinkedHashMap">
         <result column="codeSnippet" property="codeSnippet" javaType="string" jdbcType="CLOB"/>
         <result column="annotationsJson" property="annotationsJson" javaType="string" jdbcType="CLOB"/>
@@ -71,11 +76,13 @@
         <result column="staticSql" property="staticSql" javaType="string" jdbcType="CLOB"/>
         <result column="rawSql" property="rawSql" javaType="string" jdbcType="CLOB"/>
         <result column="dynamicTagsJson" property="dynamicTagsJson" javaType="string" jdbcType="CLOB"/>
+        <result column="templateSql" property="templateSql" javaType="string" jdbcType="CLOB"/>
     </resultMap>
     <select id="selectSqls" resultMap="sqlRow">
         SELECT SQL_KEY AS "sqlKey", STMT_TYPE AS "stmtType", PARAMETER_TYPE AS "parameterType", DYNAMIC_YN AS "dynamicYn",
                HAS_DOLLAR_YN AS "hasDollarYn", STATIC_SQL AS "staticSql", RAW_SQL AS "rawSql",
-               JSON_SERIALIZE(DYNAMIC_TAGS_JSON RETURNING CLOB) AS "dynamicTagsJson", PARSE_STATUS AS "parseStatus"
+               JSON_SERIALIZE(DYNAMIC_TAGS_JSON RETURNING CLOB) AS "dynamicTagsJson", PARSE_STATUS AS "parseStatus",
+               TEMPLATE_SQL AS "templateSql"
           FROM TB_SQL_STMT
          WHERE RUN_ID = #{runId}
            AND SQL_KEY IN <foreach collection="sqlKeys" item="k" open="(" separator="," close=")">#{k}</foreach>

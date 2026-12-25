@@ -172,8 +172,7 @@ public class ScreenClosureBuilder {
 
     private List<Long> entryOf(MenuFact m, HandlerMatcher.Match entry) {
         if ("ROUTE".equals(entry.status())) {
-            return screens.values().stream().filter(s -> s.getRoutePath() != null && routeMatches(s.getRoutePath(), routeUrl(m)))
-                    .map(ScreenFact::getScreenId).toList();
+            return bestRouteScreens(screens.values(), routeUrl(m)).stream().map(ScreenFact::getScreenId).toList();
         }
         if (!"MATCHED".equals(entry.status())) {
             return List.of();
@@ -205,31 +204,70 @@ public class ScreenClosureBuilder {
     }
 
     private boolean isRouteMenu(MenuFact m) {
-        return screens.values().stream().anyMatch(s -> s.getRoutePath() != null && routeMatches(s.getRoutePath(), routeUrl(m)));
+        String url = routeUrl(m);
+        return screens.values().stream().anyMatch(s -> routeScore(s, url) >= 0);
     }
 
-    /** react-router path ("/cosy/restde/:id", "/files/*") against a URL. */
+    /** react-router path ("/cosy/restde/:id", "/approvals/:id?", "/files/*") against a URL. */
     public static boolean routeMatches(String route, String url) {
+        return routeScore(route, url) >= 0;
+    }
+
+    /**
+     * How specifically a react-router path matches a URL: -1 no match, else 2 per literal segment and 1 per parameter, so
+     * "/approvals/history" (4) beats "/approvals/:id?" (3) for /approvals/history. An optional parameter ":id?" may be
+     * absent (/approvals matches "/approvals/:id?"); "*" matches the rest, nothing included.
+     */
+    public static int routeScore(String route, String url) {
         if (route == null || url == null) {
-            return false;
+            return -1;
         }
         StringBuilder re = new StringBuilder();
+        int score = 0;
         for (String seg : route.split("/")) {
             if (seg.isEmpty()) {
                 continue;
             }
-            re.append('/');
             if (seg.startsWith(":")) {
-                re.append(seg.endsWith("?") ? "[^/]*" : "[^/]+");
+                re.append(seg.endsWith("?") ? "(?:/[^/]+)?" : "/[^/]+");
+                score += 1;
             } else if (seg.equals("*")) {
-                re.append(".*");
+                re.append("(?:/.*)?");
             } else {
-                re.append(java.util.regex.Pattern.quote(seg));
+                re.append('/').append(java.util.regex.Pattern.quote(seg));
+                score += 2;
             }
         }
         String r = re.isEmpty() ? "/" : re.toString();
         String u = url.length() > 1 && url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-        return u.matches(r);
+        return u.matches(r) || (re.isEmpty() && u.isEmpty()) ? score : -1;
+    }
+
+    /** The best score of any of the screen's routes, -1 when none matches. */
+    public static int routeScore(ScreenFact s, String url) {
+        int best = -1;
+        for (String r : s.routes()) {
+            best = Math.max(best, routeScore(r, url));
+        }
+        return best;
+    }
+
+    /** The screens whose routes match the URL most specifically (several only on a tie). */
+    public static List<ScreenFact> bestRouteScreens(java.util.Collection<ScreenFact> screens, String url) {
+        int best = -1;
+        List<ScreenFact> out = new ArrayList<>();
+        for (ScreenFact s : screens) {
+            int sc = routeScore(s, url);
+            if (sc < 0 || sc < best) {
+                continue;
+            }
+            if (sc > best) {
+                best = sc;
+                out.clear();
+            }
+            out.add(s);
+        }
+        return out;
     }
 
     private static MenuScreenFact row(MenuFact menu, long screenId, String reach, int depth, List<Long> path, String conf) {

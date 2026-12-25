@@ -73,6 +73,13 @@ class TestGenAiStubTest {
         }
     }
 
+    /** The first prompt set: T1 answers with "cases". The default set (refined / added) is tested in CaseRefinerKeepTest. */
+    static AnalyzerProperties casesFormat() {
+        AnalyzerProperties p = new AnalyzerProperties();
+        p.getTestgen().setPromptVersion("p4-20261208-1");
+        return p;
+    }
+
     static TestGenAi ai(AnalyzerProperties p, LlmClient client, TestGenAi.Store store, List<Map<String, Object>> logs) {
         LlmCaller caller = new LlmCaller(client, 1, 0, 50, null);
         TestGenAi.Store s = store != null ? store : TestGenEngineTest.memStore();
@@ -115,7 +122,7 @@ class TestGenAiStubTest {
 
     @Test
     void llmOutputIsGroundedValidatedAndGuarded() {
-        AnalyzerProperties p = new AnalyzerProperties();
+        AnalyzerProperties p = casesFormat();
         List<Map<String, Object>> logs = new ArrayList<>();
         StubClient client = new StubClient(TestGenAiStubTest::route);
         TestGenAi ai = ai(p, client, null, logs);
@@ -153,7 +160,7 @@ class TestGenAiStubTest {
 
     @Test
     void secondRunHitsTheCache() {
-        AnalyzerProperties p = new AnalyzerProperties();
+        AnalyzerProperties p = casesFormat();
         TestGenAi.Store store = TestGenEngineTest.memStore();
         StubClient first = new StubClient(TestGenAiStubTest::route);
         TestGenEngineTest.generate(unparsable(), ai(p, first, store, new ArrayList<>()));
@@ -167,7 +174,7 @@ class TestGenAiStubTest {
 
     @Test
     void invalidAnswerIsRetriedThenAccepted() {
-        AnalyzerProperties p = new AnalyzerProperties();
+        AnalyzerProperties p = casesFormat();
         AtomicInteger n = new AtomicInteger();
         StubClient client = new StubClient(r -> "testgen_case".equals(r.schemaName()) && n.getAndIncrement() == 0 ? "{ not json" : route(r));
         TestGenEngine.Result r = TestGenEngineTest.generate(unparsable(), ai(p, client, null, new ArrayList<>()));
@@ -177,7 +184,7 @@ class TestGenAiStubTest {
 
     @Test
     void engineFailureFallsBackToRules() {
-        AnalyzerProperties p = new AnalyzerProperties();
+        AnalyzerProperties p = casesFormat();
         StubClient client = new StubClient(r -> {
             throw LlmException.transport("down", null);
         });
@@ -196,7 +203,7 @@ class TestGenAiStubTest {
 
     @Test
     void aiAddedExceptionAppliesItsInputVariationOrIsDropped() {
-        AnalyzerProperties p = new AnalyzerProperties();
+        AnalyzerProperties p = casesFormat();
         String t1 = """
                 { "scenarioDesc": "x", "cases": [
                   { "candidate": "C1", "type": "NORMAL", "name": "정상", "purpose": "p", "expected": "REFLECTED", "evidence": ["C1", "S5"] },
@@ -217,7 +224,7 @@ class TestGenAiStubTest {
 
     @Test
     void groundingViolationOfEveryCaseFallsBack() {
-        AnalyzerProperties p = new AnalyzerProperties();
+        AnalyzerProperties p = casesFormat();
         StubClient client = new StubClient(r -> "testgen_case".equals(r.schemaName())
                 ? "{\"scenarioDesc\":\"x\",\"cases\":[{\"type\":\"NORMAL\",\"name\":\"n\",\"purpose\":\"p\",\"expected\":\"REFLECTED\",\"evidence\":[\"S99\"]}]}"
                 : route(r));

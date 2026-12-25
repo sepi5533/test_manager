@@ -16,6 +16,8 @@ public class MenuFact {
     private String menuName;
     private String entryUrl;
     private String entryUrlNorm;
+    /** React: the route the app opens for the legacy entry URL (legacyPaths); null without such a table. */
+    private String openRoute;
     private Integer sortOrder;
     private boolean use = true;
     private String commonFeatures;

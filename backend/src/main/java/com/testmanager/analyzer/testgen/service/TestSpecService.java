@@ -630,11 +630,29 @@ public class TestSpecService {
         }
         Map<String, Object> p = new LinkedHashMap<>((Map<String, Object>) m);
         String mode = p.get("mode") == null ? "PICK_EXISTING" : String.valueOf(p.get("mode"));
-        if (!Set.of("PICK_EXISTING", "PICK_PROCESSED", "NONE").contains(mode)) {
+        if (!Set.of("PICK_EXISTING", "PICK_PROCESSED", "FIT_QUERY", "NONE").contains(mode)) {
             throw invalid("dataPrep.mode 값 오류: " + mode);
         }
         p.put("mode", mode);
         if ("NONE".equals(mode)) {
+            return p;
+        }
+        if ("FIT_QUERY".equals(mode)) {
+            // the screen's own SELECT (MyBatis template) and where its parameters come from: input / const / login
+            String tpl = p.get("template") == null ? null : String.valueOf(p.get("template"));
+            try {
+                com.testmanager.analyzer.sql.SecureXmlReader.parse(tpl == null ? "" : tpl);
+            } catch (Exception e) {
+                throw invalid("dataPrep.template 필요 (MyBatis SELECT 템플릿 XML): " + e.getMessage());
+            }
+            if (!(p.get("binds") instanceof Map<?, ?> binds)) {
+                throw invalid("dataPrep.binds 필요 ({파라미터: {input|const|login}})");
+            }
+            for (Map.Entry<?, ?> e : binds.entrySet()) {
+                if (!(e.getValue() instanceof Map<?, ?> b) || !(b.containsKey("input") || b.containsKey("const") || b.containsKey("login"))) {
+                    throw invalid("dataPrep.binds." + e.getKey() + " 은 {input: 경로} / {const: 값} / {login: true} 중 하나");
+                }
+            }
             return p;
         }
         String sql = p.get("sql") == null ? null : String.valueOf(p.get("sql"));

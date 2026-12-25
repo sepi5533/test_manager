@@ -152,6 +152,11 @@ public final class SqlGuard {
         return new Result(v.isEmpty() ? "OK" : "REJECTED", out, v, tables, binds);
     }
 
+    /** {@link #stripLiteralsAndComments} for other packages. */
+    public static String stripLiteralsAndCommentsPublic(String s) {
+        return stripLiteralsAndComments(s);
+    }
+
     /** Removes comments and replaces string literals with '' so tokens inside them are ignored. */
     static String stripLiteralsAndComments(String s) {
         String x = s.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("--[^\n]*", " ");

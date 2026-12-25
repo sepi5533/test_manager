@@ -186,13 +186,19 @@
   }
 
   /** Menu (screen) popup: path, entry URL, the programs behind it, and the real screen on a test environment. */
+  /** A route the browser can open as is: optional params (:id?) dropped; null with a required :param or a wildcard. */
+  function concreteRoute(r) {
+    const out = String(r).replace(/\/:[^/]+\?/g, '');
+    return /[:*]/.test(out) ? null : out || '/';
+  }
+
   async function showMenu(m) {
     const body = el('div', 'uf-menu-dlg');
     const dl = el('dl', 'tg-dl');
     const put = (k, v) => {
       dl.append(el('dt', null, k), el('dd', null, v == null || v === '' ? '-' : v));
     };
-    put('메뉴', m.first || '(메뉴 없음)');
+    put('메뉴', m.source === 'COMMON' ? '공통 API (' + m.uiMenus + '개 메뉴에서 사용)' : m.first || '(메뉴 없음)');
     put('메뉴 ID', m.menuId);
     let menu = null;
     let programs = [];
@@ -204,10 +210,19 @@
         programs = await Api.get('/api/v1/runs/' + menuRunId + '/fe/menus/' + encodeURIComponent(m.menuId) + '/programs');
         // React: the menu URL may be a legacy .do address the app only maps from its own menu (legacyPaths);
         // open the route of the menu's entry screen instead (a route without :params)
-        const screens = await Api.get('/api/v1/runs/' + menuRunId + '/fe/menus/' + encodeURIComponent(m.menuId) + '/screens');
-        const entry = (screens || []).find((x) => x.reachType === 'ENTRY' && x.screen && x.screen.techType === 'REACT'
-          && x.screen.routePath && !/[:*]/.test(x.screen.routePath));
-        route = entry ? entry.screen.routePath : null;
+        // the route the app itself maps the menu URL to (legacyPaths), else a concrete route of the entry screen:
+        // /approvals/:id? opens as /approvals; a route with a required :param cannot be opened from the menu
+        route = menu && menu.openRoute ? menu.openRoute : null;
+        if (!route) {
+          const screens = await Api.get('/api/v1/runs/' + menuRunId + '/fe/menus/' + encodeURIComponent(m.menuId) + '/screens');
+          for (const x of screens || []) {
+            if (x.reachType !== 'ENTRY' || !x.screen || x.screen.techType !== 'REACT') continue;
+            let all = [x.screen.routePath];
+            try { all = all.concat(JSON.parse(x.screen.routePathsJson || '[]')); } catch (e) { /* one route */ }
+            route = all.filter(Boolean).map(concreteRoute).find(Boolean) || null;
+            if (route) break;
+          }
+        }
       } catch (e) {
         /* menu details are optional */
       }
@@ -340,10 +355,12 @@
           const m = c.getValue() || {};
           const s = el('a', 'uf-menu-cell');
           s.href = '#';
-          const menuText = m.first ? m.first + (m.count > 1 ? ' 외 ' + (m.count - 1) : '') : '(메뉴 없음)';
+          const menuText = m.source === 'COMMON' ? '공통 API (' + m.uiMenus + '개 메뉴에서 사용)'
+            : m.first ? m.first + (m.count > 1 ? ' 외 ' + (m.count - 1) : '') : '(메뉴 없음)';
           s.append(el('b', 'uf-fno', d._no + '.'), ' ' + (shown === 'BACKEND' ? Tg.flowModule(d) + (m.first ? '  (' + menuText + ')' : '') : menuText));
           s.title = '클릭: 메뉴 정보 · 실제 화면 열기\n' + (m.menuId ? m.menuId + ' · ' : '')
-            + (m.source === 'URL' ? '메뉴 진입 URL과 같은 모듈 경로로 찾은 메뉴' : m.source === 'UI' ? '화면 분석으로 연결된 메뉴' : '');
+            + (m.source === 'URL' ? '메뉴 진입 URL과 같은 모듈 경로로 찾은 메뉴' : m.source === 'UI' ? '화면 분석으로 연결된 메뉴'
+              : m.source === 'COMMON' ? '여러 메뉴의 화면이 함께 호출하는 공통 API (특정 메뉴에 속하지 않음)' : '');
           s.dataset.testid = 'uf-flows-menu-' + (m.menuId || d._no);
           s.addEventListener('click', (e) => {
             e.preventDefault();

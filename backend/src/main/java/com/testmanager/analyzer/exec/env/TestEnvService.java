@@ -60,7 +60,8 @@ public class TestEnvService {
     static final List<String> CLEANUP = List.of("L1", "L2", "L3");
     static final List<String> SECRET_KINDS = List.of("LOGIN_PASSWORD", "AUTH_VALUE", "DB_PASSWORD");
     static final List<String> AUTH_FIELDS = List.of("loginUrl", "idField", "pwField", "loginId", "successText", "failText", "pwTransform",
-            "headerName", "cookieName");
+            "headerName", "cookieName", "bodyType", "csrfUrl");
+    static final List<String> BODY_TYPES = List.of("FORM", "JSON");
     private static final Pattern SCHEMA = Pattern.compile("^[A-Za-z][A-Za-z0-9_$#]{0,127}$");
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0");
 
@@ -209,7 +210,8 @@ public class TestEnvService {
         List<String> allowed = allowedHosts((String) r.get("ALLOWED_HOSTS"), (String) r.get("BASE_URL"));
 
         CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
-        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.min(timeout, 10)))
+        // HTTP/1.1: the default h2c upgrade request hangs on dev servers (Vite answers Upgrade only for its HMR socket)
+        HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(Math.min(timeout, 10)))
                 .followRedirects(HttpClient.Redirect.NEVER).cookieHandler(cookies).build();
 
         // 1. server reachable
@@ -227,10 +229,22 @@ public class TestEnvService {
             if (loginUrl.isBlank() || s(auth.get("loginId")).isBlank() || pw == null) {
                 steps.add(step("LOGIN", "로그인", "FAIL", "로그인 주소·계정·비밀번호가 모두 필요합니다", 0));
             } else {
-                String form = enc(s(auth.get("idField"), "userId")) + "=" + enc(s(auth.get("loginId"))) + "&"
-                        + enc(s(auth.get("pwField"), "password")) + "=" + enc(pw);
-                steps.add(httpStep("LOGIN", "로그인", http, absolute(base, loginUrl), "POST", form, null, timeout, allowed,
-                        s(auth.get("successText")), s(auth.get("failText"))));
+                // CSRF-protected login API: the session's token first, then the login with it, then the token of the new session
+                String csrfUrl = s(auth.get("csrfUrl"));
+                String[] csrf = csrfUrl.isBlank() ? null : csrfStep(steps, "CSRF 토큰", http, cookies, absolute(base, csrfUrl), timeout, allowed);
+                if (csrfUrl.isBlank() || csrf != null) {
+                    String idField = s(auth.get("idField"), "userId");
+                    String pwField = s(auth.get("pwField"), "password");
+                    String body = "JSON".equalsIgnoreCase(s(auth.get("bodyType")))
+                            ? com.testmanager.analyzer.common.JsonUtil.toJson(new LinkedHashMap<>(Map.of(idField, s(auth.get("loginId")), pwField, pw)))
+                            : enc(idField) + "=" + enc(s(auth.get("loginId"))) + "&" + enc(pwField) + "=" + enc(pw);
+                    Map<String, Object> login = httpStep("LOGIN", "로그인", http, absolute(base, loginUrl), "POST", body, csrf, timeout, allowed,
+                            s(auth.get("successText")), s(auth.get("failText")));
+                    steps.add(login);
+                    if (csrf != null && !"FAIL".equals(login.get("result"))) {
+                        csrfStep(steps, "로그인 후 CSRF 토큰", http, cookies, absolute(base, csrfUrl), timeout, allowed);
+                    }
+                }
             }
         } else if ("COOKIE".equals(authKind) || "HEADER".equals(authKind)) {
             String value = sec.get("AUTH_VALUE");
@@ -250,6 +264,7 @@ public class TestEnvService {
         // 3. verification DB
         steps.add(dbStep(r, sec.get("DB_PASSWORD")));
 
+        steps.forEach(x -> x.remove("_body"));
         boolean ok = steps.stream().noneMatch(x -> "FAIL".equals(x.get("result")));
         boolean warn = steps.stream().anyMatch(x -> "WARN".equals(x.get("result")));
         String msg = steps.stream().map(x -> x.get("label") + " " + x.get("result")).reduce((a, b) -> a + " · " + b).orElse("");
@@ -280,8 +295,10 @@ public class TestEnvService {
             if (header != null) {
                 b.header(header[0], header[1]);
             }
+            boolean json = form != null && form.startsWith("{");
             if ("POST".equals(method)) {
-                b.header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString(form == null ? "" : form));
+                b.header("Content-Type", json ? "application/json; charset=UTF-8" : "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString(form == null ? "" : form));
             } else {
                 b.GET();
             }
@@ -293,6 +310,8 @@ public class TestEnvService {
             Map<String, Object> st;
             if (sc >= 500) {
                 st = step(key, label, "FAIL", "HTTP " + sc, ms);
+            } else if ("POST".equals(method) && json && LoginRules.jsonFailure(sc, body, failText) != null) {
+                st = step(key, label, "FAIL", LoginRules.jsonFailure(sc, body, failText), ms);
             } else if ("POST".equals(method) && LoginRules.failure(sc, loc, url, body, failText) != null) {
                 st = step(key, label, "FAIL", "HTTP " + sc + " · " + LoginRules.failure(sc, loc, url, body, failText), ms);
             } else if (failText != null && !failText.isBlank() && body.contains(failText)) {
@@ -308,6 +327,7 @@ public class TestEnvService {
             }
             st.put("url", url);
             st.put("status", sc);
+            st.put("_body", body); // for the CSRF step; removed before the result leaves check()
             return st;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -321,6 +341,26 @@ public class TestEnvService {
             st.put("url", url);
             return st;
         }
+    }
+
+    /** GET of the CSRF token URL: the token (JSON or XSRF-TOKEN cookie), or null with a FAIL step. */
+    private String[] csrfStep(List<Map<String, Object>> steps, String label, HttpClient http, CookieManager cookies, String url,
+                              int timeout, List<String> allowed) {
+        Map<String, Object> st = httpStep("CSRF", label, http, url, "GET", null, null, timeout, allowed, null, null);
+        String[] t = null;
+        if (!"FAIL".equals(st.get("result"))) {
+            Map<String, String> jar = new LinkedHashMap<>();
+            cookies.getCookieStore().getCookies().forEach(c -> jar.put(c.getName(), c.getValue()));
+            t = ((Number) st.get("status")).intValue() < 400 ? LoginRules.csrf((String) st.get("_body"), jar) : null;
+            if (t == null) {
+                st.put("result", "FAIL");
+                st.put("message", st.get("message") + " · 토큰을 찾지 못함 (JSON token·headerName 또는 XSRF-TOKEN 쿠키)");
+            } else {
+                st.put("message", st.get("message") + " · 헤더 " + t[0]);
+            }
+        }
+        steps.add(st);
+        return t;
     }
 
     private Map<String, Object> dbStep(Map<String, Object> r, String ownPassword) {
@@ -448,6 +488,12 @@ public class TestEnvService {
         }
         if (auth.containsKey("pwTransform") && !LoginRules.TRANSFORMS.contains(s(auth.get("pwTransform")))) {
             throw new AnalyzerException(ErrorCode.API_001, "비밀번호 변환 값 오류: " + LoginRules.TRANSFORMS);
+        }
+        if (auth.containsKey("bodyType") && !BODY_TYPES.contains(s(auth.get("bodyType")).toUpperCase(java.util.Locale.ROOT))) {
+            throw new AnalyzerException(ErrorCode.API_001, "로그인 본문 형식 값 오류: " + BODY_TYPES);
+        }
+        if (auth.containsKey("csrfUrl") && !s(auth.get("csrfUrl")).startsWith("/")) {
+            refuseSelf(httpUri(s(auth.get("csrfUrl")), "CSRF 토큰 주소"));
         }
         if ("FORM".equals(authKind)) {
             if (s(auth.get("loginUrl")).isBlank() || s(auth.get("loginId")).isBlank()) {

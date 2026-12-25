@@ -15,7 +15,7 @@ import java.util.StringJoiner;
 
 /**
  * HTTP access to the application under test for one TC (step5 5.2, 5.3, 7.2): cookie session kept in
- * the {@link ExecContext}, FORM / COOKIE / HEADER authentication, allowed-host check before every
+ * the {@link ExecContext}, FORM (form or JSON body) / COOKIE / HEADER authentication, CSRF token of the session, allowed-host check before every
  * request (redirects included), login-page redirect = session expired.
  */
 public class HttpTarget {
@@ -39,7 +39,8 @@ public class HttpTarget {
     public HttpTarget(EnvRuntime env, ExecContext ctx) {
         this.env = env;
         this.ctx = ctx;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.min(10, env.timeoutSec())))
+        // HTTP/1.1: the default h2c upgrade request hangs on dev servers (Vite answers Upgrade only for its HMR socket)
+        this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(Math.min(10, env.timeoutSec())))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
@@ -66,14 +67,18 @@ public class HttpTarget {
                 if (loginUrl == null || id == null || env.loginPassword() == null) {
                     throw new Blocked("로그인 설정(주소·계정·비밀번호)이 테스트 환경에 없습니다");
                 }
+                // CSRF-protected login API (Spring Security): the session's token before the login request
+                refreshCsrf(rec);
+                boolean json = "JSON".equalsIgnoreCase(env.str("bodyType", "FORM"));
                 Map<String, Object> form = new LinkedHashMap<>();
                 form.put(env.str("idField", "userId"), id);
                 form.put(env.str("pwField", "password"), com.testmanager.analyzer.exec.env.LoginRules.password(env.str("pwTransform", null), id,
                         env.loginPassword()));
-                Response first = send("POST", absolute(loginUrl), "form", form, false);
+                Response first = send("POST", absolute(loginUrl), json ? "json" : "form", form, false);
                 String fail = env.str("failText", null);
                 String ok = env.str("successText", null);
-                String why = com.testmanager.analyzer.exec.env.LoginRules.failure(first.status(), first.location(), first.url(), first.body(), fail);
+                String why = json ? com.testmanager.analyzer.exec.env.LoginRules.jsonFailure(first.status(), first.body(), fail)
+                        : com.testmanager.analyzer.exec.env.LoginRules.failure(first.status(), first.location(), first.url(), first.body(), fail);
                 Response r = why == null && first.status() >= 300 && first.status() < 400 && first.location() != null
                         ? send("GET", URI.create(first.url()).resolve(first.location()).toString(), "form", Map.of(), true) : first;
                 if (why == null && r != first) {
@@ -108,9 +113,27 @@ public class HttpTarget {
                 // NONE / HEADER: nothing to do before the first request
             }
         }
+        // the login changes the session and with it the token (Spring rotates it on authentication)
+        refreshCsrf(rec);
         ctx.loggedIn = true;
         rec.put("authKind", env.authKind());
         return rec;
+    }
+
+    /** Reads the session's CSRF token from the environment's csrfUrl (none configured: nothing to do). */
+    private void refreshCsrf(Map<String, Object> rec) throws Blocked {
+        String url = env.str("csrfUrl", null);
+        if (url == null || url.isBlank()) {
+            return;
+        }
+        Response r = send("GET", absolute(url), "query", Map.of(), false);
+        String[] t = r.status() < 400 ? com.testmanager.analyzer.exec.env.LoginRules.csrf(r.body(), ctx.cookies) : null;
+        if (t == null) {
+            throw new Blocked("CSRF 토큰을 받지 못했습니다 (HTTP " + r.status() + ", " + url + ")");
+        }
+        ctx.csrfHeader = t[0];
+        ctx.csrfToken = t[1];
+        rec.put("csrfHeader", t[0]);
     }
 
     /**
@@ -167,6 +190,9 @@ public class HttpTarget {
         }
         if (contentType != null) {
             b.header("Content-Type", contentType);
+        }
+        if (ctx.csrfToken != null && com.testmanager.analyzer.exec.env.LoginRules.csrfMethod(method)) {
+            b.header(ctx.csrfHeader, ctx.csrfToken);
         }
         HttpRequest.BodyPublisher pub = body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8);

@@ -34,6 +34,9 @@ public final class CaseCandidateDeriver {
     static final int MAX_REQUIRED = 3;
     static final int MAX_EXTERNAL = 2;
     static final int MAX_BOUNDARY = 2;
+    /** Cases of a parameter compared with one value only, and of values the code refuses: each at most this many. */
+    static final int MAX_SINGLE = 2;
+    static final int MAX_REFUSED = 2;
 
     /**
      * One candidate.
@@ -58,18 +61,12 @@ public final class CaseCandidateDeriver {
         List<String> verifyEv = verifySteps.stream().map(s -> "S" + s).toList();
 
         // NORMAL: branch variables take their first observed value
-        Map<String, List<BranchHint>> byPath = new LinkedHashMap<>();
-        for (BranchHint h : hints) {
-            if (("DYN_SQL".equals(h.kind()) || "CODE".equals(h.kind())) && "=".equals(h.op()) && h.path() != null && h.value() != null) {
-                List<BranchHint> l = byPath.computeIfAbsent(h.path(), k -> new ArrayList<>());
-                if (l.stream().noneMatch(x -> x.value().equals(h.value()))) {
-                    l.add(h);
-                }
-            }
-        }
+        Map<String, List<BranchHint>> byPath = branchValues(hints);
+        Set<String> guarded = new LinkedHashSet<>(); // parameters with a list of allowed values
+        hints.stream().filter(h -> "ALLOWED".equals(h.kind())).forEach(h -> guarded.add(h.path()));
         Map<String, Object> normalOverrides = new LinkedHashMap<>();
         byPath.forEach((p, l) -> {
-            if (l.size() >= 2) {
+            if (l.size() >= 2 || guarded.contains(p)) {
                 normalOverrides.put(p, typed(schema.byPath(p), l.get(0).value()));
             }
         });
@@ -146,6 +143,56 @@ public final class CaseCandidateDeriver {
                     label(n) + " 값이 형식(" + n.pattern() + ")에 맞지 않으면 오류가 발생하는지 확인", null, verifySteps, NOT_REFLECTED,
                     withVerify(List.of(n.id()), verifyEv), ov, Set.of(), null);
             break;
+        }
+
+        // EXCEPTION – input: a value the code refuses (one outside the allowed list, one that throws)
+        int refused = 0;
+        for (BranchHint h : hints) {
+            boolean allowed = "ALLOWED".equals(h.kind());
+            if (!allowed && !"REJECTED".equals(h.kind()) || refused >= MAX_REFUSED) {
+                continue;
+            }
+            ParamSchema.Node n = schema.byPath(h.path());
+            Object bad = allowed ? notAllowed(n) : typed(n, h.value());
+            if (bad == null) {
+                continue;
+            }
+            Map<String, Object> ov = new LinkedHashMap<>(normalOverrides);
+            ov.put(h.path(), bad);
+            String values = allowed ? String.join(", ", byPath.getOrDefault(h.path(), List.of(h)).stream().map(BranchHint::value).toList()) : null;
+            if (add(out, keys, maxCases, EXCEPTION,
+                    TcKeys.inputError(h.path(), allowed ? "NOT_ALLOWED" : "REFUSED_" + h.value().replace(':', '_')),
+                    cut(label(n) + (allowed ? " 허용되지 않는 값 입력 시 오류" : " " + h.value() + " 입력 시 오류")),
+                    allowed ? label(n) + " 값이 허용값(" + values + ")이 아니면 오류가 발생하고 데이터가 반영되지 않는지 확인"
+                            : label(n) + " 값이 " + h.value() + "이면 오류가 발생하고 데이터가 반영되지 않는지 확인",
+                    null, verifySteps, NOT_REFLECTED, withVerify(List.of(h.id(), pid(n)), verifyEv), ov, Set.of(), h.stepSeq())) {
+                refused++;
+            }
+        }
+
+        // ALTERNATE: a parameter compared with one value only, unless the normal value is already that one. After the input
+        // exceptions, so that a cap cuts these first.
+        int single = 0;
+        for (Map.Entry<String, List<BranchHint>> e : byPath.entrySet()) {
+            if (e.getValue().size() != 1 || guarded.contains(e.getKey()) || single >= MAX_SINGLE) {
+                continue;
+            }
+            BranchHint h = e.getValue().get(0);
+            ParamSchema.Node n = schema.byPath(e.getKey());
+            if (h.value().isBlank() || n != null && h.value().equals(String.valueOf(DefaultValueGenerator.value(n)))) {
+                continue;
+            }
+            Map<String, Object> branch = new LinkedHashMap<>();
+            branch.put("param", e.getKey());
+            branch.put("op", "=");
+            branch.put("value", h.value());
+            Map<String, Object> ov = new LinkedHashMap<>(normalOverrides);
+            ov.put(e.getKey(), typed(n, h.value()));
+            if (add(out, keys, maxCases, ALTERNATE, TcKeys.alternate(e.getKey(), "=", h.value()), cut(label(n) + " " + h.value() + " 처리"),
+                    label(n) + " 값이 " + h.value() + "일 때의 업무 분기 처리 결과 확인", branch, verifySteps, REFLECTED,
+                    withVerify(List.of(h.id(), pid(n)), verifyEv), ov, Set.of(), null)) {
+                single++;
+            }
         }
 
         // EXCEPTION – process: external steps (≤ 2), one validator step
@@ -285,6 +332,37 @@ public final class CaseCandidateDeriver {
         return out;
     }
 
+    /**
+     * Values per parameter that select a branch, first seen first. A list of allowed values wins over other comparisons
+     * of the same parameter (they would be refused), and a value that throws is no branch.
+     */
+    static Map<String, List<BranchHint>> branchValues(List<BranchHint> hints) {
+        Map<String, List<BranchHint>> out = new LinkedHashMap<>();
+        for (BranchHint h : hints) {
+            if (!h.branchValue() || hints.stream().anyMatch(r -> "REJECTED".equals(r.kind()) && h.path().equals(r.path())
+                    && h.value().equals(r.value()))) {
+                continue;
+            }
+            if (!"ALLOWED".equals(h.kind()) && hints.stream().anyMatch(a -> "ALLOWED".equals(a.kind()) && h.path().equals(a.path()))) {
+                continue;
+            }
+            List<BranchHint> l = out.computeIfAbsent(h.path(), k -> new ArrayList<>());
+            if (l.stream().noneMatch(x -> x.value().equals(h.value()))) {
+                l.add(h);
+            }
+        }
+        return out;
+    }
+
+    /** A value outside every code list; null when the type has none. */
+    private static Object notAllowed(ParamSchema.Node n) {
+        if (n == null || !"string".equals(n.type())) {
+            return null;
+        }
+        String v = "#INVALID";
+        return n.maxLength() != null && n.maxLength() < v.length() ? v.substring(0, Math.max(1, n.maxLength())) : v;
+    }
+
     /** A key value that should not exist in the target table. */
     static Object notFound(ParamSchema.Node n) {
         if (n != null && ("integer".equals(n.type()) || "number".equals(n.type()))) {
@@ -363,7 +441,7 @@ public final class CaseCandidateDeriver {
         }
     }
 
-    static Object typed(ParamSchema.Node n, String value) {
+    public static Object typed(ParamSchema.Node n, String value) {
         if (n == null || value == null) {
             return value;
         }

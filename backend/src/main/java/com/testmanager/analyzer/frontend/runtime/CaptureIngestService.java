@@ -198,8 +198,7 @@ public class CaptureIngestService {
         if (pageUrl == null) {
             return null;
         }
-        ScreenFact r = in.screens().stream().filter(s -> s.getRoutePath() != null && ScreenClosureBuilder.routeMatches(s.getRoutePath(), pageUrl))
-                .findFirst().orElse(null);
+        ScreenFact r = ScreenClosureBuilder.bestRouteScreens(in.screens(), pageUrl).stream().findFirst().orElse(null);
         if (r != null) {
             return r;
         }

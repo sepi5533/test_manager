@@ -20,7 +20,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -45,10 +44,13 @@ public class SystemPurgeService {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final AnalyzerProperties props;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
-    public SystemPurgeService(DataSource dataSource, AnalyzerProperties props) {
+    public SystemPurgeService(DataSource dataSource, AnalyzerProperties props,
+                              org.springframework.transaction.PlatformTransactionManager txm) {
         this.jdbc = new NamedParameterJdbcTemplate(dataSource);
         this.props = props;
+        this.tx = new org.springframework.transaction.support.TransactionTemplate(txm);
     }
 
     private static Map<String, String> blocking() {
@@ -101,8 +103,17 @@ public class SystemPurgeService {
      * body {confirmCode, deleteRuns}: confirmCode must repeat the system code. deleteRuns=false keeps the RUNs (and
      * their results) without a system; true deletes them too.
      */
-    @Transactional
     public Map<String, Object> purge(String code, Map<String, Object> body, String user) {
+        // RUN results cascade here too: one delete at a time with RunDeleteService (ORA-00060 otherwise)
+        com.testmanager.analyzer.run.RunDeleteService.LOCK.lock();
+        try {
+            return tx.execute(st -> purgeLocked(code, body, user));
+        } finally {
+            com.testmanager.analyzer.run.RunDeleteService.LOCK.unlock();
+        }
+    }
+
+    private Map<String, Object> purgeLocked(String code, Map<String, Object> body, String user) {
         String u = SysValues.requireUser(user);
         Map<String, Object> chk = check(code);
         if (!code.equals(String.valueOf(body.get("confirmCode")).strip())) {

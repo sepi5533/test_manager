@@ -46,7 +46,7 @@ class BrowserRunnerTest {
         }
 
         @Override
-        public Map<String, Object> fill(int seq, List<Map<String, Object>> fields) {
+        public Map<String, Object> fill(int seq, List<Map<String, Object>> fields) throws UiDriver.UiFailure {
             calls.add("fill " + fields.size());
             filled.addAll(fields);
             List<Map<String, Object>> rs = new ArrayList<>();
@@ -189,6 +189,22 @@ class BrowserRunnerTest {
         assertThat(d.calls).contains("research [MIGREADU01]");
         assertThat(d.researched.get(0)).containsExactly(Map.of("names", List.of("srchDelAt", "searchDelAt", "schDelAt"), "value", "Y"));
         assertThat(String.valueOf(sink.step(4).get("message"))).contains("처리 상태로 재조회(srchDelAt=Y)").contains("MIGREADU01 확인");
+    }
+
+    /** The browser runner gave up on the input step: the TC is BLOCK, not PASS on the menu entry alone. */
+    @Test
+    void blockedInputStepBlocksTheCaseInsteadOfPassingOnTheMenuEntry() {
+        FakeDriver d = new FakeDriver(List.of(), null) {
+            @Override
+            public Map<String, Object> fill(int seq, List<Map<String, Object>> fields) throws UiDriver.UiFailure {
+                throw new UiDriver.UiFailure("UI 러너 응답 없음(fill, 69초)");
+            }
+        };
+        MemSink sink = new MemSink();
+        TcRunner.Outcome o = runner(spec("REFLECTED", "N:normal"), d, sink).run(null, 1);
+        assertThat(sink.step(1).get("status")).isEqualTo("PASS");
+        assertThat(sink.step(2).get("status")).isEqualTo("BLOCK");
+        assertThat(o.status()).isEqualTo("BLOCK");
     }
 
     @Test

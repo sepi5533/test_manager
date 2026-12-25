@@ -526,9 +526,24 @@
     }
   }
 
+  // one RUN delete at a time: while one runs, every delete button is disabled (the server also queues them)
+  let deleting = false;
+  function lockDeleteButtons(on) {
+    deleting = on;
+    document.querySelectorAll('[data-testid^="wb-run-delete-"]').forEach((b) => {
+      if (b.dataset.testid === 'wb-run-delete-ok' || b.dataset.testid === 'wb-run-delete-dlg') return;
+      b.disabled = on;
+      b.title = on ? '다른 RUN을 삭제하는 중입니다' : '';
+    });
+  }
+
   /** Asks with what the delete removes and keeps, then deletes the RUN (and, if any, its linked screen RUNs). */
   async function deleteRun(runId, reload) {
     if (!Tg.needUser()) return;
+    if (deleting) {
+      Tg.info('RUN 삭제', '다른 RUN을 삭제하는 중입니다. 끝난 뒤 다시 시도하세요.');
+      return;
+    }
     let chk;
     try {
       chk = await Api.get('/api/v1/runs/' + runId + '/delete-check');
@@ -569,15 +584,20 @@
     }
     box.appendChild(el('p', 'tg-err', '삭제한 RUN과 분석 결과는 되돌릴 수 없습니다.'));
     const ok = await Tg.dialog('RUN #' + runId + ' 삭제', box, [['취소', false], ['삭제', true, 'wb-run-delete-ok']], null, true);
-    if (ok !== true) return;
+    if (ok !== true || deleting) return;
+    lockDeleteButtons(true);
+    let r = null;
     try {
-      const r = await Api.del('/api/v1/runs/' + runId + ((chk.linkedRuns || []).length ? '?withLinked=true' : ''));
+      r = await Api.del('/api/v1/runs/' + runId + ((chk.linkedRuns || []).length ? '?withLinked=true' : ''));
       if (resultRun && (r.deletedRuns || []).includes(resultRun)) resultRun = null;
-      Tg.info('RUN 삭제', r.message || '삭제했습니다');
-      reload && reload();
     } catch (e) {
+      lockDeleteButtons(false);
       Tg.showError(e, 'RUN 삭제 실패');
+      return;
     }
+    lockDeleteButtons(false);
+    Tg.info('RUN 삭제', r.message || '삭제했습니다');
+    reload && reload();
   }
 
   function runsTable(c, kinds, monitorBox) {

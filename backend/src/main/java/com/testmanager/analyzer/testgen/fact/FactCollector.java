@@ -46,6 +46,30 @@ public class FactCollector {
         this.menuTitles = menuTitles;
     }
 
+    /**
+     * The confirmed steps carry method IDs of the deleted RUN: point them at the same methods (by signature) of the
+     * latest RUN, otherwise no method source is found and every condition in the code is missed.
+     */
+    static void relinkMethods(TestGenFacts f, List<Map<String, Object>> stepRows, List<Map<String, Object>> latest) {
+        Map<String, Long> byKey = new java.util.HashMap<>();
+        latest.forEach(m -> byKey.put((String) m.get("stepKey"), l(m.get("methodId"))));
+        int missing = 0;
+        for (int i = 0; i < f.getSteps().size(); i++) {
+            TestGenFacts.Step s = f.getSteps().get(i);
+            if (s.methodId() == null) {
+                continue;
+            }
+            Long id = byKey.get((String) stepRows.get(i).get("stepKey"));
+            if (id == null) {
+                missing++;
+            }
+            f.getSteps().set(i, s.withMethodId(id));
+        }
+        if (missing > 0) {
+            f.getWarnings().add("W6:확정 단계 " + missing + "개의 메서드가 최신 분석에 없어 그 소스의 조건은 반영하지 못함 — 흐름 재확정 권장");
+        }
+    }
+
     public TestGenFacts collect(long uflowId) {
         UfHeader h = uf.findHeader(uflowId);
         if (h == null || "DRAFT".equals(h.getStatus())) {
@@ -56,7 +80,8 @@ public class FactCollector {
         f.setEntryType(h.getEntryType());
         f.setHttpMethod(h.getHttpMethod());
         f.setUrlPath(h.getUrlPath());
-        for (Map<String, Object> s : uf.selectSteps(uflowId)) {
+        List<Map<String, Object>> stepRows = uf.selectSteps(uflowId);
+        for (Map<String, Object> s : stepRows) {
             Map<String, Object> origin = JsonUtil.toMap((String) s.get("originJson"));
             List<String> tables = new ArrayList<>();
             for (Object t : JsonUtil.toList((String) s.get("tablesJson"))) {
@@ -88,6 +113,7 @@ public class FactCollector {
             }
             f.getWarnings().add("W6:확정 기준 RUN #" + h.getBaseRunId() + "의 분석이 없어 최신 분석 RUN #" + l(flow.get("runId"))
                     + "의 소스 정보로 생성");
+            relinkMethods(f, stepRows, facts.selectStepMethods(l(flow.get("flowId"))));
         }
         long runId = l(flow.get("runId"));
         f.setFactRunId(runId);
@@ -135,7 +161,7 @@ public class FactCollector {
             for (Map<String, Object> q : facts.selectSqls(runId, keys)) {
                 f.getSqls().put((String) q.get("sqlKey"), new TestGenFacts.Sql((String) q.get("sqlKey"), (String) q.get("stmtType"),
                         (String) q.get("staticSql"), "Y".equals(q.get("dynamicYn")), "Y".equals(q.get("hasDollarYn")),
-                        (String) q.get("dynamicTagsJson")));
+                        (String) q.get("dynamicTagsJson"), (String) q.get("templateSql")));
             }
         }
         if (!methodIds.isEmpty()) {

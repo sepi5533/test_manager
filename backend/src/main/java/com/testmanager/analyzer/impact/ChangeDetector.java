@@ -43,7 +43,7 @@ public final class ChangeDetector {
                          Map<String, Object> detailJson) {
     }
 
-    static final List<String> TYPE_ORDER = List.of("ENTRY", "METHOD", "CLASS", "SQL", "CONFIG", "FILE");
+    static final List<String> TYPE_ORDER = List.of("ENTRY", "METHOD", "MEMBER", "CLASS", "SQL", "CONFIG", "FILE");
 
     private ChangeDetector() {
     }
@@ -88,7 +88,9 @@ public final class ChangeDetector {
             } else if (!a.hash().equals(b.hash())) {
                 out.add(file(b, "MODIFIED", "내용 변경 (" + a.lines() + "줄 → " + b.lines() + "줄)",
                         Map.of("beforeHash", a.hash(), "afterHash", b.hash(), "beforeLines", a.lines(), "afterLines", b.lines())));
-                settings(a, b, out);
+                if (!"JAVA".equals(b.kind())) {
+                    settings(a, b, out); // a Java file's keys are its members (classLevel)
+                }
             }
         }
         for (SrcFile a : bf.values()) {
@@ -133,18 +135,112 @@ public final class ChangeDetector {
         }
     }
 
-    /** A changed .java file with no method change: fields, constants, annotations or imports changed. */
+    /**
+     * A changed .java file: its members outside the method bodies (record components, fields, constants, enum constants,
+     * constructors, type header, imports) compared one by one (MEMBER changes). When either RUN has no member keys (analyzed
+     * before member keys existed, or the file did not parse): one CLASS_LEVEL change for a file with no method change.
+     */
     private static void classLevel(Map<String, SrcFile> bf, Map<String, SrcFile> cf, List<Change> out) {
         Set<String> withMethodChange = out.stream()
                 .filter(c -> ("METHOD".equals(c.objType()) || "ENTRY".equals(c.objType())) && "SOURCE".equals(c.origin()))
                 .map(Change::file).filter(Objects::nonNull).collect(Collectors.toSet());
         for (SrcFile b : cf.values()) {
             SrcFile a = bf.get(b.path());
-            if ("JAVA".equals(b.kind()) && a != null && !a.hash().equals(b.hash()) && !withMethodChange.contains(b.path())) {
+            if (!"JAVA".equals(b.kind()) || a == null || a.hash().equals(b.hash())) {
+                continue;
+            }
+            if (a.keys() != null && b.keys() != null) {
+                members(a, b, out);
+            } else if (!withMethodChange.contains(b.path())) {
                 out.add(new Change("BACKEND", "CLASS", "CLASS_LEVEL", "SOURCE", className(b.path()), b.path(), null, null, b.path(),
-                        null, null, "메서드 본문 밖의 변경 (필드·상수·어노테이션·import 등): 이 클래스의 메서드 전체 확인", null));
+                        null, null, "메서드 본문 밖의 변경 (필드·상수·어노테이션·import 등): 이 클래스의 메서드 전체 확인"
+                                + " · 기준 회차에 멤버 정보가 없어 바뀐 멤버를 가리지 못함 (두 회차 모두 재분석하면 정밀 판정)", null));
             }
         }
+    }
+
+    /** Member key KIND|type|name → MEMBER change per key added, removed or with another hash. */
+    public static void members(SrcFile a, SrcFile b, List<Change> out) {
+        Set<String> keys = new java.util.TreeSet<>(a.keys().keySet());
+        keys.addAll(b.keys().keySet());
+        Set<String> resized = new HashSet<>(); // records with a component added or removed: SHAPE is implied
+        for (String k : keys) {
+            if (k.startsWith("COMP|") && (a.keys().get(k) == null || b.keys().get(k) == null)) {
+                resized.add(part(k, 1));
+            }
+        }
+        for (String k : keys) {
+            String x = a.keys().get(k);
+            String y = b.keys().get(k);
+            String type = x == null ? "ADDED" : y == null ? "REMOVED" : x.equals(y) ? null : "MODIFIED";
+            String kind = part(k, 0);
+            if (type == null || "SHAPE".equals(kind) && resized.contains(part(k, 1))) {
+                continue;
+            }
+            Map<String, Object> json = new LinkedHashMap<>();
+            json.put("kind", kind);
+            json.put("type", part(k, 1));
+            json.put("member", part(k, 2));
+            out.add(new Change("BACKEND", "MEMBER", type, "SOURCE", memberName(k), k, null, null, b.path(), null, null,
+                    memberDetail(kind, type), json));
+        }
+    }
+
+    /** KIND|type|name → the n-th part (the name may itself hold no '|'). */
+    public static String part(String key, int n) {
+        String[] p = key.split("\\|", 3);
+        return n < p.length ? p[n] : "";
+    }
+
+    static final Map<String, String> MEMBER_KINDS = Map.of("TYPE", "클래스 선언", "COMP", "레코드 항목", "SHAPE", "레코드 생성자",
+            "FIELD", "필드", "ENUM", "enum 상수", "CTOR", "생성자", "INIT", "초기화 블록", "AMEM", "어노테이션 속성", "IMPORT", "import",
+            "OTHER", "클래스 멤버");
+
+    /** COMP|com.x.Callback.Request|desc → Callback.Request.desc (레코드 항목) */
+    static String memberName(String key) {
+        String kind = part(key, 0);
+        String label = MEMBER_KINDS.getOrDefault(kind, kind);
+        if ("IMPORT".equals(kind)) {
+            return part(key, 2) + " (" + label + ")";
+        }
+        String t = typeName(part(key, 1));
+        String m = part(key, 2);
+        return (m.isEmpty() ? t : m.startsWith("(") ? t + m : t + "." + m) + " (" + label + ")";
+    }
+
+    /** com.x.Callback.Request → Callback.Request (from the first capitalized segment). */
+    public static String typeName(String fqn) {
+        String[] seg = fqn.split("\\.");
+        for (int i = 0; i < seg.length; i++) {
+            if (!seg[i].isEmpty() && Character.isUpperCase(seg[i].charAt(0))) {
+                return String.join(".", java.util.Arrays.copyOfRange(seg, i, seg.length));
+            }
+        }
+        return fqn;
+    }
+
+    static String memberDetail(String kind, String type) {
+        String what = switch (type) {
+            case "ADDED" -> "추가";
+            case "REMOVED" -> "삭제";
+            default -> "변경";
+        };
+        return switch (kind) {
+            case "COMP" -> "레코드 항목 " + what + switch (type) {
+                case "ADDED" -> ": 생성자(new) 인자가 늘어 호출부 수정 필요 (레코드 안에서 this(...)로 넘기는 생성자 포함), 항목 값을 읽는 곳은 아직 없음";
+                case "REMOVED" -> ": 이 항목을 읽던 곳과 생성자 호출부 수정 필요 (레코드 안에서 this(...)로 넘기는 생성자 포함)";
+                default -> " (타입·어노테이션): 이 항목을 읽는 곳과 생성자 호출부 확인";
+            };
+            case "SHAPE" -> "레코드 항목의 순서·타입 변경: 생성자(new) 호출부 확인";
+            case "FIELD" -> "필드 " + what + ("ADDED".equals(type) ? ": 쓰는 메서드는 본문 변경으로 따로 잡힘" : ": 이 필드를 쓰는 메서드 확인");
+            case "ENUM" -> "enum 상수 " + what + ("ADDED".equals(type) ? ": 이 enum의 다른 상수를 쓰는 분기(switch 등) 확인" : ": 이 상수를 쓰는 곳 확인");
+            case "CTOR" -> "생성자 " + what + ("ADDED".equals(type) ? "" : ": 생성자 호출부 확인");
+            case "TYPE" -> "클래스 선언 " + what + ("MODIFIED".equals(type) ? " (어노테이션·상속·구현): 이 클래스의 메서드 전체 확인" : "");
+            case "IMPORT" -> "import " + what + ": 같은 이름이 다른 클래스를 가리키게 된 경우만 영향 (대개 영향 없음)";
+            case "INIT" -> "초기화 블록 " + what + ": 이 클래스의 메서드 확인";
+            case "AMEM" -> "어노테이션 속성 " + what + ": 이 어노테이션을 쓰는 곳 확인";
+            default -> "클래스 멤버 " + what + ": 이 클래스의 메서드 확인";
+        };
     }
 
     // ------------------------------------------------------------------ methods and entry points

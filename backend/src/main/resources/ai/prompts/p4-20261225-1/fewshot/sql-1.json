@@ -1,0 +1,17 @@
+{
+  "input": {
+    "step": { "id": "S5", "label": "휴일 저장", "note": "휴일 1건 저장" },
+    "sql": { "id": "Q1", "type": "INSERT", "text": "INSERT ALL INTO TB_RESTDE (RESTDE_DE, RESTDE_NM, USE_AT) VALUES (:restdeDe, :restdeNm, 'Y') SELECT 1 FROM DUAL" },
+    "tables": ["TB_RESTDE"],
+    "params": [ { "id": "P1", "path": "restdeDe" }, { "id": "P2", "path": "restdeNm" } ]
+  },
+  "output": {
+    "table": "TB_RESTDE",
+    "sql": "SELECT RESTDE_DE, RESTDE_NM, USE_AT FROM TB_RESTDE WHERE RESTDE_DE = :restdeDe AND RESTDE_NM = :restdeNm",
+    "binds": { "restdeDe": { "param": "restdeDe" }, "restdeNm": { "param": "restdeNm" } },
+    "expected": { "rowCount": { "op": "=", "value": 1 },
+      "columns": { "RESTDE_DE": { "eq": { "param": "restdeDe" } }, "RESTDE_NM": { "eq": { "param": "restdeNm" } }, "USE_AT": { "eq": { "literal": "Y" } } } },
+    "expectedText": "TB_RESTDE에 1건 생성. 휴일일자·휴일명은 입력값과 같고 사용여부는 'Y'.",
+    "evidence": ["S5", "Q1", "P1", "P2"]
+  }
+}

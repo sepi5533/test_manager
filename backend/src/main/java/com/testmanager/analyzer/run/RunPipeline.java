@@ -189,6 +189,13 @@ public class RunPipeline {
             boolean feRun = "FRONTEND".equals(ctx.getRun().getSourceKind());
             List<SourceFileHasher.SrcFile> files = SourceFileHasher.scan(ctx.getSource().root(),
                     ctx.settings().getSource().getExcludeDirs(), feRun);
+            if (ctx.getJava() != null) {
+                // members outside the method bodies, so the next RUN can tell which component / field / constructor changed
+                Map<String, Map<String, String>> members = com.testmanager.analyzer.extract.MemberFingerprint.of(ctx.getJava().types());
+                files = files.stream().map(f -> "JAVA".equals(f.kind()) && members.containsKey(f.path())
+                        ? new SourceFileHasher.SrcFile(f.path(), f.kind(), f.domain(), f.hash(), f.size(), f.lines(), members.get(f.path()))
+                        : f).toList();
+            }
             changes.storeFiles(id, files);
             ctx.getStats().put("sourceFilesHashed", files.size());
             Map<String, Object> r = impact.analyze(id, ctx.getRun().getBaseRunId());
@@ -284,6 +291,7 @@ public class RunPipeline {
             }
             b.add(m -> m.deleteParams(id));
             b.add(m -> m.deleteCalls(id));
+            b.add(m -> m.deleteMemberRefs(id));
             b.add(m -> m.deleteMethods(id));
             for (MethodFact f : java.methods()) {
                 b.add(m -> m.insertMethod(id, f));
@@ -293,6 +301,9 @@ public class RunPipeline {
             }
             for (CallFact c : java.calls()) {
                 b.add(m -> m.insertCall(id, c));
+            }
+            for (var r : java.refs()) {
+                b.add(m -> m.insertMemberRef(id, r));
             }
         });
         saveIssues(ctx, issues);
