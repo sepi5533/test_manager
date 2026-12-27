@@ -11,10 +11,17 @@ import java.util.Map;
  * @param status   OK (JSqlParser), PARTIAL (fallback tokenizer), FAILED
  * @param dmlType  INSERT / INSERT_SELECT / UPDATE / DELETE / MERGE / SELECT / OTHER
  * @param binds    verify-SQL bind name → original #{} property path
+ * @param parts    statements of a text that holds several (BEGIN … END block, table alternatives of a dynamic
+ *                 SQL); the structure itself then has no type and no table, so no single query is built from it
  */
 public record DmlStructure(String status, String dmlType, String table, List<ColumnValue> columns,
                            List<ColumnValue> where, boolean multiRow, String parser, String message,
-                           Map<String, String> binds) {
+                           Map<String, String> binds, List<DmlStructure> parts) {
+
+    public DmlStructure(String status, String dmlType, String table, List<ColumnValue> columns, List<ColumnValue> where,
+                        boolean multiRow, String parser, String message, Map<String, String> binds) {
+        this(status, dmlType, table, columns, where, multiRow, parser, message, binds, List.of());
+    }
 
     public static final String OK = "OK";
     public static final String PARTIAL = "PARTIAL";
@@ -35,6 +42,16 @@ public record DmlStructure(String status, String dmlType, String table, List<Col
 
     public static DmlStructure failed(String dmlType, String parser, String message) {
         return new DmlStructure(FAILED, dmlType, null, new ArrayList<>(), new ArrayList<>(), false, parser, message, Map.of());
+    }
+
+    public static DmlStructure compound(String parser, String message, List<DmlStructure> parts) {
+        return new DmlStructure(PARTIAL, null, null, new ArrayList<>(), new ArrayList<>(), false, parser, message, Map.of(),
+                List.copyOf(parts));
+    }
+
+    /** Every statement the text executes: the parts of a compound text, otherwise the structure itself. */
+    public List<DmlStructure> statements() {
+        return parts.isEmpty() ? List.of(this) : parts;
     }
 
     public boolean usable() {

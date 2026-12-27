@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import com.testmanager.analyzer.testgen.fact.TestGenFacts;
+import com.testmanager.analyzer.testgen.sql.DmlStructure;
 
 /**
  * Standard header items of the test standard guide (chapter 3 scenario, chapter 4 case), generated from the flow
@@ -41,16 +42,21 @@ public final class HeaderBuilder {
         Set<String> dml = new LinkedHashSet<>();
         boolean amount = false;
         for (QueryPlanner.Point p : plan.points()) {
-            String t = VerifyScope.table(p);
-            if (t == null || "SIDE".equals(scope.role(t)) || p.structure == null) {
+            if (p.structure == null) {
                 continue;
             }
-            if (p.structure.dmlType() != null) {
-                dml.add(p.structure.dmlType().startsWith("INSERT") ? "INSERT" : p.structure.dmlType());
-            }
-            for (var c : p.structure.columns()) {
-                if (AMOUNT.matcher(c.column()).matches() || AMOUNT.matcher(comment(f, t, c.column())).matches()) {
-                    amount = true;
+            for (DmlStructure d : p.structure.statements()) {
+                String t = d == p.structure ? VerifyScope.table(p) : d.table();
+                if (t == null || "SIDE".equals(scope.role(t))) {
+                    continue;
+                }
+                if (d.dmlType() != null) {
+                    dml.add(d.dmlType().startsWith("INSERT") ? "INSERT" : d.dmlType());
+                }
+                for (var c : d.columns()) {
+                    if (AMOUNT.matcher(c.column()).matches() || AMOUNT.matcher(comment(f, t, c.column())).matches()) {
+                        amount = true;
+                    }
                 }
             }
         }

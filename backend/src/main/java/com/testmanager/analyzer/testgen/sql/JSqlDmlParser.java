@@ -93,9 +93,10 @@ public class JSqlDmlParser implements DmlStructureParser {
 
     private DmlStructure insert(Insert ins, Ctx c) {
         List<ColumnValue> cols = new ArrayList<>();
-        Values values = ins.getValues();
+        // Insert.getValues() / getPlainSelect() cast without a check: INSERT … SELECT (UNION) would throw
+        Select source = ins.getSelect();
         boolean multi = false;
-        if (values != null) {
+        if (source instanceof Values values) {
             ExpressionList<?> ex = values.getExpressions();
             if (ex.size() > 0 && ex.get(0) instanceof ParenthesedExpressionList<?> first && ins.getColumns() != null
                     && (ex.size() > 1 || first.size() == ins.getColumns().size() && ins.getColumns().size() != 1)) {
@@ -106,8 +107,7 @@ public class JSqlDmlParser implements DmlStructureParser {
             }
             return ok("INSERT", ins.getTable(), cols, new ArrayList<>(), multi, c);
         }
-        PlainSelect ps = ins.getPlainSelect();
-        if (ps != null && ins.getColumns() != null && ps.getSelectItems() != null
+        if (source instanceof PlainSelect ps && ins.getColumns() != null && ps.getSelectItems() != null
                 && ps.getSelectItems().size() == ins.getColumns().size()) {
             for (int i = 0; i < ins.getColumns().size(); i++) {
                 SelectItem<?> it = ps.getSelectItems().get(i);

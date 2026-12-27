@@ -53,6 +53,9 @@ public final class VerifySqlSynthesizer {
     }
 
     public static Query synthesize(DmlStructure d, Options o) {
+        if (d != null && !d.parts().isEmpty()) {
+            return none(null, d.message() + " — 검증 쿼리 수동 작성 필요");
+        }
         if (d == null || !d.usable()) {
             return none(d == null ? null : d.table(), "DML 구조 해석 실패 — 검증 쿼리 수동 작성 필요");
         }

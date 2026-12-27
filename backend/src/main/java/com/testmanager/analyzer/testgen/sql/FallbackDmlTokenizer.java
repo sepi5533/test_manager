@@ -24,6 +24,10 @@ public class FallbackDmlTokenizer implements DmlStructureParser {
             "^UPDATE\\s+([\\w.$#\"]+)(?:\\s+\\w+)?\\s+SET\\s+(.*?)(?:\\s+WHERE\\s+(.*?))?(?:\\s+RETURNING\\s+.*)?$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern DELETE = Pattern.compile(
             "^DELETE\\s+(?:FROM\\s+)?([\\w.$#\"]+)(?:\\s+\\w+)?(?:\\s+WHERE\\s+(.*?))?(?:\\s+RETURNING\\s+.*)?$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    /** Branches of a dynamic SQL written one after another: three or more names where one table is expected. */
+    private static final Pattern TABLE_CHOICE = Pattern.compile(
+            "^(INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+([\\w.$#\"]+(?:\\s+(?!(?:SET|WHERE|VALUES|SELECT)\\b)[\\w.$#\"]+){2,})\\s*(?=\\(|SET\\b|WHERE\\b|$)(.*)$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern EQ = Pattern.compile("(?:\\w+\\.)?(\\w+)\\s*=\\s*(:\\w+|'[^']*'|-?\\d+(?:\\.\\d+)?)");
 
     @Override
@@ -31,6 +35,9 @@ public class FallbackDmlTokenizer implements DmlStructureParser {
         SqlPrep prep = SqlPrep.of(mybatisSql);
         String s = prep.sql().replaceAll("--[^\n]*", " ").replaceAll("/\\*.*?\\*/", " ").strip();
         Matcher m;
+        if ((m = TABLE_CHOICE.matcher(s)).find()) {
+            return choice(m, prep);
+        }
         if ((m = INSERT.matcher(s)).find()) {
             List<String> cols = split(m.group(2));
             List<String> vals = split(m.group(3));
@@ -62,6 +69,34 @@ public class FallbackDmlTokenizer implements DmlStructureParser {
             return partial("DELETE", m.group(1), new ArrayList<>(), where(m.group(2), prep), prep);
         }
         return DmlStructure.failed(null, "FALLBACK", "보조 토크나이저 해석 불가");
+    }
+
+    /**
+     * One part per table. The branches of the columns cannot be told apart, so every table gets all column names,
+     * without values.
+     */
+    private static DmlStructure choice(Matcher m, SqlPrep prep) {
+        String type = m.group(1).split("\\s+")[0].toUpperCase(Locale.ROOT);
+        String rest = m.group(3).strip();
+        List<ColumnValue> cols = new ArrayList<>();
+        if ("INSERT".equals(type) && rest.startsWith("(") && rest.indexOf(')') > 0) {
+            for (String c : rest.substring(1, rest.indexOf(')')).split("[\\s,]+")) {
+                if (!c.isBlank()) {
+                    cols.add(new ColumnValue(col(c), Kind.EXPR, null, null, null));
+                }
+            }
+        } else if ("UPDATE".equals(type)) {
+            String set = rest.split("(?i)\\bWHERE\\b", 2)[0];
+            Matcher c = Pattern.compile("([\\w.\"]+)\\s*=").matcher(set);
+            while (c.find()) {
+                cols.add(new ColumnValue(col(c.group(1)), Kind.EXPR, null, null, null));
+            }
+        }
+        List<DmlStructure> parts = new ArrayList<>();
+        for (String t : m.group(2).strip().split("\\s+")) {
+            parts.add(partial(type, t, cols, new ArrayList<>(), prep));
+        }
+        return DmlStructure.compound("FALLBACK", "실행 조건에 따라 대상 테이블이 달라지는 동적 SQL(" + type + " " + parts.size() + "개 테이블)", parts);
     }
 
     private static List<ColumnValue> where(String w, SqlPrep prep) {

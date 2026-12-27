@@ -47,6 +47,9 @@ public final class VerifyScope {
             if (t != null) {
                 tables.add(norm(t));
             }
+            if (p.structure != null) {
+                p.structure.parts().forEach(d -> tables.add(norm(d.table())));
+            }
         }
         Set<String> words = entityWords(f);
         List<String> core = new ArrayList<>();
@@ -94,6 +97,9 @@ public final class VerifyScope {
         }
         if (p.structure != null && p.structure.table() != null) {
             return p.structure.table();
+        }
+        if (p.structure != null && !p.structure.parts().isEmpty()) {
+            return p.structure.parts().get(0).table();
         }
         return p.step.tables() == null || p.step.tables().isEmpty() ? null : p.step.tables().get(0);
     }
