@@ -40,7 +40,8 @@ public final class ImpactPropagator {
     public record Flow(long id, long entryMethodId, String flowKeyHash) {
     }
 
-    public record Scenario(long id, String flowKeyHash, String name, List<long[]> tcIds, List<String> tcNames) {
+    /** id and tcIds are the text keys of the test assets (CPCL_001, CPCL_CPCL_001_CASE_01): kept in the item key, never in OBJ_ID. */
+    public record Scenario(String id, String flowKeyHash, String name, List<String> tcIds, List<String> tcNames) {
     }
 
     public record UserFlow(long id, String flowKeyHash, int version, String title) {
@@ -543,11 +544,11 @@ public final class ImpactPropagator {
             put(withDetail(entryItem(entry, level, "HIGH", s.distance() + 1, "R8",
                     "흐름 단계에 바뀐 메서드·SQL이 있음: " + entry.entry() + " 흐름 확인", path, s.cause()), d));
             for (Scenario sc : scen.getOrDefault(f.flowKeyHash(), List.of())) {
-                put(item("BACKEND", "SCENARIO", level, "HIGH", sc.name(), "SCENARIO:" + sc.id(), sc.id(), s.distance() + 2, "R12",
+                put(item("BACKEND", "SCENARIO", level, "HIGH", sc.name(), "SCENARIO:" + sc.id(), null, s.distance() + 2, "R12",
                         "영향받는 흐름의 시나리오: 재검증(STALE) 후보", path + " … 시나리오", s.cause(), null, null, d));
                 for (int i = 0; i < sc.tcIds().size(); i++) {
-                    long tc = sc.tcIds().get(i)[0];
-                    put(item("BACKEND", "TC", level, "HIGH", sc.tcNames().get(i), "TC:" + tc, tc, s.distance() + 3, "R12",
+                    String tc = sc.tcIds().get(i);
+                    put(item("BACKEND", "TC", level, "HIGH", sc.tcNames().get(i), "TC:" + tc, null, s.distance() + 3, "R12",
                             "영향받는 흐름의 테스트 케이스: 회귀 테스트 대상", path + " … " + sc.name(), s.cause(), null, null, d));
                 }
             }

@@ -55,7 +55,7 @@ class ImpactPropagatorTest {
                 Map.of(CREATE, List.of(101L), SAVE, List.of(101L), INSERT, List.of(101L), LIST, List.of(102L), SVC_LIST, List.of(102L),
                         SELECT, List.of(102L)),
                 Map.of(11L, List.of(101L), 12L, List.of(102L)),
-                List.of(new Scenario(501, "h-create", "주문 등록", new ArrayList<>(List.of(new long[] {601}, new long[] {602})),
+                List.of(new Scenario("ORD_001", "h-create", "주문 등록", new ArrayList<>(List.of("ORD_ORD_001_CASE_01", "ORD_ORD_001_CASE_02")),
                         new ArrayList<>(List.of("정상 등록", "필수값 누락")))),
                 List.of(new UserFlow(701, "h-create", 2, "주문 등록 흐름")), baseCallers, Map.of());
     }
@@ -95,8 +95,13 @@ class ImpactPropagatorTest {
         assertThat(reader.level()).isEqualTo("C");
         assertThat(reader.rule()).isEqualTo("R5");
         // R12: scenario, its test cases and the confirmed user flow of the create flow
-        assertThat(find(items, "SCENARIO", "SCENARIO:501").level()).isEqualTo("B");
-        assertThat(items.stream().filter(i -> i.objType().equals("TC")).map(Item::objId)).containsExactlyInAnyOrder(601L, 602L);
+        // their ids are text: they are in the key, OBJ_ID (a number) stays empty
+        Item scenario = find(items, "SCENARIO", "SCENARIO:ORD_001");
+        assertThat(scenario.level()).isEqualTo("B");
+        assertThat(scenario.objId()).isNull();
+        assertThat(items.stream().filter(i -> i.objType().equals("TC")).map(Item::key))
+                .containsExactlyInAnyOrder("TC:ORD_ORD_001_CASE_01", "TC:ORD_ORD_001_CASE_02");
+        assertThat(items.stream().filter(i -> i.objType().equals("TC")).map(Item::objId)).containsOnlyNulls();
         assertThat(find(items, "USER_FLOW", "UFLOW:701").reason()).contains("재기준화");
         // the list flow is not touched: its SQL only reads the table
         assertThat(items).noneMatch(i -> i.objType().equals("ENTRY") && i.key().contains("#list("));

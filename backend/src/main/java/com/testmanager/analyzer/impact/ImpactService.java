@@ -334,16 +334,16 @@ public class ImpactService {
 
         String project = jdbc.queryForObject("SELECT PROJECT_CODE FROM TB_ANALYSIS_RUN WHERE RUN_ID = :r", p, String.class);
         MapSqlParameterSource pp = new MapSqlParameterSource("p", project);
-        Map<Long, Scenario> scen = new LinkedHashMap<>();
+        Map<String, Scenario> scen = new LinkedHashMap<>();
         jdbc.query("SELECT SCENARIO_ID, TRIM(FLOW_KEY_HASH), SCENARIO_NAME FROM TEST_SCENARIO_MASTER WHERE PROJECT_CODE = :p", pp, rs -> {
-            scen.put(rs.getLong(1), new Scenario(rs.getLong(1), rs.getString(2), rs.getString(3), new ArrayList<>(), new ArrayList<>()));
+            scen.put(rs.getString(1), new Scenario(rs.getString(1), rs.getString(2), rs.getString(3), new ArrayList<>(), new ArrayList<>()));
         });
         jdbc.query("""
                 SELECT c.SCENARIO_ID, c.TC_ID, c.TC_NAME FROM TEST_CASE_SPEC c
                   JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = c.SCENARIO_ID WHERE s.PROJECT_CODE = :p ORDER BY c.SCENARIO_ID, c.TC_NO""", pp, rs -> {
-            Scenario s = scen.get(rs.getLong(1));
+            Scenario s = scen.get(rs.getString(1));
             if (s != null) {
-                s.tcIds().add(new long[] {rs.getLong(2)});
+                s.tcIds().add(rs.getString(2));
                 s.tcNames().add(rs.getString(3));
             }
         });
