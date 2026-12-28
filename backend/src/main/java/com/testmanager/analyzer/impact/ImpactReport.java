@@ -26,7 +26,7 @@ final class ImpactReport {
     static final Map<String, String> LEVELS = Map.of("A", "A 직접", "B", "B 영향", "C", "C 간접", "D", "D 참고");
     static final Map<String, String> RISKS = Map.of("ENDPOINT_REMOVED", "API 삭제", "URL_CHANGED", "API 주소 변경", "LINK_LOST", "연결 끊김",
             "CALL_UNMATCHED", "맞는 API 없음");
-    static final Map<String, String> REVIEWS = Map.of("CHECKED", "확인", "NA", "해당 없음");
+    static final Map<String, String> REVIEWS = Map.of("CHECKED", "확인", "NA", "해당 없음", "NA_WAIT", "해당 없음 (승인 대기)");
 
     private ImpactReport() {
     }
@@ -65,7 +65,7 @@ final class ImpactReport {
             kv(h, "검증 대상 (" + domain(d.getKey()) + ")", v.toString());
         }
         kv(h, "화면↔백엔드 연결 위험", risks.isEmpty() ? "없음" : risks.size() + "건");
-        long done = items.stream().filter(i -> i.get("REVIEW_STATUS") != null).count();
+        long done = items.stream().filter(i -> List.of("CHECKED", "NA").contains(String.valueOf(i.get("REVIEW_STATUS")))).count();
         kv(h, "검토", items.isEmpty() ? "-" : done + " / " + items.size() + "건 (" + Math.round(done * 100.0 / items.size()) + "%)");
         h.append("</table>");
         h.append("<p class=\"note\">등급: A 직접 바뀐 대상 · B 바뀐 대상을 바로 쓰는 대상 · C 여러 단계 떨어진 대상 · D 참고. "

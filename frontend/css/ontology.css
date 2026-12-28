@@ -24,3 +24,9 @@ button.on-link:hover { background: none; color: var(--primary); }
 table[data-testid="on-review"] td:first-child, table[data-testid="on-review"] td:last-child, .on-picker td:last-child { white-space: nowrap; overflow-wrap: normal; }
 .on-panel .tg-dl { grid-template-columns: 56px 1fr; }
 #on-main > div > .ex-box + div > .ex-box { margin-top: 0.8rem; }
+.on-row-acts { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+.on-pick-cell { display: flex; gap: 0.4rem; align-items: center; }
+.on-pick-cell input[type="text"] { min-width: 170px; }
+.on-pick-cell [hidden] { display: none; }
+table[data-testid="on-retest"] td:nth-child(2), table[data-testid="on-retest"] td:nth-child(5) { white-space: nowrap; }
+#on-main > div > div > .ex-box + .ex-box { margin-top: 0.8rem; }

@@ -5,7 +5,7 @@
 (() => {
   const { $, el, button, field, select, badge } = Tg;
   const { base, enc, table, named, box, loading, failed } = Ont;
-  const TABS = [['review', '검토 대상'], ['waiting', '승인 대기'], ['propose', '후보 등록'], ['decisions', '결정 이력'], ['actions', '작업 이력']];
+  const TABS = [['review', '검토 대상'], ['waiting', '승인 대기'], ['propose', '후보 등록'], ['scenarios', '시나리오 재검토'], ['decisions', '결정 이력'], ['actions', '작업 이력']];
   let tab = 'review';
   let relation = '';
   let sel = null;
@@ -30,14 +30,15 @@
     });
     const host = el('div');
     main.appendChild(host);
-    ({ review, waiting, propose, decisions, actions })[tab](host);
+    ({ review, waiting, propose, scenarios, decisions, actions })[tab](host);
   }
 
+  /** path: one, or a list whose answers are all needed. */
   async function load(host, path, draw) {
     const my = ++turn;
     loading(host);
     try {
-      const r = await Api.get(base(system()) + path);
+      const r = Array.isArray(path) ? await Promise.all(path.map((p) => Api.get(base(system()) + p))) : await Api.get(base(system()) + path);
       if (my !== turn) return;
       host.textContent = '';
       draw(r);
@@ -102,19 +103,58 @@
   // ================================================================== waiting for approval
 
   function waiting(host) {
-    const b = box('다른 사람의 승인을 기다리는 기각', host, 'on-panel');
     const out = el('div');
-    b.appendChild(out);
-    load(out, '/decisions?status=REQUESTED&limit=200', (rows) => {
-      if (!rows.length) {
-        out.appendChild(el('p', 'ex-empty', '승인을 기다리는 요청이 없습니다.'));
-        return;
-      }
-      rows.forEach((d) => {
-        const one = box(null, out);
+    host.appendChild(out);
+    load(out, ['/decisions?status=REQUESTED&limit=200', '/retest-plans?status=REQUESTED&limit=200', '/impact-reviews'], ([rejected, plans, reviews]) => {
+      const part = (title, rows, testid, draw) => {
+        const b = box(title + ' (' + rows.length + ')', out, 'on-panel');
+        b.dataset.testid = testid;
+        if (!rows.length) b.appendChild(el('p', 'ex-empty', '승인을 기다리는 요청이 없습니다.'));
+        rows.forEach((x) => draw(box(null, b), x));
+      };
+      part('관계 기각', rejected, 'on-wait-relations', (one, d) => {
         one.appendChild(el('p', null, d.relation));
         Ont.waiting(one, system(), { decisionId: d.decisionId, action: d.action, reason: d.reason, requestedBy: d.decidedBy }, true, render);
       });
+      part('TC를 뺀 재실행 목록', plans, 'on-wait-plans', (one, p) => {
+        one.appendChild(el('p', null, '재실행 목록 #' + p.planId + ' · 스냅샷 #' + p.snapshotId + ' · 실행 ' + p.included + '건, 뺀 TC ' + p.excluded + '건'));
+        const list = el('div');
+        one.appendChild(list);
+        Ont.planItems(list, system(), p.planId, { onlyExcluded: true });
+        Ont.approval(one, { requestedBy: p.requestedBy, what: '재실행 목록 확정', reason: p.reason, enabled: true },
+          (approve, reason, requestId) => Api.post(base(system()) + '/retest-plans/' + p.planId + '/approval', { approve, reason, requestId }), render);
+      });
+      part('영향 항목의 해당 없음 처리', reviews, 'on-wait-reviews', (one, g) => {
+        one.appendChild(el('p', null, 'RUN ' + g.runId + ' · ' + (g.kind === 'RISK' ? '연결 위험 ' : '영향 항목 ') + g.items.length + '건'));
+        one.appendChild(table(['등급', '종류', '대상', '영향으로 본 이유'], g.items.map((x) => [g.kind === 'ITEM' ? badge(Ont.LEVEL, x.level) : x.level, x.type, x.name, x.why || '-'])));
+        Ont.approval(one, { requestedBy: g.requestedBy, what: '해당 없음 처리', reason: g.reason, enabled: true },
+          (approve, reason, requestId) => Api.put('/api/v1/runs/' + g.runId + '/impact/review/approval', { kind: g.kind, ids: g.items.map((x) => x.id), approve, reason, requestId }), render);
+      });
+    });
+  }
+
+  // ================================================================== scenarios of an earlier flow version (ACT-02)
+
+  function scenarios(host) {
+    const b = box('기준 흐름이 새로 확정된 시나리오', host);
+    b.appendChild(el('p', 'ex-hint', '흐름을 새 버전으로 확정하면 그 흐름의 시나리오가 자동으로 재검토 대상이 됩니다.'));
+    const out = el('div');
+    b.appendChild(out);
+    load(out, '/stale-scenarios', (rows) => {
+      if (!rows.length) {
+        out.appendChild(el('p', 'ex-empty', '재검토할 시나리오가 없습니다.'));
+        return;
+      }
+      out.appendChild(table(['시나리오', '상태', '작성 기준', '확정된 흐름', '확정자', 'TC', '재검토 표시'], rows.map((x) => [named(x.name, x.scenarioId), badge(Tg.STATUS, x.status), 'v' + x.flowVersion,
+        x.confirmedVersion ? 'v' + x.confirmedVersion : '-', x.confirmedBy ? named(x.confirmedBy, x.confirmedAt) : '-', x.testCases, x.missed ? el('span', 'badge b-fail', '빠짐') : el('span', 'badge b-stale', '재검토')]),
+      { testid: 'on-stale' }));
+      const missed = rows.filter((x) => x.missed).length;
+      if (!missed) return;
+      out.appendChild(el('p', 'on-note', '자동 표시가 실패한 시나리오가 ' + missed + '건 있습니다.'));
+      const why = Ont.reason('다시 표시하는 이유 (필수)');
+      const acts = el('div', 'ex-actions');
+      acts.appendChild(button('재검토 표시 다시 하기', null, () => Ont.send(acts, why, (reason, requestId) => Api.post(base(system()) + '/stale-scenarios/retry', { reason, requestId }), render), 'on-stale-retry'));
+      out.append(field('사유', why), acts);
     });
   }
 

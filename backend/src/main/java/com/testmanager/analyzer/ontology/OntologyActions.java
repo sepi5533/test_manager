@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.testmanager.analyzer.common.AnalyzerException;
@@ -37,11 +38,14 @@ public class OntologyActions {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private final TransactionTemplate own;
     private final AnalyzerProperties props;
 
     public OntologyActions(DataSource dataSource, PlatformTransactionManager tm, AnalyzerProperties props) {
         this.jdbc = new NamedParameterJdbcTemplate(dataSource);
         this.tx = new TransactionTemplate(tm);
+        this.own = new TransactionTemplate(tm);
+        this.own.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.props = props;
     }
 
@@ -59,7 +63,27 @@ public class OntologyActions {
         }
     }
 
+    /** Whether two names are one person: X-User is typed by hand. */
+    static boolean same(String a, String b) {
+        return a != null && b != null && a.strip().equalsIgnoreCase(b.strip());
+    }
+
     Map<String, Object> run(Request q, Supplier<Map<String, Object>> body) {
+        return run(q, true, body);
+    }
+
+    /** For an action whose effect other threads must see at once and that cannot be undone, such as starting a test run. */
+    Map<String, Object> runOutside(Request q, Supplier<Map<String, Object>> body) {
+        return run(q, false, body);
+    }
+
+    /** Records something the system did by itself, in a transaction of its own. */
+    public void record(String actionId, String operation, String system, String user, List<String> targets, Map<String, Object> input, String reason, String status, Map<String, Object> result) {
+        Request q = new Request(actionId, operation, system, Texts.cut(user == null || user.isBlank() ? "system" : user, 50), null, targets, input, reason);
+        own.executeWithoutResult(t -> log(q, LocalDateTime.now(), status, result));
+    }
+
+    private Map<String, Object> run(Request q, boolean atomic, Supplier<Map<String, Object>> body) {
         if (q.user() == null || q.user().isBlank()) {
             throw new AnalyzerException(ErrorCode.API_001, "X-User 헤더 필요");
         }
@@ -84,11 +108,12 @@ public class OntologyActions {
             if (done != null) {
                 return done;
             }
-            return tx.execute(t -> {
+            Supplier<Map<String, Object>> all = () -> {
                 Map<String, Object> r = body.get();
                 log(q, at, "SUCCESS", r);
                 return r;
-            });
+            };
+            return atomic ? tx.execute(t -> all.get()) : all.get();
         } catch (AnalyzerException e) {
             log(q, at, "DENIED", Map.of("code", e.getErrorCode().code(), "message", String.valueOf(e.getMessage())));
             throw e;

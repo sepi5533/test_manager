@@ -8,8 +8,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 
-import com.testmanager.analyzer.common.AnalyzerException;
-import com.testmanager.analyzer.common.ErrorCode;
+import com.testmanager.analyzer.ontology.ImpactReviewService;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,8 +27,11 @@ public class ImpactController {
 
     private final ImpactService impact;
 
-    public ImpactController(ImpactService impact) {
+    private final ImpactReviewService reviews;
+
+    public ImpactController(ImpactService impact, ImpactReviewService reviews) {
         this.impact = impact;
+        this.reviews = reviews;
     }
 
     /** Base RUN, status and counts of the last change detection and propagation (empty when it never ran). */
@@ -66,14 +68,31 @@ public class ImpactController {
     @PutMapping("/review")
     public Map<String, Object> review(@PathVariable long runId, @RequestBody Map<String, Object> body,
                                       @RequestHeader(value = "X-User", required = false) String user) {
-        if (user == null || user.isBlank()) {
-            throw new AnalyzerException(ErrorCode.API_001, "X-User 헤더 필요");
-        }
-        List<Long> ids = body.get("ids") instanceof List<?> l ? l.stream().map(x -> Long.valueOf(String.valueOf(x))).toList() : List.of();
         Object status = body.get("status");
-        return impact.review(runId, String.valueOf(body.get("kind")), ids, status == null || String.valueOf(status).isBlank() ? null
+        return reviewed(runId, reviews.review(runId, String.valueOf(body.get("kind")), ids(body), status == null || String.valueOf(status).isBlank() ? null
                 : String.valueOf(status), body.containsKey("note") ? (body.get("note") == null ? "" : String.valueOf(body.get("note"))) : null,
-                user.strip());
+                text(body, "requestId"), user));
+    }
+
+    /** Approves or denies "해당 없음" of other people (docs/ontology 01 ACT-05). */
+    @PutMapping("/review/approval")
+    public Map<String, Object> approveReview(@PathVariable long runId, @RequestBody Map<String, Object> body,
+                                             @RequestHeader(value = "X-User", required = false) String user) {
+        return reviewed(runId, reviews.approve(runId, String.valueOf(body.get("kind")), ids(body), Boolean.TRUE.equals(body.get("approve")),
+                text(body, "reason"), text(body, "requestId"), user));
+    }
+
+    private Map<String, Object> reviewed(long runId, Map<String, Object> result) {
+        result.put("review", impact.summary(runId).get("review"));
+        return result;
+    }
+
+    private static List<Long> ids(Map<String, Object> body) {
+        return body.get("ids") instanceof List<?> l ? l.stream().map(x -> Long.valueOf(String.valueOf(x))).toList() : List.of();
+    }
+
+    private static String text(Map<String, Object> body, String key) {
+        return body.get(key) == null ? null : String.valueOf(body.get(key));
     }
 
     /** Printable report (HTML; the browser prints it to PDF). */

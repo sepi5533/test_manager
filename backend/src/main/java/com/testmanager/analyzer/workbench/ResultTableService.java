@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import javax.sql.DataSource;
 
@@ -1076,9 +1077,12 @@ public class ResultTableService {
 
     // ------------------------------------------------------------ helpers
 
+    /** The review of an affected item: changed by its own action only, which asks for approval and keeps a record (docs/ontology 01 ACT-05). */
+    private static final Set<String> REVIEW_COLUMNS = Set.of("REVIEW_STATUS", "REVIEW_NOTE", "REVIEWED_BY", "REVIEWED_AT", "REVIEW_APPROVED_BY", "REVIEW_APPROVED_AT");
+
     /** RUN_ID stays fixed; text, number, date and CLOB columns can be edited. */
     static boolean editable(String name, String type) {
-        if ("RUN_ID".equals(name) || type == null) {
+        if ("RUN_ID".equals(name) || type == null || REVIEW_COLUMNS.contains(name)) {
             return false;
         }
         return type.startsWith("VARCHAR") || type.startsWith("NVARCHAR") || type.startsWith("CHAR") || type.startsWith("NCHAR")

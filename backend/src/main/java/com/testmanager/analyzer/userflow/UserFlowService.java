@@ -529,7 +529,7 @@ public class UserFlowService {
             throw new HitlException(ErrorCode.HITL_003, "다른 사용자의 변경이 있음");
         }
         locks.release(head.getProjectCode(), head.getFlowKeyHash(), user);
-        events.publishEvent(new FlowConfirmedEvent(head.getProjectCode(), head.getFlowKeyHash(), draft.getUflowId(), version));
+        events.publishEvent(new FlowConfirmedEvent(head.getProjectCode(), head.getFlowKeyHash(), draft.getUflowId(), version, user));
         log.info("user-flow {} confirmed as v{} (flow {}, superseded {})", draft.getUflowId(), version, head.getFlowId(), superseded);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("uflowId", draft.getUflowId());

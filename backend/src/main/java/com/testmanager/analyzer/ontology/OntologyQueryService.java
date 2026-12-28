@@ -317,17 +317,10 @@ public class OntologyQueryService {
         Set<Long> affected = affected(s);
         Map<String, int[]> byType = new TreeMap<>();
         List<Map<String, Object>> onImpact = new ArrayList<>();
-        Set<String> zone = new HashSet<>();
-        for (Long id : affected) {
-            Entity e = g.entities.get(id);
-            if (e != null && "Method".equals(e.cls())) {
-                zone.add(signature(e.natural()));
-            }
-        }
+        Set<String> zone = zone(g, affected);
         for (Entity gap : g.of("KnowledgeGap")) {
             List<Link> on = g.out("limitsAnalysisOf", gap.id());
-            boolean hiddenCaller = "CALL_UNRESOLVED".equals(gap.text("gapType")) && zone.contains(gap.name());
-            boolean hit = hiddenCaller || !"CALL_UNRESOLVED".equals(gap.text("gapType")) && on.stream().anyMatch(l -> affected.contains(l.other()));
+            boolean hit = onImpact(gap, on, affected, zone);
             int[] n = byType.computeIfAbsent(gap.text("gapType"), k -> new int[2]);
             n[0]++;
             if (hit) {
@@ -343,6 +336,75 @@ public class OntologyQueryService {
         out.put("byType", types);
         out.put("gaps", onImpact);
         return out;
+    }
+
+    /** Names of the affected methods as an unresolved call shows them. */
+    private static Set<String> zone(OntologyGraph g, Set<Long> affected) {
+        Set<String> zone = new HashSet<>();
+        for (Long id : affected) {
+            Entity e = g.entities.get(id);
+            if (e != null && "Method".equals(e.cls())) {
+                zone.add(signature(e.natural()));
+            }
+        }
+        return zone;
+    }
+
+    /** A gap matters when it limits something affected; an unresolved call when it may call an affected method. */
+    private static boolean onImpact(Entity gap, List<Link> on, Set<Long> affected, Set<String> zone) {
+        return "CALL_UNRESOLVED".equals(gap.text("gapType")) ? zone.contains(gap.name()) : on.stream().anyMatch(l -> affected.contains(l.other()));
+    }
+
+    /** POL-REG-02 (docs/ontology 07, 6.3): whether to advise a full regression, condition by condition. gaps: how many the affected range has. */
+    Map<String, Object> regression(String system, long snapshotId) {
+        Snapshot s = snapshot(system, snapshotId);
+        OntologyGraph g = graph(s);
+        RulePolicy.Active rules = policy.active();
+        ImpactPropagator.Options o = rules.settings().options();
+        Set<Long> affected = affected(s);
+        Set<String> zone = zone(g, affected);
+        // methods changed in the source, and those of them that still exist
+        MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("be", s.be());
+        String changes = " FROM ONT_RELATION h JOIN ONT_ENTITY cs ON cs.ENTITY_ID = h.SOURCE_ID JOIN ONT_ENTITY e ON e.ENTITY_ID = h.TARGET_ID";
+        String mine = " WHERE h.REL_NAME = 'containsChange' AND cs.SYSTEM_CODE = :sys AND JSON_VALUE(cs.PROPS_JSON, '$.runId' RETURNING NUMBER) = :be AND JSON_VALUE(e.PROPS_JSON, '$.objType') = 'METHOD'";
+        long changed = jdbc.queryForObject("SELECT COUNT(*)" + changes + mine, p, Long.class);
+        Set<Long> targets = new HashSet<>(jdbc.queryForList("SELECT r.TARGET_ID" + changes + " JOIN ONT_RELATION r ON r.SOURCE_ID = e.ENTITY_ID AND r.REL_NAME = 'changesEntity'" + mine, p, Long.class));
+        long methods = g.of("Method").size();
+        List<String> hubs = targets.stream().filter(id -> g.entities.containsKey(id) && g.in("callsMethod", id).stream().map(Link::other).distinct().count() > o.hubCallers())
+                .map(id -> g.entities.get(id).name()).sorted().toList();
+        // flows of risk H the analysis cannot tell about: reached over candidates only, or not reached but with a call that may lead to the change
+        Map<Long, Entity> flows = affectedFlows(s, g);
+        Set<Long> hidden = new HashSet<>();
+        int gaps = 0;
+        for (Entity gap : g.of("KnowledgeGap")) {
+            List<Link> on = g.out("limitsAnalysisOf", gap.id());
+            if (onImpact(gap, on, affected, zone)) {
+                gaps++;
+                if ("CALL_UNRESOLVED".equals(gap.text("gapType"))) {
+                    on.forEach(l -> hidden.add(l.other()));
+                }
+            }
+        }
+        Set<String> unsure = new java.util.TreeSet<>();
+        for (Entity sc : g.of("TestScenario")) {
+            for (Link v : "H".equals(sc.text("riskLevel")) ? g.out("verifiesFlow", sc.id()) : List.<Link>of()) {
+                Entity found = flows.get(v.other());
+                boolean unknown = found != null ? "LOW".equals(found.text("confidence")) : g.out("includesMethod", v.other()).stream().anyMatch(l -> hidden.contains(l.other()));
+                if (unknown) {
+                    unsure.add(g.entities.get(v.other()).name());
+                }
+            }
+        }
+        boolean mass = changed > methods * o.massChangeRatio();
+        List<Map<String, Object>> conditions = List.of(
+                row("name", "대량 변경", "met", mass, "detail", "바뀐 메서드 " + changed + "개 / 전체 " + methods + "개, 기준 " + Math.round(o.massChangeRatio() * 100) + "% 초과"),
+                row("name", "호출하는 곳이 많은 메서드 변경", "met", !hubs.isEmpty(), "detail", hubs.isEmpty() ? "없음 (기준: 호출하는 곳 " + o.hubCallers() + "곳 초과)" : some(hubs)),
+                row("name", "위험도 H 흐름의 판단 불가", "met", !unsure.isEmpty(), "detail", unsure.isEmpty() ? "없음" : some(new ArrayList<>(unsure))));
+        return row("ruleId", "POL-REG-02", "ruleVersion", rules.versions().get("POL-REG-02"), "recommended", conditions.stream().anyMatch(c -> Boolean.TRUE.equals(c.get("met"))), "conditions", conditions, "gaps", gaps);
+    }
+
+    private static String some(List<String> names) {
+        return String.join(", ", names.subList(0, Math.min(5, names.size()))) + (names.size() > 5 ? " 외 " + (names.size() - 5) + "개" : "");
     }
 
     /** CQ-07: test cases to run again, in the order of POL-REG-01. */

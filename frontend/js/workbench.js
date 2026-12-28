@@ -1652,7 +1652,7 @@
         if (counts && entry.table !== 'TB_CHG_ITEM') {
           const total = Object.values(counts).reduce((a, b) => a + b, 0);
           const done = (counts.CHECKED || 0) + (counts.NA || 0);
-          const p = el('span', 'wb-impact-review', ' · 검토 ' + done + ' / ' + total + ' (확인 ' + (counts.CHECKED || 0) + ', 해당 없음 ' + (counts.NA || 0) + ')');
+          const p = el('span', 'wb-impact-review', ' · 검토 ' + done + ' / ' + total + ' (확인 ' + (counts.CHECKED || 0) + ', 해당 없음 ' + (counts.NA || 0) + (counts.NA_WAIT ? ', 해당 없음 승인 대기 ' + counts.NA_WAIT : '') + ')');
           p.dataset.testid = 'wb-impact-review';
           line.appendChild(p);
         }
@@ -1774,18 +1774,25 @@
       if (idCol && v(idCol) != null) {
         const rv = el('div', 'wb-impact-reviewbox');
         const st = v('REVIEW_STATUS');
-        rv.appendChild(el('h4', null, '검토 · ' + (st === 'CHECKED' ? '확인 완료' : st === 'NA' ? '해당 없음' : '미검토')
-          + (v('REVIEWED_BY') ? ' (' + v('REVIEWED_BY') + (v('REVIEWED_AT') ? ', ' + v('REVIEWED_AT') : '') + ')' : '')));
+        rv.appendChild(el('h4', null, '검토 · ' + (st === 'CHECKED' ? '확인 완료' : st === 'NA' ? '해당 없음' : st === 'NA_WAIT' ? '해당 없음 (승인 대기)' : '미검토')
+          + (v('REVIEWED_BY') ? ' (' + v('REVIEWED_BY') + (v('REVIEWED_AT') ? ', ' + v('REVIEWED_AT') : '') + (v('REVIEW_APPROVED_BY') ? ' · 승인 ' + v('REVIEW_APPROVED_BY') : '') + ')' : '')));
         const note = el('input');
         note.value = v('REVIEW_NOTE') || '';
-        note.placeholder = '검토 메모 (선택)';
+        note.placeholder = '검토 메모 (해당 없음은 필수)';
+        note.maxLength = idCol === 'IMPACT_ID' ? 500 : 1000;
         note.dataset.testid = 'wb-impact-note';
         const msg = el('span', 'tg-err');
         const send = async (status) => {
+          if (status === 'NA' && !note.value.trim()) {
+            msg.textContent = '해당 없음으로 처리하려면 사유를 입력하세요.';
+            return;
+          }
+          if (!Tg.needUser()) return;
           try {
-            await Api.put('/api/v1/runs/' + resultRun + '/impact/review', {
+            const r = await Api.put('/api/v1/runs/' + resultRun + '/impact/review', {
               kind: idCol === 'IMPACT_ID' ? 'ITEM' : 'RISK', ids: [v(idCol)], status, note: note.value.trim(),
             });
+            if (r.message) await Tg.info('처리 결과', r.message);
             close();
             loadRows();
           } catch (e) {
@@ -1794,7 +1801,7 @@
         };
         const acts = el('div', 'wb-actions');
         acts.append(note, button('확인 완료', 'btn-sm', () => send('CHECKED'), 'wb-impact-checked'),
-          button('해당 없음', 'btn-sec btn-sm', () => send('NA'), 'wb-impact-na'),
+          button('해당 없음 요청', 'btn-sec btn-sm', () => send('NA'), 'wb-impact-na'),
           button('미검토로', 'btn-sec btn-sm', () => send(null), 'wb-impact-open'), msg);
         rv.appendChild(acts);
         panel.appendChild(rv);

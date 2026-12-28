@@ -98,6 +98,7 @@ class ResultTableServiceTest {
     @Test
     void editableColumnsAndValueParsing() {
         assertThat(ResultTableService.editable("RUN_ID", "NUMBER")).isFalse();
+        assertThat(ResultTableService.editable("REVIEW_STATUS", "VARCHAR2")).isFalse(); // would go around the approval
         assertThat(ResultTableService.editable("MENU_NAME", "VARCHAR2")).isTrue();
         assertThat(ResultTableService.editable("SORT_ORDER", "NUMBER")).isTrue();
         assertThat(ResultTableService.editable("BODY", "CLOB")).isTrue();

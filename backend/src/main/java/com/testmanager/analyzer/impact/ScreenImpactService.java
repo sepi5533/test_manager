@@ -243,7 +243,8 @@ public class ScreenImpactService {
         // the review of a risk found again keeps
         Map<String, Object[]> reviewed = new HashMap<>();
         jdbc.query("""
-                SELECT RISK_TYPE, SCREEN_ID, HTTP_METHOD, URL_TEXT, FILE_PATH, LINE_NO, REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT
+                SELECT RISK_TYPE, SCREEN_ID, HTTP_METHOD, URL_TEXT, FILE_PATH, LINE_NO, REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT,
+                       REVIEW_APPROVED_BY, REVIEW_APPROVED_AT
                   FROM TB_IMPACT_RISK WHERE RUN_ID = :r AND (REVIEW_STATUS IS NOT NULL OR REVIEW_NOTE IS NOT NULL)""",
                 new MapSqlParameterSource("r", runId), rs -> {
                     long sid = rs.getLong(2);
@@ -251,16 +252,16 @@ public class ScreenImpactService {
                     int ln = rs.getInt(6);
                     Integer line = rs.wasNull() ? null : ln;
                     reviewed.put(riskKey(rs.getString(1), screen, rs.getString(3), rs.getString(4), rs.getString(5), line),
-                            new Object[] {rs.getString(7), rs.getString(8), rs.getString(9), rs.getTimestamp(10)});
+                            new Object[] {rs.getString(7), rs.getString(8), rs.getString(9), rs.getTimestamp(10), rs.getString(11), rs.getTimestamp(12)});
                 });
         jdbc.update("DELETE FROM TB_IMPACT_RISK WHERE RUN_ID = :r", new MapSqlParameterSource("r", runId));
         List<MapSqlParameterSource> batch = new ArrayList<>();
         for (Risk r : risks) {
             Object[] rv = reviewed.getOrDefault(riskKey(r.type(), r.screenId(), Texts.cut(r.httpMethod(), 10), Texts.cut(r.url(), 1000),
-                    Texts.cut(r.file(), 1000), r.line()), new Object[4]);
+                    Texts.cut(r.file(), 1000), r.line()), new Object[6]);
             batch.add(new MapSqlParameterSource("id", ids.getAsLong()).addValue("r", runId).addValue("b", base, Types.NUMERIC)
                     .addValue("rs", rv[0], Types.VARCHAR).addValue("rn", rv[1], Types.VARCHAR).addValue("rb", rv[2], Types.VARCHAR)
-                    .addValue("ra", rv[3], Types.TIMESTAMP)
+                    .addValue("ra", rv[3], Types.TIMESTAMP).addValue("pb", rv[4], Types.VARCHAR).addValue("pa", rv[5], Types.TIMESTAMP)
                     .addValue("t", r.type()).addValue("sev", r.severity()).addValue("fe", feRunId, Types.NUMERIC)
                     .addValue("sid", r.screenId(), Types.NUMERIC).addValue("sn", Texts.cut(r.screenName(), 300), Types.VARCHAR)
                     .addValue("mn", Texts.cut(r.menuName(), 500), Types.VARCHAR).addValue("hm", Texts.cut(r.httpMethod(), 10), Types.VARCHAR)
@@ -272,8 +273,8 @@ public class ScreenImpactService {
             jdbc.batchUpdate("""
                     INSERT INTO TB_IMPACT_RISK (RISK_ID, RUN_ID, BASE_RUN_ID, RISK_TYPE, SEVERITY, FE_RUN_ID, SCREEN_ID, SCREEN_NAME, MENU_NAME,
                                                 HTTP_METHOD, URL_TEXT, API_NAME, FILE_PATH, LINE_NO, MESSAGE, CAUSE_CHG_ID,
-                                                REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT)
-                    VALUES (:id, :r, :b, :t, :sev, :fe, :sid, :sn, :mn, :hm, :u, :api, :f, :ln, :m, :cid, :rs, :rn, :rb, :ra)""",
+                                                REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT, REVIEW_APPROVED_BY, REVIEW_APPROVED_AT)
+                    VALUES (:id, :r, :b, :t, :sev, :fe, :sid, :sn, :mn, :hm, :u, :api, :f, :ln, :m, :cid, :rs, :rn, :rb, :ra, :pb, :pa)""",
                     batch.subList(i, Math.min(batch.size(), i + 1000)).toArray(MapSqlParameterSource[]::new));
         }
     }

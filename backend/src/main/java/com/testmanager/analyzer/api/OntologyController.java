@@ -12,9 +12,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.testmanager.analyzer.ontology.ImpactReviewService;
 import com.testmanager.analyzer.ontology.OntologyDecisionService;
 import com.testmanager.analyzer.ontology.OntologyLoadService;
 import com.testmanager.analyzer.ontology.OntologyQueryService;
+import com.testmanager.analyzer.ontology.OntologyRetestService;
+import com.testmanager.analyzer.ontology.ScenarioReviewService;
 
 /** Ontology (docs/ontology): loading a RUN pair, the first competency questions and the decisions of people. snapshotId omitted: the latest one. */
 @RestController
@@ -36,7 +39,18 @@ public class OntologyController {
     private final OntologyDecisionService decisions;
     private final OntologyQueryService queries;
 
-    public OntologyController(OntologyLoadService loader, OntologyQueryService queries, OntologyDecisionService decisions) {
+    public record Reason(String reason, String requestId) {
+    }
+
+    private final OntologyRetestService retests;
+    private final ImpactReviewService reviews;
+    private final ScenarioReviewService scenarios;
+
+    public OntologyController(OntologyLoadService loader, OntologyQueryService queries, OntologyDecisionService decisions, OntologyRetestService retests, ImpactReviewService reviews,
+                              ScenarioReviewService scenarios) {
+        this.retests = retests;
+        this.reviews = reviews;
+        this.scenarios = scenarios;
         this.decisions = decisions;
         this.loader = loader;
         this.queries = queries;
@@ -134,6 +148,59 @@ public class OntologyController {
     public Map<String, Object> approve(@PathVariable String systemCode, @PathVariable long decisionId, @RequestBody Approval b,
                                        @RequestHeader(value = "X-User", required = false) String user) {
         return decisions.approve(systemCode, decisionId, Boolean.TRUE.equals(b.approve()), b.reason(), b.requestId(), user);
+    }
+
+    // ------------------------------------------------------------------ ACT-01, 07, 08: what is run again
+
+    /** The proposed list with its version, the advice on a full regression and the lists confirmed so far. */
+    @GetMapping("/retest-plan")
+    public Map<String, Object> retestProposal(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId) {
+        return retests.proposal(systemCode, snapshotId);
+    }
+
+    @GetMapping("/retest-plans")
+    public List<Map<String, Object>> retestPlans(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId, @RequestParam(required = false) String status,
+                                                 @RequestParam(defaultValue = "50") int limit) {
+        return retests.plans(systemCode, snapshotId, status, limit);
+    }
+
+    @GetMapping("/retest-plans/{planId}")
+    public Map<String, Object> retestItems(@PathVariable String systemCode, @PathVariable long planId) {
+        return retests.items(systemCode, planId);
+    }
+
+    @PostMapping("/retest-plans")
+    public Map<String, Object> confirmRetest(@PathVariable String systemCode, @RequestBody OntologyRetestService.Confirm b, @RequestHeader(value = "X-User", required = false) String user) {
+        return retests.confirm(systemCode, b, user);
+    }
+
+    @PostMapping("/retest-plans/{planId}/approval")
+    public Map<String, Object> approveRetest(@PathVariable String systemCode, @PathVariable long planId, @RequestBody Approval b, @RequestHeader(value = "X-User", required = false) String user) {
+        return retests.approve(systemCode, planId, Boolean.TRUE.equals(b.approve()), b.reason(), b.requestId(), user);
+    }
+
+    @PostMapping("/retest-plans/{planId}/runs")
+    public Map<String, Object> startRetest(@PathVariable String systemCode, @PathVariable long planId, @RequestBody OntologyRetestService.Start b,
+                                           @RequestHeader(value = "X-User", required = false) String user) {
+        return retests.start(systemCode, planId, b, user);
+    }
+
+    // ------------------------------------------------------------------ ACT-05, ACT-02
+
+    /** Affected items somebody wants to be 해당 없음; approved with PUT /runs/{runId}/impact/review/approval. */
+    @GetMapping("/impact-reviews")
+    public List<Map<String, Object>> impactReviews(@PathVariable String systemCode) {
+        return reviews.waiting(systemCode);
+    }
+
+    @GetMapping("/stale-scenarios")
+    public List<Map<String, Object>> staleScenarios(@PathVariable String systemCode) {
+        return scenarios.scenarios(systemCode);
+    }
+
+    @PostMapping("/stale-scenarios/retry")
+    public Map<String, Object> retryStale(@PathVariable String systemCode, @RequestBody Reason b, @RequestHeader(value = "X-User", required = false) String user) {
+        return scenarios.retry(systemCode, b.reason(), b.requestId(), user);
     }
 
     @GetMapping("/actions")

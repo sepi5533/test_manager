@@ -3,10 +3,9 @@
  * without a test, what the analysis could not tell, looking around the entities, and the snapshots loaded.
  */
 (() => {
-  const { $, el, button, field, select, badge } = Tg;
-  const { enc, base, table, named, link, box, loading, failed, stats, GAP, CONF, cls } = Ont;
+  const { $, el, button, field, input, select, badge } = Tg;
+  const { enc, LEVEL, base, table, named, link, box, loading, failed, stats, GAP, CONF, cls } = Ont;
   const TABS = [['impact', '변경 영향'], ['retest', '재실행 대상'], ['untested', '테스트 없는 흐름'], ['gaps', '분석 공백'], ['browse', '개체 탐색'], ['snapshots', '적재 이력']];
-  const LEVEL = { A: ['A', 'b-fail'], B: ['B', 'b-block'], C: ['C', 'b-draft'], D: ['D', 'b-none'] };
   let state = {};
   let turn = 0;
 
@@ -130,19 +129,234 @@
     empty(host, '스냅샷 #' + r.snapshotId + ' (RUN ' + r.beRunId + (r.feRunId ? '·' + r.feRunId : '') + ')' + text + ' 다른 스냅샷을 고르면 그때의 변경을 볼 수 있습니다.');
   }
 
+  // ================================================================== CQ-07 and what a person makes of it (ACT-01, 07, 08)
+
   function retest(host) {
-    const b = box('영향받은 흐름의 TC를 실행할 순서', host);
     const out = el('div');
-    b.appendChild(out);
-    load(out, query('/retest'), (r) => {
-      if (!r.testCases.length) {
-        noChange(out, r, '에는 다시 실행할 TC가 없습니다.');
+    host.appendChild(out);
+    const draw = () => load(out, query('/retest-plan'), (r) => {
+      if (r.expiredBy) box(null, out).appendChild(el('p', 'on-note', '뒤에 적재한 스냅샷 #' + r.expiredBy + '에 새 소스 변경이 있어 이 스냅샷의 재실행 목록은 만료되었습니다. 새 목록은 최신 변경으로 만드세요.'));
+      if (r.plans.length) drawPlans(box('확정한 재실행 목록', out), r, draw);
+      drawProposal(out, r, draw);
+    });
+    draw();
+  }
+
+  function drawPlans(b, r, redraw) {
+    b.dataset.testid = 'on-plans';
+    const RUN = { QUEUED: '대기', PRECHECK: '사전 점검', RUNNING: '실행 중', WAITING_USER: '사람 확인 대기', DONE: '완료', FAILED: '실패', CANCELLED: '취소' };
+    b.appendChild(table(['번호', '범위', '상태', 'TC', '요청자', '승인자', '실행', ''], r.plans.map((p) => {
+      const runs = el('div');
+      p.runs.forEach((x) => {
+        const d = el('div');
+        d.append(link('#' + x.execRunId, () => { location.href = 'result.html#project=' + enc(system()) + '&tab=runs&run=' + x.execRunId; }),
+          ' ' + (RUN[x.status] || x.status || '삭제됨') + ' · 성공 ' + x.pass + ' / 실패 ' + x.fail + ' / 차단 ' + x.block + ' / 전체 ' + x.testCases + (x.skipped ? ' (실행 불가 ' + x.skipped + ')' : ''));
+        runs.appendChild(d);
+      });
+      if (!p.runs.length) runs.textContent = '-';
+      const acts = el('div', 'on-row-acts');
+      acts.appendChild(button('TC 보기', 'btn-sec btn-sm', () => {
+        const body = el('div', 'on-panel');
+        body.appendChild(el('p', 'ex-hint', '확정 사유: ' + p.reason + ' · 확인한 분석 공백 ' + p.gaps + '건'));
+        const list = el('div');
+        body.appendChild(list);
+        Ont.planItems(list, system(), p.planId);
+        Tg.dialog('재실행 목록 #' + p.planId, body, [['닫기', false]], null, true);
+      }, 'on-plan-view'));
+      const expired = p.status === 'CONFIRMED' && p.expiredBy;
+      if (p.status === 'CONFIRMED' && !expired) acts.appendChild(button('테스트 실행', 'btn-sm', () => startRun(p, redraw), 'on-plan-run'));
+      return [p.planId, p.scope === 'FULL' ? '전체 회귀' : '영향받은 TC', badge(Ont.PLAN, expired ? 'EXPIRED' : p.status), p.included + '건' + (p.excluded ? ' (뺌 ' + p.excluded + ')' : ''), named(p.requestedBy, p.requestedAt),
+        p.approvedBy ? named(p.approvedBy, p.approvedAt) : '-', runs, acts];
+    })));
+    if (r.plans.some((p) => p.status === 'REQUESTED')) b.appendChild(el('p', 'ex-hint', '승인 대기 중인 목록은 [관계 확정] 화면의 승인 대기에서 다른 사람이 승인하면 실행할 수 있습니다.'));
+  }
+
+  function drawProposal(host, r, redraw) {
+    const b = box('영향받은 흐름의 TC를 실행할 순서', host);
+    const seen = new Set();
+    const tcs = r.testCases.filter((x) => !seen.has(x.key) && seen.add(x.key));
+    const usable = (x) => x.status && x.status !== 'RETIRED';
+    const picks = tcs.map((x) => {
+      const use = el('input');
+      use.type = 'checkbox';
+      use.checked = usable(x);
+      use.disabled = !usable(x);
+      use.setAttribute('aria-label', x.name + ' 실행');
+      const why = input('text', '', { placeholder: x.mustExplain ? '빼는 사유 (필수)' : '빼는 사유 (선택)', maxLength: 500 });
+      why.hidden = true;
+      use.addEventListener('change', () => {
+        why.hidden = use.checked;
+        count();
+      });
+      return { x, use, why };
+    });
+    const added = new Map();
+    if (!tcs.length) {
+      noChange(b, r, '에는 다시 실행할 TC가 없습니다.');
+    } else {
+      b.appendChild(el('p', 'ex-hint', '순서 기준: ' + r.orderBy + ' (' + r.ruleId + ' ' + (r.ruleVersion || '') + ')'));
+      b.appendChild(table(['실행', '순서', '등급', 'TC', '상태', '흐름', '위험도', '최근 결과', '미종료 결함', '신뢰도', '이유'], picks.map(({ x, use, why }) => {
+        const first = el('div', 'on-pick-cell');
+        first.append(use, why);
+        return [first, x.order, badge(LEVEL, x.level), named(x.name, x.scenario + ' · ' + x.key), x.status ? badge(Tg.STATUS, x.status) : '없음', x.flow, x.risk || '-', x.lastResult || '-', x.openDefects, conf(x),
+          link('보기', () => showWhy(x.flow, x.flowKey))];
+      }), { testid: 'on-retest' }));
+    }
+    if (r.expiredBy) return;
+    const more = el('details', 'on-group');
+    more.appendChild(el('summary', null, '목록에 없는 TC 추가'));
+    const chosen = el('div');
+    const drawAdded = () => {
+      chosen.textContent = '';
+      added.forEach((name, key) => {
+        const d = el('p', null, name + ' — ' + key + ' ');
+        d.appendChild(link('빼기', () => {
+          added.delete(key);
+          drawAdded();
+          count();
+        }));
+        chosen.appendChild(d);
+      });
+    };
+    more.append(chosen, Ont.picker(system(), ['TestCase'], (x) => {
+      if (tcs.some((t) => t.key === x.key)) {
+        Tg.info('이미 있는 TC', '위 목록에 있는 TC입니다.');
         return;
       }
-      out.appendChild(el('p', 'ex-hint', '순서 기준: ' + r.orderBy + ' (' + r.ruleId + ' ' + (r.ruleVersion || '') + ')'));
-      out.appendChild(table(['순서', '등급', 'TC', '흐름', '위험도', '최근 결과', '미종료 결함', '신뢰도', '이유'], r.testCases.map((x) => [x.order, badge(LEVEL, x.level), named(x.name, x.scenario + ' · ' + x.key), x.flow, x.risk || '-',
-        x.lastResult || '-', x.openDefects, conf(x), link('보기', () => why(x.flow, x.flowKey))]), { testid: 'on-retest' }));
-    });
+      added.set(x.key, x.name || x.key);
+      drawAdded();
+      count();
+    }, { testid: 'on-add-tc' }));
+    if (tcs.length) b.appendChild(more);
+
+    // ---- a full regression instead
+    const g = r.regression;
+    const full = box('전체 회귀 테스트', host);
+    full.dataset.testid = 'on-regression';
+    full.appendChild(el('p', g.recommended ? 'on-note' : 'ex-hint', g.recommended ? '아래 조건에 해당해 전체 회귀 테스트를 권고합니다. 전환할지는 사람이 정합니다.' : '전체 회귀를 권고할 조건에 해당하지 않습니다. 필요하면 사유를 적고 전환할 수 있습니다.'));
+    full.appendChild(table(['조건', '해당', '내용'], g.conditions.map((c) => [c.name, c.met ? el('span', 'badge b-block', '해당') : '아님', c.detail])));
+    full.appendChild(el('p', 'ex-hint', '전체 회귀 대상: 폐기되지 않은 TC ' + r.allTestCases + '건 · 기준 ' + g.ruleId + ' ' + (g.ruleVersion || '')));
+
+    // ---- decide
+    const d = box('목록 확정', host);
+    if (!r.decisionsEnabled) d.appendChild(el('p', 'on-note', '확정 기능이 꺼져 있습니다. 서버 설정 ONTOLOGY_DECISIONS_ENABLED=true로 켠 뒤 다시 시작해야 합니다.'));
+    const sum = el('p', null, '');
+    sum.dataset.testid = 'on-plan-sum';
+    d.appendChild(sum);
+    const left = () => picks.filter((p) => !p.use.checked && !p.use.disabled);
+    function count() {
+      const n = picks.filter((p) => p.use.checked).length + added.size;
+      sum.textContent = '실행할 TC ' + n + '건' + (added.size ? ' (추가 ' + added.size + ')' : '') + (left().length ? ' · 뺀 TC ' + left().length + '건: 다른 사람이 승인해야 실행할 수 있습니다.' : '');
+    }
+    count();
+    const ack = el('input');
+    ack.type = 'checkbox';
+    ack.dataset.testid = 'on-ack';
+    if (g.gaps) {
+      const l = el('label', 'ex-check');
+      const t = el('span', null, '영향 범위 안에 분석하지 못한 부분이 ' + g.gaps + '건 있음을 확인했습니다.');
+      t.appendChild(el('small', null, '이 목록에 없는 TC도 영향받을 수 있습니다. 내용은 [분석 공백] 탭에 있습니다.'));
+      l.append(ack, t);
+      d.appendChild(l);
+    }
+    const why = Ont.reason('확정하거나 전환하는 이유 (필수)');
+    d.appendChild(field('사유', why));
+    const acts = el('div', 'ex-actions');
+    const confirm = (scope) => {
+      if (g.gaps && !ack.checked) {
+        Tg.info('확인 필요', '분석하지 못한 부분을 확인했는지 표시하세요.');
+        return;
+      }
+      const out = scope === 'FULL' ? [] : left();
+      const miss = out.find((p) => p.x.mustExplain && !p.why.value.trim());
+      if (miss) {
+        Tg.info('빼는 사유 필요', '위험도 H이고 영향 등급이 ' + miss.x.level + '인 TC를 빼려면 사유가 필요합니다: ' + miss.x.name);
+        return;
+      }
+      Ont.send(acts, why, (reason, requestId) => Api.post(base(system()) + '/retest-plans', {
+        snapshotId: r.snapshotId, scope, version: r.version, acknowledgeGaps: ack.checked, reason, requestId,
+        exclude: out.map((p) => ({ tcId: p.x.key, reason: p.why.value.trim() || null })), add: scope === 'FULL' ? [] : [...added.keys()],
+      }), redraw);
+    };
+    if (tcs.length) acts.appendChild(button('이 목록으로 확정', null, () => confirm('SELECTED'), 'on-plan-confirm'));
+    acts.appendChild(button('전체 회귀로 전환', 'btn-sec', () => confirm('FULL'), 'on-plan-full'));
+    if (!r.decisionsEnabled) acts.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+    d.appendChild(acts);
+  }
+
+  /** Asks for the environment and starts the test run of a confirmed list; the other options are those of the test execution page. */
+  async function startRun(plan, redraw) {
+    if (!Tg.needUser()) return;
+    const saved = JSON.parse(localStorage.getItem('TM_EX_OPTS') || '{}');
+    let envs;
+    let items;
+    try {
+      [envs, items] = await Promise.all([Api.get('/api/v1/projects/' + enc(system()) + '/test-envs'), Api.get(base(system()) + '/retest-plans/' + plan.planId)]);
+    } catch (e) {
+      Tg.showError(e, '실행을 준비하지 못했습니다');
+      return;
+    }
+    const list = envs.envs.filter((x) => x.useYn !== 'N');
+    const env = select([['', list.length ? '선택' : '등록된 환경 없음'], ...list.map((e) => [String(e.envId), e.envName + ' (' + e.envKind + ') · ' + e.baseUrl])], '');
+    if (list.some((e) => String(e.envId) === String(saved.envId))) env.value = String(saved.envId);
+    env.dataset.testid = 'on-run-env';
+    const mode = select([['AUTO', '자동'], ['ASSIST', '보조 (사람이 화면 조작)'], ['MANUAL', '수동']], saved.mode || 'AUTO');
+    const kind = select([['OFFICIAL', '정식 실행 (확정 TC만)'], ['TRIAL', '시험 실행 (통계 제외)']], 'OFFICIAL');
+    kind.dataset.testid = 'on-run-kind';
+    const body = el('div', 'on-panel');
+    const f = el('div', 'ex-form');
+    f.append(field('테스트 환경', env), field('실행 방법', mode), field('실행 구분', kind));
+    const note = el('p', 'ex-hint', '');
+    note.dataset.testid = 'on-run-note';
+    const run = items.items.filter((x) => x.included);
+    const showKind = () => {
+      const draft = run.filter((x) => x.status !== 'READY').length;
+      const none = kind.value === 'OFFICIAL' && draft;
+      note.className = none ? 'on-note' : 'ex-hint';
+      note.textContent = 'TC ' + run.length + '건을 확정한 순서대로 실행합니다.' + (none ? ' 이 중 확정되지 않은 ' + draft + '건은 정식 실행에서 빠집니다. 먼저 TC를 확정하거나 시험 실행을 고르세요.' : '');
+    };
+    kind.addEventListener('change', showKind);
+    showKind();
+    const check = (label, small, on, testid) => {
+      const l = el('label', 'ex-check');
+      const c = el('input');
+      c.type = 'checkbox';
+      c.checked = on;
+      c.dataset.testid = testid;
+      const t = el('span', null, label);
+      t.appendChild(el('small', null, small));
+      l.append(c, t);
+      return [l, c];
+    };
+    const [fitRow, fit] = check('조회 조건을 실제 데이터에 맞춤', '조회되지 않는 검색 조건을 데이터가 있는 값으로 바꿉니다.', saved.dataFit ?? true, 'on-run-fit');
+    const [genRow, gen] = check('데이터가 없으면 테스트 데이터 생성', '대상 DB에 행을 넣습니다. 넣은 행과 삭제 SQL은 실행 결과에 남습니다.', saved.dataGen ?? true, 'on-run-gen');
+    const [sureRow, sure] = check('대상 환경과 바뀔 데이터를 확인했습니다.', '등록·수정·삭제 TC는 대상 시스템의 실제 데이터를 바꾸며 자동으로 되돌리지 않습니다.', false, 'on-run-sure');
+    const why = Ont.reason('실행하는 이유 (필수)');
+    const acts = el('div', 'ex-actions');
+    let started = null;
+    acts.appendChild(button('실행 시작', null, async () => {
+      if (mode.value !== 'MANUAL' && !env.value) {
+        Tg.info('테스트 환경 필요', '자동·보조 실행에는 테스트 환경이 필요합니다.');
+        return;
+      }
+      if (!sure.checked) {
+        Tg.info('확인 필요', '대상 환경과 바뀔 데이터를 확인했는지 표시하세요.');
+        return;
+      }
+      const r = await Ont.send(acts, why, (reason, requestId) => Api.post(base(system()) + '/retest-plans/' + plan.planId + '/runs', {
+        envId: env.value ? Number(env.value) : null, mode: mode.value, kind: kind.value, dataConfirmed: true, reason, requestId,
+        options: { ai: saved.ai || 'AUTO', aiRequest: saved.aiRequest ?? true, aiAnalyze: saved.aiAnalyze ?? true, aiAutoConfirm: saved.aiAutoConfirm ?? false, baseline: saved.baseline || 'AUTO',
+          dataFit: fit.checked, dataGen: fit.checked && gen.checked },
+      }));
+      if (!r) return;
+      started = r;
+      if (r.skipped && r.skipped.length) await Tg.info('실행에서 빠진 TC', el('div', null, r.skipped.map((s) => s.tcId + ': ' + s.reason).join('\n')));
+      const d = acts.closest('dialog');
+      if (d) d.close();
+    }, 'on-run-start'));
+    body.append(f, note, fitRow, genRow, sureRow, field('사유', why), acts);
+    await Tg.dialog('재실행 목록 #' + plan.planId + ' 테스트 실행', body, [['닫기', false]], null, true);
+    if (started) redraw();
   }
 
   function untested(host) {
@@ -159,12 +373,12 @@
         empty(out, '영향받은 흐름에 모두 TC가 있습니다.');
         return;
       }
-      out.appendChild(table(['등급', '흐름', '호출하는 화면', '신뢰도', '이유'], r.untested.map((x) => [badge(LEVEL, x.level), named(x.flow, x.key), x.screens.join(', ') || '-', conf(x), link('보기', () => why(x.flow, x.key))]),
+      out.appendChild(table(['등급', '흐름', '호출하는 화면', '신뢰도', '이유'], r.untested.map((x) => [badge(LEVEL, x.level), named(x.flow, x.key), x.screens.join(', ') || '-', conf(x), link('보기', () => showWhy(x.flow, x.key))]),
         { testid: 'on-untested' }));
     });
   }
 
-  async function why(name, key) {
+  async function showWhy(name, key) {
     const body = el('div', 'on-panel');
     loading(body);
     query('/why', { type: 'ENTRY', key }).then((r) => {

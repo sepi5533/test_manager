@@ -5,5 +5,5 @@ package com.testmanager.analyzer.userflow;
  * commit to mark scenarios of the same flow key STALE (step4 12.4); the listener never affects the
  * confirm itself.
  */
-public record FlowConfirmedEvent(String projectCode, String flowKeyHash, long uflowId, int versionNo) {
+public record FlowConfirmedEvent(String projectCode, String flowKeyHash, long uflowId, int versionNo, String confirmedBy) {
 }

@@ -226,38 +226,6 @@ public class ImpactService {
         return out;
     }
 
-    /** Review status of verification items (kind ITEM) or link risks (kind RISK): CHECKED, NA or null (open again). */
-    public Map<String, Object> review(long runId, String kind, List<Long> ids, String status, String note, String user) {
-        String table = switch (String.valueOf(kind)) {
-            case "ITEM" -> "TB_IMPACT_ITEM";
-            case "RISK" -> "TB_IMPACT_RISK";
-            default -> throw new AnalyzerException(ErrorCode.API_001, "kind는 ITEM 또는 RISK");
-        };
-        String id = "TB_IMPACT_ITEM".equals(table) ? "IMPACT_ID" : "RISK_ID";
-        if (status != null && !List.of("CHECKED", "NA").contains(status)) {
-            throw new AnalyzerException(ErrorCode.API_001, "검토 상태는 CHECKED, NA 또는 비움");
-        }
-        if (ids == null || ids.isEmpty()) {
-            throw new AnalyzerException(ErrorCode.API_001, "검토할 대상이 없음");
-        }
-        int[] n = {0};
-        tx.executeWithoutResult(s -> {
-            for (int i = 0; i < ids.size(); i += 1000) {
-                MapSqlParameterSource p = new MapSqlParameterSource("r", runId).addValue("ids", ids.subList(i, Math.min(ids.size(), i + 1000)))
-                        .addValue("s", status, Types.VARCHAR).addValue("u", status == null ? null : Texts.cut(user, 100), Types.VARCHAR)
-                        .addValue("n", note == null ? null : Texts.cut(note, 1000), Types.VARCHAR).addValue("keep", note == null ? "Y" : "N");
-                n[0] += jdbc.update("UPDATE " + table + " SET REVIEW_STATUS = :s, REVIEWED_BY = :u,"
-                        + " REVIEWED_AT = CASE WHEN :s IS NULL THEN NULL ELSE SYSTIMESTAMP END,"
-                        + " REVIEW_NOTE = CASE WHEN :keep = 'Y' THEN REVIEW_NOTE ELSE :n END"
-                        + " WHERE RUN_ID = :r AND " + id + " IN (:ids)", p);
-            }
-        });
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("updated", n[0]);
-        out.put("review", summary(runId).get("review"));
-        return out;
-    }
-
     /** One change of the RUN (TB_CHG_ITEM row), for the links of the verification list. */
     public Map<String, Object> change(long runId, long chgId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
@@ -542,9 +510,9 @@ public class ImpactService {
             // the review of an object found again keeps (same domain, type and key)
             Map<String, Object[]> reviewed = new HashMap<>();
             jdbc.query("""
-                    SELECT DOMAIN || '|' || OBJ_TYPE || '|' || OBJ_KEY, REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT FROM TB_IMPACT_ITEM
+                    SELECT DOMAIN || '|' || OBJ_TYPE || '|' || OBJ_KEY, REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT, REVIEW_APPROVED_BY, REVIEW_APPROVED_AT FROM TB_IMPACT_ITEM
                      WHERE RUN_ID = :r AND (REVIEW_STATUS IS NOT NULL OR REVIEW_NOTE IS NOT NULL)""", p, rs -> {
-                reviewed.put(rs.getString(1), new Object[] {rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5)});
+                reviewed.put(rs.getString(1), new Object[] {rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5), rs.getString(6), rs.getTimestamp(7)});
             });
             jdbc.update("DELETE FROM TB_IMPACT_ITEM WHERE RUN_ID = :r", p);
             jdbc.update("UPDATE TB_CHG_RUN SET IMPACT_STATUS = :s, IMPACT_MESSAGE = :m, IMPACT_SUMMARY_JSON = :j WHERE RUN_ID = :r",
@@ -555,10 +523,10 @@ public class ImpactService {
             for (Item i : items) {
                 long id = ids.getAsLong();
                 causes.getOrDefault(i.domain() + "|" + ImpactPropagator.ref(i), Set.of(i.causeChgId())).forEach(c -> links.add(new Object[] {id, c}));
-                Object[] rv = reviewed.getOrDefault(i.domain() + "|" + i.objType() + "|" + Texts.cut(i.key(), 2000), new Object[4]);
+                Object[] rv = reviewed.getOrDefault(i.domain() + "|" + i.objType() + "|" + Texts.cut(i.key(), 2000), new Object[6]);
                 batch.add(new MapSqlParameterSource("id", id).addValue("r", runId).addValue("b", base, Types.NUMERIC)
                         .addValue("rs", rv[0], Types.VARCHAR).addValue("rn", rv[1], Types.VARCHAR).addValue("rb", rv[2], Types.VARCHAR)
-                        .addValue("ra", rv[3], Types.TIMESTAMP)
+                        .addValue("ra", rv[3], Types.TIMESTAMP).addValue("pb", rv[4], Types.VARCHAR).addValue("pa", rv[5], Types.TIMESTAMP)
                         .addValue("d", i.domain()).addValue("t", i.objType()).addValue("l", i.level()).addValue("c", i.conf())
                         .addValue("n", Texts.cut(i.name(), 500), Types.VARCHAR).addValue("k", Texts.cut(i.key(), 2000))
                         .addValue("oid", i.objId(), Types.NUMERIC).addValue("dist", i.distance()).addValue("rule", i.rule())
@@ -585,9 +553,9 @@ public class ImpactService {
                     INSERT INTO TB_IMPACT_ITEM (IMPACT_ID, RUN_ID, BASE_RUN_ID, DOMAIN, OBJ_TYPE, IMPACT_LEVEL, CONFIDENCE, OBJ_NAME, OBJ_KEY,
                                                 OBJ_ID, DISTANCE, RULE_CODE, REASON, PATH_TEXT, CAUSE_CHG_ID, CAUSE_NAME, CAUSE_COUNT,
                                                 FILE_PATH, LINE_NO, DETAIL_JSON, REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT,
-                                                RULE_ID, RULE_VERSION)
+                                                REVIEW_APPROVED_BY, REVIEW_APPROVED_AT, RULE_ID, RULE_VERSION)
                     VALUES (:id, :r, :b, :d, :t, :l, :c, :n, :k, :oid, :dist, :rule, :why, :path, :cid, :cn, :cc, :f, :ln, :j,
-                            :rs, :rn, :rb, :ra, :rid, :rv)""",
+                            :rs, :rn, :rb, :ra, :pb, :pa, :rid, :rv)""",
                     batch.toArray(MapSqlParameterSource[]::new));
             batch.clear();
         }

@@ -36,7 +36,17 @@ const Ont = (() => {
     REQUESTED: ['승인 대기', 'b-wait'], EFFECTIVE: ['적용 중', 'b-confirmed'], SUPERSEDED: ['다른 결정으로 바뀜', 'b-none'], DENIED: ['반려', 'b-stale'],
     WITHDRAWN: ['철회', 'b-none'], EXPIRED: ['만료', 'b-none'],
   };
-  const ACTION = { CONFIRM: '확정', REJECT: '기각', CANCEL: '결정 취소', APPROVE: '승인', DENY: '반려·철회', PROPOSE: '후보 등록' };
+  const ACTION = {
+    CONFIRM: '확정', REJECT: '기각', CANCEL: '결정 취소', APPROVE: '승인', DENY: '반려·철회', PROPOSE: '후보 등록',
+    CONFIRM_LIST: '재실행 목록 확정', APPROVE_LIST: '재실행 목록 승인', DENY_LIST: '재실행 목록 반려·철회', FULL_REGRESSION: '전체 회귀로 전환', START_RUN: '테스트 실행',
+    CHECK: '영향 확인 완료', REQUEST_NA: '해당 없음 요청', APPROVE_NA: '해당 없음 승인', DENY_NA: '해당 없음 반려·철회', REOPEN: '미검토로 되돌림',
+    MARK_STALE: '시나리오 재검토 표시', RETRY_STALE: '재검토 표시 다시 하기',
+  };
+  /** State of a list of test cases to run again. */
+  const PLAN = {
+    REQUESTED: ['승인 대기', 'b-wait'], CONFIRMED: ['확정', 'b-confirmed'], SUPERSEDED: ['다시 확정됨', 'b-none'], DENIED: ['반려', 'b-stale'], WITHDRAWN: ['철회', 'b-none'], EXPIRED: ['만료', 'b-none'],
+  };
+  const LEVEL = { A: ['A', 'b-fail'], B: ['B', 'b-block'], C: ['C', 'b-draft'], D: ['D', 'b-none'] };
   const CONF = { HIGH: ['높음', 'b-pass'], MEDIUM: ['보통', 'b-draft'], LOW: ['낮음', 'b-block'] };
   const SOURCE = { AST: '소스 분석', MYBATIS: 'MyBatis 매핑', SQL_PARSER: 'SQL 분석', DB_META: 'DB 딕셔너리', TEST_ASSET: '테스트 자산', RULE_INFERENCE: '규칙 추론', HUMAN: '사람' };
   const GAP = {
@@ -242,19 +252,25 @@ const Ont = (() => {
     host.appendChild(acts);
   }
 
-  /** A rejection waiting for a second person: approve or deny; its requester can only withdraw it. */
+  /** A rejection waiting for a second person. */
   function waiting(host, system, w, enabled, onChanged) {
-    const own = Api.user().trim().toLowerCase() === String(w.requestedBy).trim().toLowerCase();
-    host.appendChild(el('p', 'on-note', w.requestedBy + '의 ' + (ACTION[w.action] || w.action) + ' 요청이 승인을 기다립니다. 사유: ' + w.reason));
+    approval(host, { requestedBy: w.requestedBy, what: ACTION[w.action] || w.action, reason: w.reason, enabled },
+      (approve, reason, requestId) => Api.post(base(system) + '/decisions/' + w.decisionId + '/approval', { approve, reason, requestId }), onChanged);
+  }
+
+  /** A request waiting for a second person: approve or deny; its requester can only withdraw it. call(approve, reason, requestId) sends the answer. */
+  function approval(host, { requestedBy, what, reason: asked, enabled }, call, onChanged) {
+    const own = Api.user().trim().toLowerCase() === String(requestedBy).trim().toLowerCase();
+    host.appendChild(el('p', 'on-note', requestedBy + '의 ' + what + ' 요청이 승인을 기다립니다. 사유: ' + asked));
     const why = reason(own ? '철회하는 이유 (필수)' : '승인하거나 반려하는 이유 (필수)');
     host.appendChild(field('사유', why));
     const acts = el('div', 'ex-actions');
     const add = (label, approve, sec) => acts.appendChild(button(label, sec ? 'btn-sec' : null,
-      (e) => send(e.currentTarget.parentNode, why, (text, id) => Api.post(base(system) + '/decisions/' + w.decisionId + '/approval', { approve, reason: text, requestId: id }), onChanged),
+      (e) => send(e.currentTarget.parentNode, why, (text, id) => call(approve, text, id), onChanged),
       approve ? 'on-approve' : 'on-deny'));
     if (!own) add('승인', true);
     add(own ? '요청 철회' : '반려', false, true);
-    if (own) host.appendChild(el('p', 'ex-hint', '자기가 요청한 기각은 스스로 승인할 수 없습니다.'));
+    if (own) host.appendChild(el('p', 'ex-hint', '자기가 요청한 것은 스스로 승인할 수 없습니다.'));
     if (!enabled) acts.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     host.appendChild(acts);
   }
@@ -297,6 +313,23 @@ const Ont = (() => {
     return Tg.dialog('관계', body, [['닫기', false]], null, true);
   }
 
+  // ------------------------------------------------------------------ a confirmed list of test cases
+
+  /** The test cases of a list in their order; those left out show why. */
+  async function planItems(host, system, planId, { onlyExcluded } = {}) {
+    loading(host);
+    try {
+      const r = await Api.get(base(system) + '/retest-plans/' + planId);
+      const rows = onlyExcluded ? r.items.filter((x) => !x.included) : r.items;
+      const KIND = { IMPACT: '영향받음', ADDED: '사람이 추가', FULL: '전체 회귀' };
+      host.textContent = '';
+      host.appendChild(table(['순서', '등급', '위험도', 'TC', '구분', '실행'], rows.map((x) => [x.order, x.level ? badge(LEVEL, x.level) : '-', x.risk || '-', named(x.name, x.tcId), KIND[x.source] || x.source,
+        x.included ? '실행' : named('뺌', x.excludeReason || '사유 없음')]), { testid: 'on-plan-items' }));
+    } catch (e) {
+      failed(host, e);
+    }
+  }
+
   // ------------------------------------------------------------------ page parts
 
   function tabs(host, items, current, onChange) {
@@ -326,7 +359,7 @@ const Ont = (() => {
   }
 
   return {
-    CLS, STATUS, DECISION, ACTION, CONF, SOURCE, GAP, cls, rel, relFrom, base, natural, place, box, table, named, link, loading, failed, picker, relation, openRelation, waiting, send, reason,
+    CLS, STATUS, DECISION, ACTION, PLAN, LEVEL, CONF, SOURCE, GAP, cls, rel, relFrom, base, natural, place, box, table, named, link, loading, failed, picker, relation, openRelation, waiting, approval, planItems, send, reason,
     tabs, stats, enc,
   };
 })();
