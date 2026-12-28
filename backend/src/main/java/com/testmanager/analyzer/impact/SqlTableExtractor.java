@@ -31,6 +31,9 @@ public final class SqlTableExtractor {
     /** FROM inside a function, and a function where a table can stand: EXTRACT(YEAR FROM X), JSON_TABLE(…). */
     private static final Pattern NOT_FROM = Pattern.compile(
             "\\b(?:YEAR|MONTH|DAY|HOUR|MINUTE|SECOND|BOTH|LEADING|TRAILING)\\s+FROM\\b|\\b(?:FROM|JOIN|USING)\\s+[A-Za-z_][\\w$#.]*\\s*\\(", Pattern.CASE_INSENSITIVE);
+    /** Tables of the branches of a <choose>, one after the other: UPDATE TB_A TB_B SET. Same prefix as the first one. */
+    private static final Pattern BRANCHES = Pattern.compile(
+            "\\b(?:FROM|JOIN|INTO|UPDATE|USING)\\s+((?:[A-Za-z_][\\w$#]*\\.)?([A-Za-z]+_)[\\w$#]+)((?:\\s+\\2[\\w$#]+)+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern CTE = Pattern.compile("(?:\\bWITH|,)\\s*([A-Za-z_][\\w$#]*)\\s+AS\\s*\\(", Pattern.CASE_INSENSITIVE);
     private static final Set<String> NOT_TABLES = Set.of("DUAL", "SELECT", "WHERE", "SET", "VALUES", "TABLE", "LATERAL", "UNNEST", "OF", "SYSDATE",
             "SYSTIMESTAMP");
@@ -73,6 +76,17 @@ public final class SqlTableExtractor {
                 targets.add(norm(m.group(1)));
             }
             all.addAll(targets);
+        }
+        Matcher bm = BRANCHES.matcher(s);
+        while (bm.find()) {
+            for (String t : bm.group(3).strip().split("\\s+")) {
+                if (!s.toUpperCase(Locale.ROOT).contains(norm(t) + ".")) { // TB_ORDER TB_O … TB_O.ID is an alias
+                    all.add(norm(t));
+                    if (targets.contains(norm(bm.group(1)))) {
+                        targets.add(norm(t));
+                    }
+                }
+            }
         }
         Map<String, Use> out = new LinkedHashMap<>();
         for (String t : all) {

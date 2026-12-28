@@ -34,6 +34,14 @@ class SqlTableExtractorTest {
     }
 
     @Test
+    void tablesOfChooseBranchesAreAllUsed() {
+        assertThat(of("UPDATE TB_BEFORE TB_AFTER SET X = ? WHERE ID = ?", "UPDATE")).containsExactlyInAnyOrder("TB_BEFORE:WRITE", "TB_AFTER:WRITE");
+        assertThat(of("INSERT INTO TB_A TB_B TB_C (ID) SELECT ID FROM TB_S TB_U", "INSERT")).containsExactlyInAnyOrder("TB_A:WRITE", "TB_B:WRITE",
+                "TB_C:WRITE", "TB_S:READ", "TB_U:READ");
+        assertThat(of("SELECT TB_O.ID FROM TB_ORDER TB_O WHERE TB_O.ID = ?", "SELECT")).containsExactly("TB_ORDER:READ");
+    }
+
+    @Test
     void ctesDynamicNamesAndUnparsableSql() {
         assertThat(of("WITH recent AS (SELECT * FROM TB_ORDER WHERE DT > ?) SELECT * FROM recent r JOIN TB_CUST c ON c.ID = r.CID", "SELECT"))
                 .containsExactlyInAnyOrder("TB_ORDER:READ", "TB_CUST:READ");

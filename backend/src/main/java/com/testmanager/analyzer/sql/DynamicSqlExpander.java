@@ -100,14 +100,34 @@ public class DynamicSqlExpander {
         boolean dynamic;
     }
 
+    /**
+     * MyBatis joins the parts of a statement with a space. Here it is added only where two names would become one
+     * (DESC</when><otherwise>ASC, TB_A</when><when>TB_B), so other statements keep their text and hash. Text next to text is one
+     * text the parser delivered in pieces.
+     */
     private void renderChildren(XNode n, StringBuilder sb, String ns, Ctx ctx) {
+        boolean afterNode = false;
         for (Object c : n.children) {
+            StringBuilder part = new StringBuilder();
             if (c instanceof String s) {
-                sb.append(s);
+                part.append(s);
             } else {
-                render((XNode) c, sb, ns, ctx);
+                render((XNode) c, part, ns, ctx);
             }
+            if (part.isEmpty()) {
+                continue;
+            }
+            boolean node = c instanceof XNode;
+            if ((node || afterNode) && !sb.isEmpty() && nameChar(sb.charAt(sb.length() - 1), '}') && nameChar(part.charAt(0), '#')) {
+                sb.append(' ');
+            }
+            sb.append(part);
+            afterNode = node;
         }
+    }
+
+    private static boolean nameChar(char c, char bind) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$' || c == bind;
     }
 
     private void render(XNode n, StringBuilder sb, String ns, Ctx ctx) {

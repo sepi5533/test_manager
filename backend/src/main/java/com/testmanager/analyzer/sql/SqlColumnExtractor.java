@@ -440,13 +440,27 @@ public final class SqlColumnExtractor {
         if (name.contains("${")) {
             return new Source(UNKNOWN_TABLE, alias, null);
         }
-        if (alias != null && dict.containsKey(alias)) {
+        if (alias != null && (dict.containsKey(alias) || branch(bare(name), alias))) {
             return new Source(UNKNOWN_TABLE, alias, null); // the tables of the branches of a <choose>: UPDATE TB_A TB_B SET
         }
         if ("DUAL".equals(bare(name))) {
             return new Source(null, alias, Set.of("DUMMY"));
         }
         return new Source(name, alias, dict.get(bare(name)));
+    }
+
+    /** The alias looks like a table (same prefix, TB_) and qualifies no column. */
+    private boolean branch(String table, String alias) {
+        int p = table.indexOf('_');
+        if (p < 1 || !alias.startsWith(table.substring(0, p + 1))) {
+            return false;
+        }
+        for (int i = 0; i + 1 < t.size(); i++) {
+            if (alias.equals(t.get(i)) && ".".equals(t.get(i + 1))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Tables and views of a FROM clause; join conditions are returned to be read when every source is known. */

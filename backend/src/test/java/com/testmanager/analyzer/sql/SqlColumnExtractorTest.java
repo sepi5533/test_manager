@@ -118,6 +118,8 @@ class SqlColumnExtractorTest {
                 .containsExactly("?.USE_AT W SET LITERAL AMBIGUOUS");
         // a <choose> of tables: which one is written is not known
         assertThat(of("UPDATE TB_ORDER TB_USER SET USER_ID = #{u}", DICT)).containsExactly("?.USER_ID W SET BIND AMBIGUOUS");
+        assertThat(of("UPDATE TB_X1 TB_X2 SET USER_ID = #{u}", Map.of())).containsExactly("?.USER_ID W SET BIND AMBIGUOUS");
+        assertThat(of("SELECT TB_O.AMT FROM TB_ORDER TB_O", DICT)).containsExactly("TB_ORDER.AMT R SELECT QUALIFIED");
         SqlColumnExtractor.Result r = SqlColumnExtractor.of("SELECT D.OLD_NM FROM TB_DEPT D", DICT);
         assertThat(r.notInDictionary()).containsExactly("TB_DEPT.OLD_NM");
         assertThat(SqlColumnExtractor.of(null, DICT).uses()).isEmpty();

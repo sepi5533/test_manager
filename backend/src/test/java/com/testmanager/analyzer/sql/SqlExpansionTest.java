@@ -41,6 +41,17 @@ class SqlExpansionTest {
     }
 
     @Test
+    void branchesDoNotGrowTogether() throws Exception {
+        String xml = """
+                <mapper namespace="a.B">
+                  <sql id="src">SELECT A FROM <choose><when test="b">TB_A</when><otherwise>TB_B</otherwise></choose></sql>
+                  <select id="s"><include refid="src"/> WHERE (<if test="c">C = #{c}</if>) AND X=#{x}<if test="d">AND D &lt; 1</if><if test="o">ORDER BY A <choose><when test="p">DESC</when><otherwise>ASC</otherwise></choose>, B</if></select>
+                </mapper>""";
+        assertThat(expand(xml, "s").sql())
+                .isEqualTo("SELECT A FROM TB_A TB_B WHERE (C = #{c}) AND X=#{x} AND D < 1 ORDER BY A DESC ASC, B");
+    }
+
+    @Test
     void includeCycleAndMissingAreReported() throws Exception {
         String xml = """
                 <mapper namespace="a.B">
