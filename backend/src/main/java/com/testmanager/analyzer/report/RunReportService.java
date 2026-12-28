@@ -120,7 +120,7 @@ public class RunReportService {
         if (issues instanceof Map<?, ?> im) {
             im.forEach((k, v) -> row(md, k, v));
         }
-        md.append("\n저장된 이슈 표본 (코드당 최대 ").append(maxPerCode).append("건 저장):\n\n");
+        md.append("\n저장된 이슈 표본 (코드당 최대 ").append(maxPerCode).append("건 저장, SQL_STANDARD는 전체 저장):\n\n");
         md.append("| 단계 | 심각도 | 코드 | 저장 건수 | 예시 메시지 |\n|---|---|---|---:|---|\n");
         for (Map<String, Object> i : (List<Map<String, Object>>) r.get("issueSummary")) {
             md.append("| ").append(i.get("STAGE")).append(" | ").append(i.get("SEVERITY")).append(" | ")
@@ -173,6 +173,7 @@ public class RunReportService {
         row(md, "SQL 문장 (출처별)", s.get("sqlStatements") + " " + nv(s.get("sqlBySource")));
         row(md, "SQL 유형", s.get("sqlByType"));
         row(md, "동적 SQL / ${} 사용", s.get("dynamicSql") + " / " + s.get("dollarBindSql"));
+        row(md, "DA 표준 위반 SQL (SELECT *)", s.get("sqlStandardErrors") == null ? "-" : s.get("sqlStandardErrors"));
         row(md, "include 오류", s.get("includeErrors"));
         row(md, "매퍼 메서드 연결 (연결 / 전체, %)", s.get("mapperMethodsLinked") + " / " + s.get("mapperMethods")
                 + " (" + s.get("mapperLinkRate") + ")");

@@ -14,6 +14,7 @@ public enum ErrorCode {
     SQL_002("SQL-002", "SQL 파싱 실패"),
     SQL_003("SQL-003", "include 누락/순환"),
     SQL_004("SQL-004", "중복 SQL_KEY"),
+    STD_SQL_001("STD-SQL-001", "DA 표준 위반: SELECT * 사용"),
     DB_001("DB-001", "Oracle 연결/제약 위반"),
     DB_002("DB-002", "저장 공간 부족"),
     API_001("API-001", "요청 검증 실패"),

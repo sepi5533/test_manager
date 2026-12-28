@@ -49,6 +49,7 @@ import com.testmanager.analyzer.source.SourceRequest;
 import com.testmanager.analyzer.source.SourceScanner;
 import com.testmanager.analyzer.source.SvnSourceAcquirer;
 import com.testmanager.analyzer.sql.SqlAnalyzer;
+import com.testmanager.analyzer.sql.SqlStandardChecker;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -328,6 +329,10 @@ public class RunPipeline {
             }
         });
         saveIssues(ctx, issues);
+        // every violation is kept: the list is the work list for the fixes, so no limit per code
+        IssueCollector standard = new IssueCollector(SqlStandardChecker.STAGE, Integer.MAX_VALUE);
+        ctx.getStats().put("sqlStandardErrors", SqlStandardChecker.check(sql.statements(), standard));
+        saveIssues(ctx, standard);
     }
 
     private void buildFlows(RunContext ctx) {
