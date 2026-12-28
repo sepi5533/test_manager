@@ -32,6 +32,14 @@ public interface AnalysisFactMapper {
 
     void deleteMemberRefs(@Param("runId") long runId);
 
+    void insertTypeRel(@Param("runId") long runId, @Param("f") com.testmanager.analyzer.model.InheritanceFacts.TypeRel f);
+
+    void deleteTypeRels(@Param("runId") long runId);
+
+    void insertMethodOverride(@Param("runId") long runId, @Param("f") com.testmanager.analyzer.model.InheritanceFacts.Override f);
+
+    void deleteMethodOverrides(@Param("runId") long runId);
+
     void insertSql(@Param("runId") long runId, @Param("f") SqlStmtFact f);
 
     void insertSqlMap(@Param("runId") long runId, @Param("f") MethodSqlLink f);

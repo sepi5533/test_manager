@@ -270,6 +270,7 @@ public class ImpactService {
         Map<String, Long> idByKey = new HashMap<>();
         methods.values().forEach(m -> idByKey.put(m.key(), m.id()));
 
+        Map<Long, List<Long>> overrides = overrides(runId);
         List<Call> calls = new ArrayList<>();
         jdbc.query("""
                 SELECT CALLER_METHOD_ID, CALLEE_METHOD_ID, RESOLVE_STATUS, JSON_SERIALIZE(CANDIDATES_JSON RETURNING CLOB)
@@ -282,15 +283,18 @@ public class ImpactService {
                 calls.add(new Call(caller, callee, "RESOLVED".equals(status) ? "HIGH" : "MEDIUM"));
                 return;
             }
+            if (hasCallee && overrides != null) {
+                calls.add(new Call(caller, callee, "MEDIUM")); // an interface method with several implementations: they are reached by R3
+            }
             java.sql.Clob c = rs.getClob(4);
             String j = c == null ? null : c.getSubString(1, (int) c.length());
             for (Object k : j == null ? List.of() : JsonUtil.toList(j)) {
                 Long id = idByKey.get(String.valueOf(k));
-                if (id != null) {
+                if (id != null && (overrides == null || !hasCallee || !overrides.getOrDefault(id, List.of()).contains(callee))) {
                     calls.add(new Call(caller, id, "LOW"));
                 }
             }
-            if (hasCallee && (j == null || j.isBlank())) {
+            if (hasCallee && overrides == null && (j == null || j.isBlank())) {
                 calls.add(new Call(caller, callee, "LOW"));
             }
         });
@@ -387,7 +391,20 @@ public class ImpactService {
             }
         }
         return new Graph(methods, calls, sqls, methodsOfSql, tablesOfSql, flows, flowsOfMethod, flowsOfSql,
-                new ArrayList<>(scen.values()), ufs, baseCallers, baseSqlMethods, members(runId, cs));
+                new ArrayList<>(scen.values()), ufs, baseCallers, baseSqlMethods, members(runId, cs), overrides);
+    }
+
+    /** Method → supertype methods it overrides; null for a RUN analyzed before inheritance was stored. */
+    private Map<Long, List<Long>> overrides(long runId) {
+        MapSqlParameterSource p = new MapSqlParameterSource("r", runId);
+        if (jdbc.queryForList("SELECT 1 FROM TB_TYPE_REL WHERE RUN_ID = :r FETCH FIRST 1 ROW ONLY", p, Integer.class).isEmpty()) {
+            return null;
+        }
+        Map<Long, List<Long>> out = new HashMap<>();
+        jdbc.query("SELECT METHOD_ID, SUPER_METHOD_ID FROM TB_METHOD_OVERRIDE WHERE RUN_ID = :r", p, rs -> {
+            out.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(rs.getLong(2));
+        });
+        return out;
     }
 
     /**

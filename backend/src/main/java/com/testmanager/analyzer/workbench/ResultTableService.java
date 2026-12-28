@@ -62,6 +62,8 @@ public class ResultTableService {
             new TableInfo("TB_METHOD_PARAM", "BACKEND", "메서드 파라미터"),
             new TableInfo("TB_METHOD_CALL", "BACKEND", "메서드 호출"),
             new TableInfo("TB_TYPE_FIELD", "BACKEND", "타입 필드"),
+            new TableInfo("TB_TYPE_REL", "BACKEND", "타입 상속"),
+            new TableInfo("TB_METHOD_OVERRIDE", "BACKEND", "메서드 재정의"),
             new TableInfo("TB_SQL_STMT", "BACKEND", "SQL 문장"),
             new TableInfo("TB_METHOD_SQL_MAP", "BACKEND", "메서드-SQL 연결"),
             new TableInfo("TB_ANALYSIS_FLOW", "BACKEND", "흐름(진입점)"),
@@ -1243,7 +1245,7 @@ public class ResultTableService {
                 + " AND f.ENTRY_METHOD_ID IN (SELECT u.METHOD_ID FROM TB_FUNC_UNIT_METHOD u WHERE u.RUN_ID = x.RUN_ID AND u.UNIT_ID = ? AND u.ROLE = 'ENTRY'))";
         return switch (table) {
             case "TB_FUNC_UNIT", "TB_FUNC_UNIT_METHOD" -> " AND x.UNIT_ID = ?";
-            case "TB_SRC_METHOD", "TB_METHOD_PARAM", "TB_METHOD_SQL_MAP" -> unitMethods("x.METHOD_ID", false);
+            case "TB_SRC_METHOD", "TB_METHOD_PARAM", "TB_METHOD_SQL_MAP", "TB_METHOD_OVERRIDE" -> unitMethods("x.METHOD_ID", false);
             case "TB_METHOD_CALL" -> unitMethods("x.CALLER_METHOD_ID", false);
             case "TB_SQL_STMT" -> " AND x.SQL_STMT_ID IN (SELECT s.SQL_STMT_ID FROM TB_METHOD_SQL_MAP s WHERE s.RUN_ID = x.RUN_ID"
                     + " AND s.METHOD_ID IN (SELECT u.METHOD_ID FROM TB_FUNC_UNIT_METHOD u WHERE u.RUN_ID = x.RUN_ID AND u.UNIT_ID = ?))";

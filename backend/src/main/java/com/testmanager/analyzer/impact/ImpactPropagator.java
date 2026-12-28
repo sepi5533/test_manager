@@ -16,8 +16,8 @@ import java.util.Set;
  * graph (methods, calls, SQL, tables, flows, scenarios) and the changes, and stores the items.
  *
  * <p>Rules: CHG the changed object itself (A); R1 callers, backwards over the calls (1 step B, more C); R2 the base RUN's
- * callers of a removed or re-signed method (A); R3 the abstract method a changed implementation implements (same
- * signature; one implementation MEDIUM, several LOW); R4 the methods using a changed SQL (A); R5 SQL reading a table a
+ * callers of a removed or re-signed method (A); R3 the supertype methods a changed method
+ * overrides (MEDIUM; a RUN without inheritance facts: abstract methods of the same signature, one implementation MEDIUM, several LOW); R4 the methods using a changed SQL (A); R5 SQL reading a table a
  * changed SQL writes (C); R7 entry points reached (B, C from class level changes); R8 flows with a changed method or SQL
  * as a step (B); R12 scenarios, test cases and confirmed user flows of those flows; CLS methods of a class changed outside
  * its method bodies (B, only when the base RUN has no member keys); MBR the methods using a changed member: constructor
@@ -59,18 +59,20 @@ public final class ImpactPropagator {
         public static final Members EMPTY = new Members(Map.of(), Map.of());
     }
 
-    /** The RUN's graph. baseCallers: removed / re-signed method key → caller method keys in the base RUN. */
+    /** The RUN's graph. baseCallers: removed / re-signed method key → caller method keys in the base RUN.
+     *  overrides: method → the supertype methods it overrides; null when the RUN was analyzed without them. */
     public record Graph(Map<Long, Method> methods, List<Call> calls, Map<Long, Sql> sqls, Map<Long, List<Long>> methodsOfSql,
                         Map<Long, List<SqlTableExtractor.Use>> tablesOfSql, Map<Long, Flow> flows, Map<Long, List<Long>> flowsOfMethod,
                         Map<Long, List<Long>> flowsOfSql, List<Scenario> scenarios, List<UserFlow> userFlows,
-                        Map<String, List<String>> baseCallers, Map<String, List<String>> baseSqlMethods, Members members) {
+                        Map<String, List<String>> baseCallers, Map<String, List<String>> baseSqlMethods, Members members,
+                        Map<Long, List<Long>> overrides) {
 
         public Graph(Map<Long, Method> methods, List<Call> calls, Map<Long, Sql> sqls, Map<Long, List<Long>> methodsOfSql,
                      Map<Long, List<SqlTableExtractor.Use>> tablesOfSql, Map<Long, Flow> flows, Map<Long, List<Long>> flowsOfMethod,
                      Map<Long, List<Long>> flowsOfSql, List<Scenario> scenarios, List<UserFlow> userFlows,
                      Map<String, List<String>> baseCallers, Map<String, List<String>> baseSqlMethods) {
             this(methods, calls, sqls, methodsOfSql, tablesOfSql, flows, flowsOfMethod, flowsOfSql, scenarios, userFlows, baseCallers,
-                    baseSqlMethods, Members.EMPTY);
+                    baseSqlMethods, Members.EMPTY, null);
         }
     }
 
@@ -99,7 +101,7 @@ public final class ImpactPropagator {
     private final Graph g;
     private final Options o;
     private final Map<Long, List<Call>> callersOf = new HashMap<>();
-    private final Map<Long, List<long[]>> abstractsOf = new HashMap<>(); // concrete id → {abstract id, implementations}
+    private final Map<Long, List<long[]>> abstractsOf = new HashMap<>(); // method id → {id of the method it implements, 1 MEDIUM or more LOW}
     private final Map<String, Long> idByKey = new HashMap<>();
     private final Map<String, Item> items = new LinkedHashMap<>();
     private final Map<String, Set<Long>> causes = new HashMap<>();
@@ -426,6 +428,9 @@ public final class ImpactPropagator {
             // R3: callers that call the abstract method this one implements
             for (long[] a : abstractsOf.getOrDefault(m.id(), List.of())) {
                 Method abs = g.methods().get(a[0]);
+                if (abs == null) {
+                    continue;
+                }
                 String conf = a[1] == 1 ? "MEDIUM" : "LOW";
                 for (Call c : callersOf.getOrDefault(abs.id(), List.of())) {
                     Method caller = g.methods().get(c.caller());
@@ -469,8 +474,12 @@ public final class ImpactPropagator {
         }
     }
 
-    /** Abstract methods (interface / abstract class) and the concrete methods with the same signature. */
+    /** The methods each method implements: as declared, else guessed from the same signature as an abstract method. */
     private void implementations() {
+        if (g.overrides() != null) {
+            g.overrides().forEach((m, supers) -> supers.forEach(s -> abstractsOf.computeIfAbsent(m, k -> new ArrayList<>()).add(new long[] {s, 1})));
+            return;
+        }
         Map<String, List<Method>> abstracts = new HashMap<>();
         Map<String, List<Method>> concretes = new HashMap<>();
         for (Method m : g.methods().values()) {

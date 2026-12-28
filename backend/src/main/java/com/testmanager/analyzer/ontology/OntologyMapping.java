@@ -20,6 +20,10 @@ final class OntologyMapping {
     private OntologyMapping() {
     }
 
+    /** Qualifier of implementsMethod as declared in the source; '-' is a pair guessed from the signature. */
+    static final String OVERRIDE = "OVERRIDE";
+    private static final String NO_INHERITANCE = "NOT EXISTS (SELECT 1 FROM TB_TYPE_REL i WHERE i.RUN_ID = :be)";
+
     // ------------------------------------------------------------------ keys (docs/ontology 03, 4장)
 
     private static String key(String prefix, String expr) {
@@ -220,17 +224,25 @@ final class OntologyMapping {
                        CROSS APPLY JSON_TABLE(c.CANDIDATES_JSON, '$[*]' COLUMNS (K VARCHAR2(4000) PATH '$')) j
                        WHERE c.RUN_ID = :be AND c.CANDIDATES_JSON IS NOT NULL AND (c.RESOLVE_STATUS = 'AMBIGUOUS' OR c.CALLEE_METHOD_ID IS NULL)
                          AND EXISTS (SELECT 1 FROM TB_SRC_METHOD k WHERE k.RUN_ID = :be AND k.METHOD_KEY = j.K)
+                         AND NOT EXISTS (SELECT 1 FROM TB_METHOD_OVERRIDE o JOIN TB_SRC_METHOD k ON k.METHOD_ID = o.METHOD_ID
+                                          WHERE o.RUN_ID = :be AND o.SUPER_METHOD_ID = c.CALLEE_METHOD_ID AND k.METHOD_KEY = j.K)
+                      UNION ALL
+                      SELECT c.CALLER_METHOD_ID, e.METHOD_KEY, c.LINE_NO, 'ASSERTED', 'MEDIUM' FROM TB_METHOD_CALL c JOIN TB_SRC_METHOD e ON e.METHOD_ID = c.CALLEE_METHOD_ID
+                       WHERE c.RUN_ID = :be AND c.RESOLVE_STATUS = 'AMBIGUOUS' AND EXISTS (SELECT 1 FROM TB_TYPE_REL i WHERE i.RUN_ID = :be)
                       UNION ALL
                       SELECT c.CALLER_METHOD_ID, e.METHOD_KEY, c.LINE_NO, 'CANDIDATE', 'LOW' FROM TB_METHOD_CALL c JOIN TB_SRC_METHOD e ON e.METHOD_ID = c.CALLEE_METHOD_ID
                        WHERE c.RUN_ID = :be AND c.RESOLVE_STATUS = 'AMBIGUOUS' AND c.CANDIDATES_JSON IS NULL) x
                 JOIN TB_SRC_METHOD r ON r.METHOD_ID = x.CALLER"""));
-        // INF-IMP-04: same signature as an abstract method; no-argument methods are too common to pair by the signature alone
+        l.add(new RelationMap("implementsMethod", "AST", "TB_METHOD_OVERRIDE", select(METHOD, key("method", "a.METHOD_KEY"), "'" + OVERRIDE + "'", "'MEDIUM'", "'ASSERTED'",
+                "JSON_OBJECT('implementations' VALUE COUNT(*) OVER (PARTITION BY x.SUPER_METHOD_ID), 'match' VALUE x.MATCH_RULE)")
+                + "FROM TB_METHOD_OVERRIDE x JOIN TB_SRC_METHOD m ON m.METHOD_ID = x.METHOD_ID JOIN TB_SRC_METHOD a ON a.METHOD_ID = x.SUPER_METHOD_ID WHERE x.RUN_ID = :be"));
+        // a RUN without inheritance facts. INF-IMP-04: same signature as an abstract method; no-argument methods are too common to pair by the signature alone
         l.add(new RelationMap("implementsMethod", "RULE_INFERENCE", "INF-IMP-04", select(key("method", "c.METHOD_KEY"), key("method", "a.METHOD_KEY"), "'-'",
                 "CASE WHEN c.IMPLS = 1 THEN 'MEDIUM' ELSE 'LOW' END", "'DERIVED'", "JSON_OBJECT('implementations' VALUE c.IMPLS)") + """
                 FROM (SELECT METHOD_KEY, SUBSTR(METHOD_KEY, INSTR(METHOD_KEY, '#') + 1) AS SIG, COUNT(*) OVER (PARTITION BY SUBSTR(METHOD_KEY, INSTR(METHOD_KEY, '#') + 1)) AS IMPLS
                         FROM TB_SRC_METHOD WHERE RUN_ID = :be AND NVL(ABSTRACT_YN, 'N') <> 'Y') c
                 JOIN (SELECT METHOD_KEY, SUBSTR(METHOD_KEY, INSTR(METHOD_KEY, '#') + 1) AS SIG FROM TB_SRC_METHOD WHERE RUN_ID = :be AND ABSTRACT_YN = 'Y') a ON a.SIG = c.SIG
-                WHERE c.SIG NOT LIKE '%()' AND INSTR(c.METHOD_KEY, '#') > 0"""));
+                WHERE c.SIG NOT LIKE '%()' AND INSTR(c.METHOD_KEY, '#') > 0""" + " AND " + NO_INHERITANCE));
         l.add(new RelationMap("usesType", "AST", "TB_MEMBER_REF, TB_METHOD_PARAM, TB_METHOD_CALL", select(METHOD, key("type", "x.T"),
                 "x.KIND || '|' || SUBSTR(x.MEMBER, 1, 400) || '|' || x.ARGC", "'HIGH'", "'ASSERTED'", "JSON_OBJECT('kind' VALUE x.KIND, 'member' VALUE x.MEMBER, 'argCount' VALUE x.ARGC ABSENT ON NULL)")
                 + "FROM (SELECT METHOD_ID, TARGET_TYPE AS T, REF_KIND AS KIND, MEMBER_NAME AS MEMBER, ARG_COUNT AS ARGC FROM TB_MEMBER_REF WHERE RUN_ID = :be"

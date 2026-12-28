@@ -162,7 +162,15 @@ final class OntologyGraph {
             }
         }
         return new ImpactPropagator.Graph(methods, calls, sqls, ids(in, "executesSql"), tables, flows, ids(in, "includesMethod"), ids(in, "includesSql"), scenarios,
-                List.of(), baseCallers, baseSqlMethods, new ImpactPropagator.Members(refs, params));
+                List.of(), baseCallers, baseSqlMethods, new ImpactPropagator.Members(refs, params), overrides());
+    }
+
+    /** Method → methods it overrides as declared in the source; null when the snapshot has only the pairs guessed from signatures. */
+    private Map<Long, List<Long>> overrides() {
+        Map<Long, List<Long>> m = new HashMap<>();
+        out.getOrDefault("implementsMethod", Map.of()).forEach((id, links) -> links.stream().filter(l -> OntologyMapping.OVERRIDE.equals(l.qualifier()))
+                .forEach(l -> m.computeIfAbsent(id, k -> new ArrayList<>()).add(l.other())));
+        return m.isEmpty() ? null : m;
     }
 
     private static Map<Long, List<Long>> ids(Map<String, Map<Long, List<Link>>> side, String rel) {

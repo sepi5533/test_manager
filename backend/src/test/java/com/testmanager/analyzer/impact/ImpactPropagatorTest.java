@@ -69,6 +69,25 @@ class ImpactPropagatorTest {
         return new Change(id, "BACKEND", type, changeType, key, key, objId, file, "detail", null);
     }
 
+    /** With inheritance facts only a declared override leads to the callers of the interface; the same signature alone does not. */
+    @Test
+    void declaredOverridesReplaceTheSignatureGuess() {
+        Graph g = graph(Map.of());
+        List<Change> change = List.of(chg(1, "METHOD", "MODIFIED", "a.OrderService#save(a.Order)", SAVE, "src/a.OrderService.java"));
+        List<Item> declared = ImpactPropagator.propagate(with(g, Map.of(SAVE, List.of(PORT_SAVE))), change, Options.defaults()).items();
+        assertThat(find(declared, "METHOD", "a.Job#run")).satisfies(i -> {
+            assertThat(i.rule()).isEqualTo("R3");
+            assertThat(i.conf()).isEqualTo("MEDIUM");
+        });
+        List<Item> unrelated = ImpactPropagator.propagate(with(g, Map.of()), change, Options.defaults()).items();
+        assertThat(unrelated).noneMatch(i -> i.key().startsWith("a.Job#"));
+    }
+
+    private static Graph with(Graph g, Map<Long, List<Long>> overrides) {
+        return new Graph(g.methods(), g.calls(), g.sqls(), g.methodsOfSql(), g.tablesOfSql(), g.flows(), g.flowsOfMethod(), g.flowsOfSql(), g.scenarios(), g.userFlows(),
+                g.baseCallers(), g.baseSqlMethods(), g.members(), overrides);
+    }
+
     @Test
     void sqlChangeReachesMethodsApisTablesFlowsAndTests() {
         List<Item> items = ImpactPropagator.propagate(graph(Map.of()), List.of(chg(1, "SQL", "MODIFIED", "order.insert", 11L, "mapper/Order.xml")),
@@ -155,7 +174,7 @@ class ImpactPropagatorTest {
 
     private Graph withMembers(Graph g, ImpactPropagator.Members members) {
         return new Graph(g.methods(), g.calls(), g.sqls(), g.methodsOfSql(), g.tablesOfSql(), g.flows(), g.flowsOfMethod(), g.flowsOfSql(),
-                g.scenarios(), g.userFlows(), g.baseCallers(), g.baseSqlMethods(), members);
+                g.scenarios(), g.userFlows(), g.baseCallers(), g.baseSqlMethods(), members, null);
     }
 
     // record a.OrderController.Request(kind, id): OrderService.save builds one, OrderController.list reads kind(),

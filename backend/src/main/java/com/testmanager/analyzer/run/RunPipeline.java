@@ -298,6 +298,8 @@ public class RunPipeline {
             b.add(m -> m.deleteParams(id));
             b.add(m -> m.deleteCalls(id));
             b.add(m -> m.deleteMemberRefs(id));
+            b.add(m -> m.deleteTypeRels(id));
+            b.add(m -> m.deleteMethodOverrides(id));
             b.add(m -> m.deleteMethods(id));
             for (MethodFact f : java.methods()) {
                 b.add(m -> m.insertMethod(id, f));
@@ -310,6 +312,12 @@ public class RunPipeline {
             }
             for (var r : java.refs()) {
                 b.add(m -> m.insertMemberRef(id, r));
+            }
+            for (var r : java.inheritance().types()) {
+                b.add(m -> m.insertTypeRel(id, r));
+            }
+            for (var o : java.inheritance().overrides()) {
+                b.add(m -> m.insertMethodOverride(id, o));
             }
         });
         saveIssues(ctx, issues);

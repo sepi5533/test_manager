@@ -57,6 +57,20 @@
 
     <delete id="deleteMemberRefs">DELETE FROM TB_MEMBER_REF WHERE RUN_ID = #{runId}</delete>
 
+    <insert id="insertTypeRel">
+        INSERT INTO TB_TYPE_REL (RUN_ID, TYPE_FQN, SUPER_FQN, REL_KIND, PROJECT_YN)
+        VALUES (#{runId}, #{f.type}, #{f.superType}, #{f.kind}, #{f.project,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler})
+    </insert>
+
+    <delete id="deleteTypeRels">DELETE FROM TB_TYPE_REL WHERE RUN_ID = #{runId}</delete>
+
+    <insert id="insertMethodOverride">
+        INSERT INTO TB_METHOD_OVERRIDE (RUN_ID, METHOD_ID, SUPER_METHOD_ID, MATCH_RULE)
+        VALUES (#{runId}, #{f.methodId}, #{f.superMethodId}, #{f.rule})
+    </insert>
+
+    <delete id="deleteMethodOverrides">DELETE FROM TB_METHOD_OVERRIDE WHERE RUN_ID = #{runId}</delete>
+
     <!-- DYNAMIC_TAGS_JSON is bound before the CLOB columns: Oracle needs a non-LOB bind over 4000 bytes
          to come before LOB binds (ORA-24816); a large tags JSON after the SQL texts arrived garbled (ORA-40441). -->
     <insert id="insertSql">

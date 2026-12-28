@@ -63,7 +63,7 @@ public class JavaFactExtractor {
     }
 
     public record Result(TypeIndex types, List<MethodFact> methods, List<CallFact> calls, List<MemberRefFact> refs,
-                         Map<String, Object> stats) {
+                         com.testmanager.analyzer.model.InheritanceFacts inheritance, Map<String, Object> stats) {
     }
 
     private final Settings settings;
@@ -189,8 +189,11 @@ public class JavaFactExtractor {
         }
         Map<String, Object> st = stats(types, methods, calls);
         st.put("inheritedMethodCopies", copies);
+        var inheritance = InheritanceExtractor.extract(types, declOf);
         st.put("memberRefs", refs.size());
-        return new Result(types, methods, calls, refs, st);
+        st.put("typeRels", inheritance.types().size());
+        st.put("methodOverrides", inheritance.overrides().size());
+        return new Result(types, methods, calls, refs, inheritance, st);
     }
 
     record Inherited(TypeInfo owner, MethodDeclaration decl) {
