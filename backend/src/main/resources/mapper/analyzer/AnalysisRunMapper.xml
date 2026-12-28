@@ -11,11 +11,12 @@
         TOOL_VERSION, REQUESTED_BY, CREATED_AT, STARTED_AT, FINISHED_AT, SOURCE_KIND, LINKED_RUN_ID, SOURCE_ID
     </sql>
 
-    <select id="nextRunId" resultType="long">
+    <!-- flushCache: within one session MyBatis would answer the next call from its cache with the same number -->
+    <select id="nextRunId" resultType="long" flushCache="true">
         SELECT SEQ_TM_RUN_ID.NEXTVAL FROM DUAL
     </select>
 
-    <select id="nextIdBlock" resultType="long">
+    <select id="nextIdBlock" resultType="long" flushCache="true">
         SELECT SEQ_TM_ANALYZER_ID.NEXTVAL FROM DUAL
     </select>
 
