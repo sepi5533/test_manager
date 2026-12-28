@@ -21,6 +21,7 @@ import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
 import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.common.Texts;
+import com.testmanager.analyzer.ontology.RulePolicy;
 import com.testmanager.analyzer.impact.ImpactPropagator.Call;
 import com.testmanager.analyzer.impact.ImpactPropagator.Change;
 import com.testmanager.analyzer.impact.ImpactPropagator.Flow;
@@ -48,9 +49,11 @@ public class ImpactService {
     private final TransactionTemplate tx;
     private final AnalysisRunMapper runs;
     private final ScreenImpactService screens;
+    private final RulePolicy policy;
 
     public ImpactService(ChangeDetectionService changes, DataSource dataSource, PlatformTransactionManager tm, AnalysisRunMapper runs,
-                         ScreenImpactService screens) {
+                         ScreenImpactService screens, RulePolicy policy) {
+        this.policy = policy;
         this.screens = screens;
         this.changes = changes;
         this.jdbc = new NamedParameterJdbcTemplate(dataSource);
@@ -72,46 +75,28 @@ public class ImpactService {
         try {
             storeSqlTables(runId);
             if (!"DONE".equals(head.get("status"))) {
-                saveImpact(runId, null, "SKIPPED", "변경 감지가 완료되지 않음", List.of(), null, null, List.of());
+                saveImpact(runId, null, "SKIPPED", "변경 감지가 완료되지 않음", List.of(), null, null, List.of(), null);
                 return summary(runId);
             }
             Long base = (Long) head.get("baseRunId");
             List<Change> cs = loadChanges(runId);
             List<ScreenImpactPropagator.CallChange> callChanges = screens.callChanges(runId);
             if (cs.isEmpty() && callChanges.isEmpty()) {
-                saveImpact(runId, base, "SKIPPED", "소스 변경 없음", List.of(), Map.of("total", 0), null, List.of());
+                saveImpact(runId, base, "SKIPPED", "소스 변경 없음", List.of(), Map.of("total", 0), null, List.of(), null);
                 return summary(runId);
             }
-            List<Item> items = new ArrayList<>();
-            List<String> notes = new ArrayList<>();
-            if (cs.stream().anyMatch(c -> "BACKEND".equals(c.domain()))) {
-                ImpactPropagator.Result r = ImpactPropagator.propagate(graph(runId, base, cs), cs, ImpactPropagator.Options.defaults());
-                items.addAll(r.items());
-                notes.addAll(r.notes());
-            }
-            // phase 3: the screens, buttons and menus of the changes and of the APIs reached; the link risks
-            Long feRun = screens.screenRun(runId);
-            List<ScreenImpactPropagator.Risk> risks = List.of();
-            if (feRun != null) {
-                ScreenImpactPropagator.Result sr = ScreenImpactPropagator.propagate(screens.graph(feRun, feRun == runId ? base : null),
-                        feRun == runId ? cs : List.of(), feRun == runId ? callChanges : List.of(),
-                        cs.stream().filter(c -> "BACKEND".equals(c.domain())).toList(), apis(items), SHARED_SCREENS);
-                items.addAll(sr.items());
-                notes.addAll(sr.notes());
-                risks = sr.risks();
-                if (feRun != runId && !sr.items().isEmpty()) {
-                    notes.add("화면 영향은 화면 분석 회차 #" + feRun + " 기준");
-                }
-            }
-            Map<String, Object> sum = summary(items);
-            sum.put("risks", risks.stream().collect(java.util.stream.Collectors.groupingBy(ScreenImpactPropagator.Risk::type,
+            RulePolicy.Active rules = policy.active();
+            Computed c = compute(runId, base, cs, callChanges, rules.settings());
+            Map<String, Object> sum = summary(c.items());
+            sum.put("risks", c.risks().stream().collect(java.util.stream.Collectors.groupingBy(ScreenImpactPropagator.Risk::type,
                     TreeMap::new, java.util.stream.Collectors.counting())));
-            if (feRun != null) {
-                sum.put("screenRunId", feRun);
+            if (c.feRun() != null) {
+                sum.put("screenRunId", c.feRun());
             }
+            sum.put("policies", rules.policies());
             sum.put("elapsedMillis", System.currentTimeMillis() - started);
-            saveImpact(runId, base, "DONE", notes.isEmpty() ? null : String.join(" · ", notes), items, sum, feRun, risks);
-            log.info("run {} impact: {} changes → {} items, {} risks in {} ms", runId, cs.size(), items.size(), risks.size(),
+            saveImpact(runId, base, "DONE", c.notes().isEmpty() ? null : String.join(" · ", c.notes()), c.items(), sum, c.feRun(), c.risks(), rules);
+            log.info("run {} impact: {} changes → {} items, {} risks in {} ms", runId, cs.size(), c.items().size(), c.risks().size(),
                     System.currentTimeMillis() - started);
         } catch (RuntimeException | StackOverflowError e) {
             log.warn("run {} impact propagation failed: {}", runId, e.toString());
@@ -123,6 +108,82 @@ public class ImpactService {
             }
         }
         return summary(runId);
+    }
+
+    private record Computed(List<Item> items, List<String> notes, List<ScreenImpactPropagator.Risk> risks, Long feRun) {
+    }
+
+    /** The impact of the changes with the given policy values; reads only. */
+    private Computed compute(long runId, Long base, List<Change> cs, List<ScreenImpactPropagator.CallChange> callChanges, RulePolicy.Settings set) {
+        List<Item> items = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        if (cs.stream().anyMatch(c -> "BACKEND".equals(c.domain()))) {
+            ImpactPropagator.Result r = ImpactPropagator.propagate(graph(runId, base, cs), cs, set.options());
+            items.addAll(r.items());
+            notes.addAll(r.notes());
+        }
+        // phase 3: the screens, buttons and menus of the changes and of the APIs reached; the link risks
+        Long feRun = screens.screenRun(runId);
+        List<ScreenImpactPropagator.Risk> risks = List.of();
+        if (feRun != null) {
+            ScreenImpactPropagator.Result sr = ScreenImpactPropagator.propagate(screens.graph(feRun, feRun == runId ? base : null),
+                    feRun == runId ? cs : List.of(), feRun == runId ? callChanges : List.of(),
+                    cs.stream().filter(c -> "BACKEND".equals(c.domain())).toList(), apis(items), set.sharedScreens());
+            items.addAll(sr.items());
+            notes.addAll(sr.notes());
+            risks = sr.risks();
+            if (feRun != runId && !sr.items().isEmpty()) {
+                notes.add("화면 영향은 화면 분석 회차 #" + feRun + " 기준");
+            }
+        }
+        return new Computed(items, notes, risks, feRun);
+    }
+
+    /** What other policy values would change in the impact of a RUN (docs/ontology 07, 6.5); nothing is stored. */
+    public Map<String, Object> compare(long runId, RulePolicy.Settings now, RulePolicy.Settings then) {
+        Map<String, Object> head = changes.summary(runId);
+        if (!"DONE".equals(head.get("status"))) {
+            throw new AnalyzerException(ErrorCode.API_001, "변경 감지가 끝난 RUN이 아닙니다: " + runId);
+        }
+        Long base = (Long) head.get("baseRunId");
+        List<Change> cs = loadChanges(runId);
+        List<ScreenImpactPropagator.CallChange> calls = screens.callChanges(runId);
+        Computed a = compute(runId, base, cs, calls, now);
+        Computed b = compute(runId, base, cs, calls, then);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("changes", cs.size() + calls.size());
+        out.put("before", summary(a.items()));
+        out.put("after", summary(b.items()));
+        out.putAll(difference(a.items(), b.items()));
+        out.put("notesBefore", a.notes());
+        out.put("notesAfter", b.notes());
+        return out;
+    }
+
+    /** Items only one side has and those with another level or confidence; the lists hold the first 50. */
+    static Map<String, Object> difference(List<Item> before, List<Item> after) {
+        Map<String, Item> a = new java.util.LinkedHashMap<>();
+        before.forEach(i -> a.put(i.domain() + "|" + i.objType() + "|" + i.key(), i));
+        List<String> added = new ArrayList<>();
+        List<String> changed = new ArrayList<>();
+        for (Item i : after) {
+            Item old = a.remove(i.domain() + "|" + i.objType() + "|" + i.key());
+            String to = i.level() + "/" + i.conf();
+            if (old == null) {
+                added.add(i.objType() + " " + i.name() + " " + to);
+            } else if (!to.equals(old.level() + "/" + old.conf())) {
+                changed.add(i.objType() + " " + i.name() + " " + old.level() + "/" + old.conf() + " → " + to);
+            }
+        }
+        List<String> removed = a.values().stream().map(i -> i.objType() + " " + i.name() + " " + i.level() + "/" + i.conf()).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("addedCount", added.size());
+        out.put("removedCount", removed.size());
+        out.put("changedCount", changed.size());
+        out.put("added", added.stream().limit(50).toList());
+        out.put("removed", removed.stream().limit(50).toList());
+        out.put("changed", changed.stream().limit(50).toList());
+        return out;
     }
 
     /** TB_CHG_RUN summary with the impact columns. */
@@ -223,8 +284,6 @@ public class ImpactService {
         return ImpactReport.html(run, summary(runId), chg, items, risks);
     }
 
-    /** A file most screens share (more screens than this) marks its screens C / LOW instead of listing them as B. */
-    static final int SHARED_SCREENS = 30;
 
     /** The entry points the backend impact reached, for the screens calling them (R9). */
     static List<ScreenImpactPropagator.ApiImpact> apis(List<Item> items) {
@@ -469,7 +528,7 @@ public class ImpactService {
     // ------------------------------------------------------------------ saving
 
     private void saveImpact(long runId, Long base, String status, String message, List<Item> items, Map<String, Object> sum,
-                            Long feRun, List<ScreenImpactPropagator.Risk> risks) {
+                            Long feRun, List<ScreenImpactPropagator.Risk> risks, RulePolicy.Active rules) {
         SequenceIdGenerator ids = new SequenceIdGenerator(runs);
         tx.executeWithoutResult(s -> {
             MapSqlParameterSource p = new MapSqlParameterSource("r", runId);
@@ -494,6 +553,7 @@ public class ImpactService {
                         .addValue("d", i.domain()).addValue("t", i.objType()).addValue("l", i.level()).addValue("c", i.conf())
                         .addValue("n", Texts.cut(i.name(), 500), Types.VARCHAR).addValue("k", Texts.cut(i.key(), 2000))
                         .addValue("oid", i.objId(), Types.NUMERIC).addValue("dist", i.distance()).addValue("rule", i.rule())
+                        .addValue("rid", rules.rule(i.rule()), Types.VARCHAR).addValue("rv", rules.version(i.rule()), Types.VARCHAR)
                         .addValue("why", Texts.cut(i.reason(), 1000), Types.VARCHAR).addValue("path", Texts.cut(i.path(), 2000), Types.VARCHAR)
                         .addValue("cid", i.causeChgId()).addValue("cn", Texts.cut(i.causeName(), 500), Types.VARCHAR)
                         .addValue("cc", i.causeCount()).addValue("f", Texts.cut(i.file(), 1000), Types.VARCHAR)
@@ -512,9 +572,10 @@ public class ImpactService {
             jdbc.batchUpdate("""
                     INSERT INTO TB_IMPACT_ITEM (IMPACT_ID, RUN_ID, BASE_RUN_ID, DOMAIN, OBJ_TYPE, IMPACT_LEVEL, CONFIDENCE, OBJ_NAME, OBJ_KEY,
                                                 OBJ_ID, DISTANCE, RULE_CODE, REASON, PATH_TEXT, CAUSE_CHG_ID, CAUSE_NAME, CAUSE_COUNT,
-                                                FILE_PATH, LINE_NO, DETAIL_JSON, REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT)
+                                                FILE_PATH, LINE_NO, DETAIL_JSON, REVIEW_STATUS, REVIEW_NOTE, REVIEWED_BY, REVIEWED_AT,
+                                                RULE_ID, RULE_VERSION)
                     VALUES (:id, :r, :b, :d, :t, :l, :c, :n, :k, :oid, :dist, :rule, :why, :path, :cid, :cn, :cc, :f, :ln, :j,
-                            :rs, :rn, :rb, :ra)""",
+                            :rs, :rn, :rb, :ra, :rid, :rv)""",
                     batch.toArray(MapSqlParameterSource[]::new));
             batch.clear();
         }

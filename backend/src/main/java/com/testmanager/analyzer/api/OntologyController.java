@@ -6,23 +6,38 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.testmanager.analyzer.ontology.OntologyDecisionService;
 import com.testmanager.analyzer.ontology.OntologyLoadService;
 import com.testmanager.analyzer.ontology.OntologyQueryService;
 
-/** Ontology trial (docs/ontology): loading a RUN pair and the first competency questions. snapshotId omitted: the latest one. */
+/** Ontology (docs/ontology): loading a RUN pair, the first competency questions and the decisions of people. snapshotId omitted: the latest one. */
 @RestController
 @RequestMapping("/api/v1/ontology/{systemCode}")
 public class OntologyController {
 
+    /** version: as given by the review list. requestId: optional, the same one is done only once. */
+    public record Decision(String action, String reason, String version, String requestId) {
+    }
+
+    public record Approval(Boolean approve, String reason, String requestId) {
+    }
+
+    /** source and target are entity keys, e.g. method:{system}:{class#signature}, sql:{system}:{SQL key}. */
+    public record Candidate(String relation, String source, String target, String reason, String requestId) {
+    }
+
     private final OntologyLoadService loader;
+    private final OntologyDecisionService decisions;
     private final OntologyQueryService queries;
 
-    public OntologyController(OntologyLoadService loader, OntologyQueryService queries) {
+    public OntologyController(OntologyLoadService loader, OntologyQueryService queries, OntologyDecisionService decisions) {
+        this.decisions = decisions;
         this.loader = loader;
         this.queries = queries;
     }
@@ -72,5 +87,39 @@ public class OntologyController {
     @GetMapping("/equivalence")
     public Map<String, Object> equivalence(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId) {
         return queries.equivalence(systemCode, snapshotId);
+    }
+
+    // ------------------------------------------------------------------ ACT-04
+
+    @GetMapping("/relations/review")
+    public Map<String, Object> review(@PathVariable String systemCode, @RequestParam(required = false) String relation, @RequestParam(defaultValue = "50") int limit) {
+        return decisions.review(systemCode, relation, limit);
+    }
+
+    @PostMapping("/relations")
+    public Map<String, Object> propose(@PathVariable String systemCode, @RequestBody Candidate b, @RequestHeader(value = "X-User", required = false) String user) {
+        return decisions.propose(systemCode, b.relation(), b.source(), b.target(), b.reason(), b.requestId(), user);
+    }
+
+    @PostMapping("/relations/{relationId}/decision")
+    public Map<String, Object> decide(@PathVariable String systemCode, @PathVariable long relationId, @RequestBody Decision b,
+                                      @RequestHeader(value = "X-User", required = false) String user) {
+        return decisions.decide(systemCode, relationId, b.action(), b.reason(), b.version(), b.requestId(), user);
+    }
+
+    @GetMapping("/decisions")
+    public List<Map<String, Object>> decisions(@PathVariable String systemCode, @RequestParam(required = false) String status, @RequestParam(defaultValue = "50") int limit) {
+        return decisions.decisions(systemCode, status, limit);
+    }
+
+    @PostMapping("/decisions/{decisionId}/approval")
+    public Map<String, Object> approve(@PathVariable String systemCode, @PathVariable long decisionId, @RequestBody Approval b,
+                                       @RequestHeader(value = "X-User", required = false) String user) {
+        return decisions.approve(systemCode, decisionId, Boolean.TRUE.equals(b.approve()), b.reason(), b.requestId(), user);
+    }
+
+    @GetMapping("/actions")
+    public List<Map<String, Object>> actions(@PathVariable String systemCode, @RequestParam(defaultValue = "50") int limit) {
+        return decisions.history(systemCode, limit);
     }
 }

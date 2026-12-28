@@ -37,7 +37,8 @@ public class OntologyQueryService {
     static final String UNKNOWN = "판단 불가";
 
     private final NamedParameterJdbcTemplate jdbc;
-    /** The last graph read; a reload changes LOADED_AT and with it the key. */
+    private final RulePolicy policy;
+    /** The last graph read; a reload changes LOADED_AT, a decision the last action, and with them the key. */
     private volatile Cached cached;
 
     private record Cached(String key, OntologyGraph graph) {
@@ -46,7 +47,8 @@ public class OntologyQueryService {
     private record Snapshot(long id, String system, long be, Long fe, String loadedAt) {
     }
 
-    public OntologyQueryService(DataSource dataSource) {
+    public OntologyQueryService(DataSource dataSource, RulePolicy policy) {
+        this.policy = policy;
         this.jdbc = new NamedParameterJdbcTemplate(dataSource);
     }
 
@@ -144,7 +146,8 @@ public class OntologyQueryService {
             boolean sql = "SqlStatement".equals(e.cls());
             changes.add(new Change(++n, "BACKEND", sql ? "SQL" : "METHOD", "MODIFIED", e.name(), e.natural(), e.id(), e.text("filePath"), "가정 변경", null));
         }
-        List<Item> items = ImpactPropagator.propagate(g.impact, changes, ImpactPropagator.Options.defaults()).items();
+        RulePolicy.Active rules = policy.active();
+        List<Item> items = ImpactPropagator.propagate(g.impact, changes, rules.settings().options()).items();
         List<Map<String, Object>> apis = new ArrayList<>();
         List<Map<String, Object>> screens = new ArrayList<>();
         Map<Long, Map<String, Object>> menus = new LinkedHashMap<>();
@@ -164,7 +167,7 @@ public class OntologyQueryService {
                     boolean candidate = "LOW".equals(i.conf());
                     sure |= !candidate;
                     Entity flow = g.byKey.get("flow:" + scope(g, i.objId()) + ":" + i.key());
-                    apis.add(row("name", i.name(), "level", i.level(), "confidence", i.conf(), "candidate", candidate, "rule", i.rule(), "distance", i.distance(), "path", i.path(),
+                    apis.add(row("name", i.name(), "level", i.level(), "confidence", i.conf(), "candidate", candidate, "rule", i.rule(), "ruleId", rules.rule(i.rule()), "ruleVersion", rules.version(i.rule()), "distance", i.distance(), "path", i.path(),
                             "reason", i.reason(), "file", i.file(), "line", i.line(), "flow", flow == null ? null : flow.name(),
                             "flowTruncated", flow != null && flow.flag("truncated")));
                     for (Entity e : entries(g, i.objId())) {
@@ -172,7 +175,7 @@ public class OntologyQueryService {
                             Entity sc = g.entities.get(l.other());
                             if (seen.add(sc.id())) {
                                 screens.add(row("name", sc.name(), "key", sc.natural(), "level", i.level(), "confidence", weaker(i.conf(), l.conf()), "candidate", candidate || l.candidate(),
-                                        "api", e.name()));
+                                        "reviewRequired", l.reviewRequired(), "api", e.name()));
                                 for (Link m : g.in("reachesScreen", sc.id())) {
                                     Entity menu = g.entities.get(m.other());
                                     menus.putIfAbsent(menu.id(), row("name", menu.name(), "path", menu.text("path"), "level", i.level(), "screen", sc.name()));
@@ -224,7 +227,22 @@ public class OntologyQueryService {
         out.put("menus", new ArrayList<>(menus.values()));
         out.put("tests", tests);
         out.put("gaps", gaps);
+        out.put("reviewRequired", reviewRequired(g, items));
+        out.put("policies", rules.policies());
         return out;
+    }
+
+    /** Relations between what was reached that a person confirmed on evidence that has changed since. */
+    private static List<String> reviewRequired(OntologyGraph g, List<Item> items) {
+        Set<Long> reached = new HashSet<>();
+        items.stream().filter(i -> i.objId() != null && List.of("METHOD", "ENTRY", "SQL").contains(i.objType())).forEach(i -> reached.add(i.objId()));
+        Set<String> l = new java.util.TreeSet<>();
+        for (Long id : reached) {
+            for (String rel : List.of("callsMethod", "implementsMethod", "executesSql")) {
+                g.out(rel, id).stream().filter(x -> x.reviewRequired() && reached.contains(x.other())).forEach(x -> l.add(OntologyDecisionService.key(g.entities.get(id).key(), rel, x.qualifier(), g.entities.get(x.other()).key())));
+            }
+        }
+        return new ArrayList<>(l);
     }
 
     /**
@@ -268,7 +286,7 @@ public class OntologyQueryService {
                     causes.add(row("name", c.name(), "changeType", c.text("changeType"), "objType", c.text("objType"), "file", c.text("filePath"), "detail", c.text("detail")));
                 });
                 Integer n = f.number("causeCount");
-                found.add(row("name", f.name(), "level", f.text("level"), "confidence", f.text("confidence"), "rule", f.text("rule"), "ruleVersion", null, "reason", f.text("reason"),
+                found.add(row("name", f.name(), "level", f.text("level"), "confidence", f.text("confidence"), "rule", f.text("rule"), "ruleId", f.text("ruleId"), "ruleVersion", f.text("ruleVersion"), "reason", f.text("reason"),
                         "path", f.text("path"), "causes", causes, "causeCount", n, "causesComplete", n == null || n <= causes.size()));
             }
         }
@@ -404,7 +422,7 @@ public class OntologyQueryService {
                 gone.add("sql:" + system + ":" + c.text("objKey"));
             }
         }
-        OntologyGraph g = new OntologyGraph(jdbc, system, s.id(), changes, base == null ? Map.of() : callersAt(system, base, gone, "callsMethod"),
+        OntologyGraph g = new OntologyGraph(jdbc, system, s.id(), true, changes, base == null ? Map.of() : callersAt(system, base, gone, "callsMethod"),
                 base == null ? Map.of() : callersAt(system, base, gone, "executesSql"));
         List<Change> cs = new ArrayList<>();
         for (Entity c : changes) {
@@ -418,7 +436,7 @@ public class OntologyQueryService {
                     c.text("filePath"), c.text("detail"), c.text("beforeKey")));
         }
         Map<String, String> mine = new TreeMap<>();
-        for (Item i : ImpactPropagator.propagate(g.impact, cs, ImpactPropagator.Options.defaults()).items()) {
+        for (Item i : ImpactPropagator.propagate(g.impact, cs, settingsOf(s.be()).options()).items()) {
             mine.put(i.objType() + "|" + i.key(), i.level() + " " + i.conf() + " " + i.distance());
         }
         Map<String, String> theirs = new TreeMap<>();
@@ -433,11 +451,17 @@ public class OntologyQueryService {
                 "same", mine.size() - onlyOntology.size() - different.size(), "onlyOntology", onlyOntology, "onlyAnalysis", onlyAnalysis, "different", different);
     }
 
+    /** The policies the stored calculation of a RUN ran with. */
+    private RulePolicy.Settings settingsOf(long run) {
+        List<String> l = jdbc.queryForList("SELECT JSON_SERIALIZE(IMPACT_SUMMARY_JSON RETURNING VARCHAR2(32767)) FROM TB_CHG_RUN WHERE RUN_ID = :r AND IMPACT_SUMMARY_JSON IS NOT NULL", Map.of("r", run), String.class);
+        return RulePolicy.settingsOf(l.isEmpty() ? null : com.testmanager.analyzer.common.JsonUtil.toMap(l.get(0)));
+    }
+
     /** Callers of methods (or methods executing SQL) in an earlier snapshot, by natural key. */
     private Map<String, List<String>> callersAt(String system, long snapshot, Collection<String> keys, String rel) {
         Map<String, List<String>> m = new HashMap<>();
         jdbc.query("SELECT t.ENTITY_KEY, c.ENTITY_KEY FROM ONT_RELATION r JOIN ONT_ENTITY t ON t.ENTITY_ID = r.TARGET_ID JOIN ONT_ENTITY c ON c.ENTITY_ID = r.SOURCE_ID"
-                + " WHERE r.SYSTEM_CODE = :sys AND r.REL_NAME = :rel AND r.ASSERTION_STATUS NOT IN ('CANDIDATE', 'REJECTED') AND " + OntologyGraph.validAt("r", "RELATION", "RELATION_ID"),
+                + " WHERE r.SYSTEM_CODE = :sys AND r.REL_NAME = :rel AND r.ANALYZED_STATUS <> 'CANDIDATE' AND " + OntologyGraph.validAt("r", "RELATION", "RELATION_ID"),
                 new MapSqlParameterSource("sys", system).addValue("rel", rel).addValue("snap", snapshot), rs -> {
             if (keys.contains(rs.getString(1))) {
                 m.computeIfAbsent(natural(rs.getString(1)), k -> new ArrayList<>()).add(natural(rs.getString(2)));
@@ -461,14 +485,14 @@ public class OntologyQueryService {
     }
 
     private OntologyGraph graph(Snapshot s) {
-        String key = s.id() + "|" + s.loadedAt();
+        String key = s.id() + "|" + s.loadedAt() + "|" + jdbc.queryForObject("SELECT NVL(MAX(ACTION_LOG_ID), 0) FROM ONT_ACTION_LOG WHERE SYSTEM_CODE = :s", Map.of("s", s.system()), Long.class);
         Cached c = cached;
         if (c != null && c.key().equals(key)) {
             return c.graph();
         }
         synchronized (this) {
             if (cached == null || !cached.key().equals(key)) {
-                cached = new Cached(key, new OntologyGraph(jdbc, s.system(), s.id(), List.of(), Map.of(), Map.of()));
+                cached = new Cached(key, new OntologyGraph(jdbc, s.system(), s.id(), false, List.of(), Map.of(), Map.of()));
             }
             return cached.graph();
         }

@@ -178,7 +178,7 @@ final class OntologyMapping {
                 + "'objKey' VALUE c.OBJ_KEY, 'beforeKey' VALUE JSON_VALUE(c.DETAIL_JSON, '$.beforeKey' RETURNING VARCHAR2(2000)), 'filePath' VALUE c.FILE_PATH, 'detail' VALUE SUBSTR(c.DETAIL, 1, 200) ABSENT ON NULL) AS P"
                 + " FROM " + CHANGES + " c", null));
         l.add(new EntityMap("ImpactFinding", "SELECT " + FINDING + " AS K, i.OBJ_NAME AS N, JSON_OBJECT('domain' VALUE i.DOMAIN, 'objType' VALUE i.OBJ_TYPE, 'level' VALUE i.IMPACT_LEVEL, 'confidence' VALUE i.CONFIDENCE, "
-                + "'distance' VALUE i.DISTANCE, 'rule' VALUE i.RULE_CODE, 'reason' VALUE SUBSTR(i.REASON, 1, 300), 'path' VALUE SUBSTR(i.PATH_TEXT, 1, 500), 'causeCount' VALUE i.CAUSE_COUNT, "
+                + "'distance' VALUE i.DISTANCE, 'rule' VALUE i.RULE_CODE, 'ruleId' VALUE i.RULE_ID, 'ruleVersion' VALUE i.RULE_VERSION, 'reason' VALUE SUBSTR(i.REASON, 1, 300), 'path' VALUE SUBSTR(i.PATH_TEXT, 1, 500), 'causeCount' VALUE i.CAUSE_COUNT, "
                 + "'review' VALUE i.REVIEW_STATUS ABSENT ON NULL) AS P FROM " + FINDINGS + " i", null));
         l.add(new EntityMap("TestScenario", "SELECT " + global("scenario", "x.SCENARIO_ID") + " AS K, x.SCENARIO_NAME AS N, JSON_OBJECT('status' VALUE x.STATUS, " + yn("stale", "x.STALE_YN")
                 + ", 'specVersion' VALUE x.SPEC_VERSION ABSENT ON NULL) AS P FROM TEST_SCENARIO_MASTER x WHERE x.PROJECT_CODE = :sys", "SELECT COUNT(*) FROM TEST_SCENARIO_MASTER WHERE PROJECT_CODE = :sys"));

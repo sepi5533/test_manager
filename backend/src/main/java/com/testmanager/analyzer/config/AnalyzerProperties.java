@@ -39,6 +39,15 @@ public class AnalyzerProperties {
     private Exec exec = new Exec();
     private ScreenGroup screenGroup = new ScreenGroup();
     private Security security = new Security();
+    private Ontology ontology = new Ontology();
+
+    /** Ontology (docs/ontology). */
+    @Getter
+    @Setter
+    public static class Ontology {
+        /** Confirming, rejecting and approving. Off until there is a login: X-User is whatever the caller sends (09, 8.1). */
+        private boolean decisionsEnabled = false;
+    }
 
     /** Business screen grouping of a frontend RUN (system_info_manager 부록 A, SCREEN_GROUP). */
     @Getter

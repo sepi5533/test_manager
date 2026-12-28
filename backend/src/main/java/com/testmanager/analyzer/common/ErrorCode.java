@@ -70,7 +70,10 @@ public enum ErrorCode {
     EXEC_004("EXEC-004", "증빙 파일 오류"),
     DEF_001("DEF-001", "결함 상태 전이 불가"),
     DEF_002("DEF-002", "결함 필수 입력 누락"),
-    DEF_005("DEF-005", "결함 동시 수정 충돌");
+    DEF_005("DEF-005", "결함 동시 수정 충돌"),
+    ONT_001("ONT-001", "온톨로지 확정·승인 기능 꺼짐"),
+    ONT_002("ONT-002", "온톨로지 액션의 실행 전 조건 불충족"),
+    ONT_003("ONT-003", "본인 요청의 자기 승인 불가");
 
     private final String code;
     private final String description;

@@ -39,10 +39,19 @@ final class OntologyGraph {
         }
     }
 
+    /** How sure a relation is: what a person confirmed is a fact, whatever the analyzer thought of it; a review that is due makes it weaker again. */
+    static String strength(String conf, String status) {
+        return "CONFIRMED".equals(status) ? "HIGH" : "REVIEW_REQUIRED".equals(status) && "LOW".equals(conf) ? "MEDIUM" : conf;
+    }
+
     /** A relation seen from one end. */
     record Link(long other, String qualifier, String conf, String status) {
         boolean candidate() {
             return "CANDIDATE".equals(status);
+        }
+
+        boolean reviewRequired() {
+            return "REVIEW_REQUIRED".equals(status);
         }
     }
 
@@ -65,7 +74,8 @@ final class OntologyGraph {
     private static final List<String> RELATIONS = List.of("callsMethod", "implementsMethod", "executesSql", "readsTable", "writesTable", "startsAt", "invokesHandler", "includesMethod",
             "includesSql", "verifiesFlow", "hasTestCase", "callsApi", "reachesScreen", "includesScreen", "usesType", "limitsAnalysisOf", "executesCase", "revealsDefect");
 
-    OntologyGraph(NamedParameterJdbcTemplate jdbc, String system, long snapshotId, List<Entity> changes, Map<String, List<String>> baseCallers,
+    /** analyzed: as the analyzer found it, without the decisions of people. */
+    OntologyGraph(NamedParameterJdbcTemplate jdbc, String system, long snapshotId, boolean analyzed, List<Entity> changes, Map<String, List<String>> baseCallers,
                   Map<String, List<String>> baseSqlMethods) {
         this.snapshotId = snapshotId;
         MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("snap", snapshotId).addValue("c", CLASSES).addValue("r", RELATIONS);
@@ -76,14 +86,15 @@ final class OntologyGraph {
             entities.put(e.id(), e);
             byKey.put(e.key(), e);
         });
-        jdbc.query("SELECT r.REL_NAME, r.SOURCE_ID, r.TARGET_ID, r.QUALIFIER, r.CONFIDENCE, r.ASSERTION_STATUS FROM ONT_RELATION r WHERE r.SYSTEM_CODE = :sys AND r.REL_NAME IN (:r)"
-                + " AND r.ASSERTION_STATUS <> 'REJECTED' AND " + validAt("r", "RELATION", "RELATION_ID"), p, rs -> {
+        String status = analyzed ? "r.ANALYZED_STATUS" : "r.ASSERTION_STATUS";
+        jdbc.query("SELECT r.REL_NAME, r.SOURCE_ID, r.TARGET_ID, r.QUALIFIER, r.CONFIDENCE, " + status + " FROM ONT_RELATION r WHERE r.SYSTEM_CODE = :sys AND r.REL_NAME IN (:r)"
+                + " AND " + status + " <> 'REJECTED' AND NOT (" + status + " = 'CANDIDATE' AND r.REL_NAME IN ('executesSql', 'readsTable', 'writesTable')) AND " + validAt("r", "RELATION", "RELATION_ID"), p, rs -> {
             String rel = rs.getString(1);
             long s = rs.getLong(2);
             long t = rs.getLong(3);
             String q = rs.getString(4);
-            String c = rs.getString(5);
             String st = rs.getString(6);
+            String c = strength(rs.getString(5), st);
             out.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(s, k -> new ArrayList<>(4)).add(new Link(t, q, c, st));
             in.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(t, k -> new ArrayList<>(4)).add(new Link(s, q, c, st));
         });

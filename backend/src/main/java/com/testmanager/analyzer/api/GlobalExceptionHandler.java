@@ -21,10 +21,10 @@ public class GlobalExceptionHandler {
             case API_001, TGEN_008 -> HttpStatus.BAD_REQUEST;
             case API_002 -> HttpStatus.CONFLICT;
             case API_003, TGEN_009, WORK_001 -> HttpStatus.SERVICE_UNAVAILABLE;
-            case WORK_002 -> HttpStatus.FORBIDDEN;
+            case WORK_002, ONT_001, ONT_003 -> HttpStatus.FORBIDDEN;
             case WORK_003 -> HttpStatus.UNPROCESSABLE_ENTITY;
             case API_004, HITL_008, TGEN_002, EXEC_001 -> HttpStatus.NOT_FOUND;
-            case EXEC_003, DEF_001, DEF_005 -> HttpStatus.CONFLICT;
+            case EXEC_003, DEF_001, DEF_005, ONT_002 -> HttpStatus.CONFLICT;
             case EXEC_002, EXEC_004, DEF_002 -> HttpStatus.UNPROCESSABLE_ENTITY;
             case HITL_002, HITL_003, HITL_004, HITL_006, HITL_007, TGEN_003, TGEN_006, TGEN_007 -> HttpStatus.CONFLICT;
             case HITL_001, HITL_005, TGEN_001, TGEN_004, TGEN_005 -> HttpStatus.UNPROCESSABLE_ENTITY;

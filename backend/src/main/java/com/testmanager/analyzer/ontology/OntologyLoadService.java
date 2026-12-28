@@ -22,7 +22,7 @@ import com.testmanager.analyzer.common.JsonUtil;
 
 /**
  * Loads a pair of analysis RUNs into the ontology store as one snapshot (docs/ontology 08, 6장): stage, check, merge, in one transaction.
- * What the pair no longer has is closed, never deleted. A person's decision (CONFIRMED, REJECTED) survives a reload.
+ * What the pair no longer has is closed, never deleted. The decisions of people are applied again after every load.
  */
 @Service
 public class OntologyLoadService {
@@ -35,7 +35,8 @@ public class OntologyLoadService {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final TransactionTemplate tx;
-    private final ReentrantLock lock = new ReentrantLock();
+    /** Loading and deciding take turns. */
+    static final ReentrantLock LOCK = new ReentrantLock();
 
     public OntologyLoadService(DataSource dataSource, PlatformTransactionManager tm) {
         this.jdbc = new NamedParameterJdbcTemplate(dataSource);
@@ -78,13 +79,13 @@ public class OntologyLoadService {
     }
 
     public Map<String, Object> load(String system, long beRunId, Long feRunId, String user) {
-        if (!lock.tryLock()) {
+        if (!LOCK.tryLock()) {
             throw new AnalyzerException(ErrorCode.API_002, "온톨로지를 적재하는 중입니다. 끝난 뒤 다시 실행하세요");
         }
         try {
             return doLoad(system, beRunId, feRunId, user);
         } finally {
-            lock.unlock();
+            LOCK.unlock();
         }
     }
 
@@ -251,14 +252,21 @@ public class OntologyLoadService {
                 MERGE INTO ONT_RELATION t USING ONT_STG_LINK s
                    ON (t.SOURCE_ID = s.SOURCE_ID AND t.REL_NAME = s.REL_NAME AND t.TARGET_ID = s.TARGET_ID AND t.QUALIFIER = s.QUALIFIER)
                 WHEN MATCHED THEN UPDATE SET t.CONFIDENCE = s.CONFIDENCE, t.SOURCE_TYPE = s.SOURCE_TYPE, t.EVIDENCE = s.EVIDENCE, t.PROPS_JSON = s.PROPS_JSON,
-                     t.ASSERTION_STATUS = CASE WHEN t.ASSERTION_STATUS IN ('CONFIRMED', 'REJECTED') THEN t.ASSERTION_STATUS ELSE s.ASSERTION_STATUS END,
+                     t.ASSERTION_STATUS = s.ASSERTION_STATUS, t.ANALYZED_STATUS = s.ASSERTION_STATUS,
                      t.FROM_SNAPSHOT = CASE WHEN t.TO_SNAPSHOT < :snap THEN :snap ELSE t.FROM_SNAPSHOT END, t.TO_SNAPSHOT = NULL
-                  WHERE t.TO_SNAPSHOT IS NOT NULL OR t.CONFIDENCE <> s.CONFIDENCE OR t.ASSERTION_STATUS <> s.ASSERTION_STATUS OR t.SOURCE_TYPE <> s.SOURCE_TYPE
+                  WHERE t.TO_SNAPSHOT IS NOT NULL OR t.CONFIDENCE <> s.CONFIDENCE OR DECODE(t.ANALYZED_STATUS, s.ASSERTION_STATUS, 0, 1) = 1 OR t.SOURCE_TYPE <> s.SOURCE_TYPE
                      OR t.EVIDENCE <> s.EVIDENCE OR DECODE(t.PROPS_JSON, s.PROPS_JSON, 0, 1) = 1
-                WHEN NOT MATCHED THEN INSERT (RELATION_ID, SYSTEM_CODE, REL_NAME, SOURCE_ID, TARGET_ID, QUALIFIER, CONFIDENCE, ASSERTION_STATUS, SOURCE_TYPE, EVIDENCE, PROPS_JSON, FROM_SNAPSHOT)
-                     VALUES (SEQ_ONT_RELATION.NEXTVAL, :sys, s.REL_NAME, s.SOURCE_ID, s.TARGET_ID, s.QUALIFIER, s.CONFIDENCE, s.ASSERTION_STATUS, s.SOURCE_TYPE, s.EVIDENCE, s.PROPS_JSON, :snap)""", p);
-        result.put("closedRelations", jdbc.update("UPDATE ONT_RELATION e SET e.TO_SNAPSHOT = :snap WHERE e.SYSTEM_CODE = :sys AND e.TO_SNAPSHOT IS NULL AND e.REL_NAME NOT IN ("
-                + EVENT_RELATIONS + ") AND NOT EXISTS (SELECT 1 FROM ONT_STG_LINK s WHERE s.SOURCE_ID = e.SOURCE_ID AND s.REL_NAME = e.REL_NAME AND s.TARGET_ID = e.TARGET_ID AND s.QUALIFIER = e.QUALIFIER)", p));
+                WHEN NOT MATCHED THEN INSERT (RELATION_ID, SYSTEM_CODE, REL_NAME, SOURCE_ID, TARGET_ID, QUALIFIER, CONFIDENCE, ASSERTION_STATUS, ANALYZED_STATUS, SOURCE_TYPE, EVIDENCE, PROPS_JSON, FROM_SNAPSHOT)
+                     VALUES (SEQ_ONT_RELATION.NEXTVAL, :sys, s.REL_NAME, s.SOURCE_ID, s.TARGET_ID, s.QUALIFIER, s.CONFIDENCE, s.ASSERTION_STATUS, s.ASSERTION_STATUS, s.SOURCE_TYPE, s.EVIDENCE, s.PROPS_JSON, :snap)""", p);
+        // what a person confirmed or added stays as long as both ends do, found again or not
+        String gone = " WHERE e.SYSTEM_CODE = :sys AND e.TO_SNAPSHOT IS NULL AND e.REL_NAME NOT IN (" + EVENT_RELATIONS + ") AND NOT EXISTS (SELECT 1 FROM ONT_STG_LINK s"
+                + " WHERE s.SOURCE_ID = e.SOURCE_ID AND s.REL_NAME = e.REL_NAME AND s.TARGET_ID = e.TARGET_ID AND s.QUALIFIER = e.QUALIFIER)";
+        String kept = "((e.SOURCE_TYPE = 'HUMAN' OR e.ASSERTION_STATUS IN ('CONFIRMED', 'REVIEW_REQUIRED')) AND NOT EXISTS (SELECT 1 FROM ONT_ENTITY x WHERE x.ENTITY_ID IN (e.SOURCE_ID, e.TARGET_ID) AND x.TO_SNAPSHOT IS NOT NULL))";
+        result.put("closedRelations", jdbc.update("UPDATE ONT_RELATION e SET e.TO_SNAPSHOT = :snap" + gone + " AND NOT " + kept, p));
+        jdbc.update("UPDATE ONT_RELATION e SET e.ANALYZED_STATUS = NULL" + gone + " AND e.ANALYZED_STATUS IS NOT NULL", p);
+        result.put("decisions", OntologyDecisionService.apply(jdbc, p));
+        count(checks, p, "IC-18", "사람의 결정 없이 확정·기각된 관계", false, OntologyDecisionService.UNDECIDED);
+        stop(checks);
         result.put("mergeRelationMs", ms(t));
     }
 
