@@ -1,11 +1,13 @@
 /**
- * Ontology view (docs/ontology 01 CQ-01–08): what a change of a method, SQL or column would affect, what to test again, affected flows
- * without a test, what the analysis could not tell, looking around the entities, and the snapshots loaded.
+ * Ontology view (docs/ontology 01 CQ-01–12): what a change of a method, SQL, column, table or API would affect, broken screen calls, what to
+ * test again, flows and rules without a test, the data of a test case, requirements and defects, what the analysis could not tell, looking
+ * around the entities, and the snapshots loaded.
  */
 (() => {
   const { $, el, button, field, input, select, badge } = Tg;
   const { enc, LEVEL, base, table, named, link, box, loading, failed, stats, GAP, CONF, cls } = Ont;
-  const TABS = [['impact', '변경 영향'], ['retest', '재실행 대상'], ['untested', '테스트 없는 흐름'], ['gaps', '분석 공백'], ['browse', '개체 탐색'], ['snapshots', '적재 이력']];
+  const TABS = [['impact', '변경 영향'], ['calls', '화면 호출'], ['retest', '재실행 대상'], ['untested', 'TC 없는 흐름'], ['rules', 'TC 없는 규칙'], ['data', 'TC 데이터'], ['quality', '요구사항·결함'], ['gaps', '분석 공백'],
+    ['browse', '개체 탐색'], ['snapshots', '적재 이력']];
   let state = {};
   let turn = 0;
 
@@ -40,7 +42,7 @@
       box(null, host).appendChild(el('p', 'ex-empty', '이 시스템에는 적재된 온톨로지가 없습니다. [적재 이력] 탭에서 분석 결과를 적재하세요.'));
       return;
     }
-    ({ impact, retest, untested, gaps, browse, snapshots })[state.tab](host);
+    ({ impact, calls, retest, untested, rules, data, quality, gaps, browse, snapshots })[state.tab](host);
   }
 
   /** Runs a query into host; an answer that comes after the page went on is dropped. */
@@ -65,10 +67,18 @@
   function impact(host) {
     const pick = box('무엇이 바뀐다고 가정할까요?', host);
     pick.appendChild(el('p', 'ex-hint', '실제로 바꾸지 않고, 바뀌면 어디에 영향이 가는지 봅니다. 검색은 최신 스냅샷에서 합니다.'));
-    pick.appendChild(Ont.picker(system(), ['Method', 'SqlStatement', 'DbColumn'], (x, c) => go({ tab: 'impact', type: c, key: x.key }), { value: state.type, testid: 'on-target' }));
+    pick.appendChild(Ont.picker(system(), ['Method', 'SqlStatement', 'DbColumn', 'DbTable', 'EntryPoint'], (x, c) => go({ tab: 'impact', type: c, key: x.key }), { value: state.type, testid: 'on-target' }));
     const out = el('div');
     host.appendChild(out);
     if (!state.key) return;
+    if (state.type === 'DbTable') {
+      load(out, query('/table-readers', state.sql ? { table: state.key, sql: state.sql } : { table: state.key }), (r) => drawReaders(out, r));
+      return;
+    }
+    if (state.type === 'EntryPoint') {
+      load(out, query('/api-callers', { entry: state.key }), (r) => drawCallers(out, r));
+      return;
+    }
     let call;
     if (state.type === 'DbColumn') {
       const dot = state.key.lastIndexOf('.');
@@ -121,6 +131,191 @@
     d.appendChild(el('summary', null, title + ' ' + rows.length + '건'));
     d.appendChild(table(headers, rows.map(cells)));
     host.appendChild(d);
+  }
+
+  // ================================================================== CQ-03, 04: a table or an API as the target
+
+  function drawAnswer(b, r, texts) {
+    const [c] = ANSWER[r.answer] || ['unknown'];
+    const a = el('div', 'on-answer ' + c);
+    a.dataset.testid = 'on-answer';
+    a.append(el('b', null, r.answer), el('span', null, texts[r.answer] || ''));
+    b.appendChild(a);
+  }
+
+  const short = (text) => el('span', 'on-short', text);
+  const candidate = (x) => (x.candidate ? badge(Ont.STATUS, 'CANDIDATE') : '');
+
+  function drawReaders(host, r) {
+    const b = box('테이블 ' + r.target.name, host);
+    b.dataset.testid = 'on-readers';
+    b.appendChild(el('p', 'ex-hint', r.target.key + (r.target.sql ? ' · ' + r.target.sql + ' 하나만 바뀔 때' : ' · 이 테이블에 쓰는 SQL이 바뀔 때') + ' · 스냅샷 #' + r.snapshotId));
+    drawAnswer(b, r, { '영향 있음': '바뀐 값을 읽는 기능이 있습니다.', '판단 불가': '후보만 있거나 분석하지 못한 부분이 있어 영향이 없다고 말할 수 없습니다.',
+      '영향 없음 확인': r.writers.length ? '바뀐 값을 읽는 기능이 없습니다.' : '이 테이블에 쓰는 SQL이 없습니다.' });
+    if (r.incomplete) {
+      b.appendChild(el('p', r.onlyCommonGaps ? 'ex-hint' : 'on-note', r.onlyCommonGaps ? '분석 공백은 모든 테이블에 똑같이 해당하는 것뿐이고, 이 테이블만의 공백은 없습니다.'
+        : '분석하지 못한 부분이 있어 아래 목록보다 영향이 더 있을 수 있습니다.'));
+    }
+    b.appendChild(stats([['쓰는 SQL', r.writers.length], ['조회 기능', r.flows.filter((x) => x.query).length], ['읽으며 쓰는 기능', r.flows.filter((x) => !x.query).length], ['분석 공백', r.gaps.length]]));
+    group(b, '이 테이블에 쓰는 SQL', r.writers, ['SQL', '종류', '쓰는 컬럼', '흐름', '위치', ''], (x) => [named(x.name, x.key), short(x.stmtType), x.columns.join(', ') || '-', x.flows, Ont.place(x.file, x.line),
+      x.key === r.target.sql ? link('전체 보기', () => go({ tab: 'impact', type: 'DbTable', key: r.target.key })) : link('이 SQL만', () => go({ tab: 'impact', type: 'DbTable', key: r.target.key, sql: x.key }))]);
+    group(b, '영향받는 기능', r.flows, ['기능', '종류', '화면', 'TC', '읽는 SQL과 이유', ''], (x) => {
+      const why = el('div');
+      x.sqls.forEach((q) => why.appendChild(named(q.name + ': ' + q.reason + (q.columns.length ? ' (' + q.columns.join(', ') + ')' : ''), Ont.place(q.file, q.line))));
+      return [named(x.name, x.key), x.query ? '조회' : '조회+변경', x.screens.join(', ') || '-', x.testCases || '없음', why, candidate(x)];
+    }, true);
+    group(b, '이 테이블을 읽지만 바뀌는 컬럼은 읽지 않는 SQL', r.otherReaders, ['SQL', '읽는 컬럼'], (x) => [named(x.name, x.key), x.columns.join(', ') || '-']);
+    group(b, '분석 공백', r.gaps, ['종류', '대상', '이유'], (x) => [GAP[x.type] || x.type, x.on || '-', x.reason]);
+  }
+
+  function drawCallers(host, r) {
+    const b = box('API ' + r.target.name, host);
+    b.dataset.testid = 'on-callers';
+    b.appendChild(el('p', 'ex-hint', '이 API를 없애거나 주소·입력을 바꿀 때 · 스냅샷 #' + r.snapshotId));
+    drawAnswer(b, r, { '영향 있음': '이 API를 호출하는 화면이 있습니다.', '판단 불가': '확인하지 못한 화면 호출이 있어 영향이 없다고 말할 수 없습니다.', '영향 없음 확인': '이 API를 호출하는 화면이 없습니다. 다른 시스템의 호출은 분석 대상이 아닙니다.' });
+    if (r.answer === '영향 있음' && r.incomplete) b.appendChild(el('p', 'on-note', '확인하지 못한 화면 호출이 있어 아래 목록보다 더 있을 수 있습니다.'));
+    group(b, '호출하는 화면', r.screens, ['화면', '메뉴', '버튼·이벤트', '신뢰도'], (x) => {
+      const ui = el('div');
+      x.buttons.forEach((u) => ui.appendChild(named(u.name, [u.type, u.line ? u.line + '행' : ''].filter(Boolean).join(' · '))));
+      const c = el('span');
+      c.append(conf(x), ' ', candidate(x));
+      return [named(x.name, x.file), x.menus.join(', ') || '-', x.buttons.length ? ui : '화면을 열 때 등', c];
+    }, true);
+    group(b, '분석 공백', r.gaps, ['종류', '화면', '이유'], (x) => [GAP[x.type] || x.type, x.on || '-', x.reason + (x.line ? ' (' + x.line + '행)' : '')]);
+  }
+
+  // ================================================================== CQ-04: calls the changes broke
+
+  function calls(host) {
+    const b = box('이번 변경으로 끊길 수 있는 화면 호출', host);
+    const out = el('div');
+    b.appendChild(out);
+    load(out, query('/broken-calls'), (r) => {
+      drawAnswer(out, { answer: { '있음': '영향 있음', '없음 확인': '영향 없음 확인' }[r.answer] || r.answer }, {
+        '영향 있음': '바뀌거나 없어진 API를 부르는 화면이 있습니다.', '영향 없음 확인': '끊긴 화면 호출이 없습니다.',
+        '판단 불가': r.compared ? '맞는 API를 찾지 못한 화면 호출이 있습니다. 소스를 확인해야 합니다.' : '비교할 이전 화면 분석이 없어 판단할 수 없습니다.' });
+      if (!r.calls.length) return;
+      const REVIEW = { CHECKED: ['확인함', 'b-confirmed'], NA_WAIT: ['해당 없음 승인 대기', 'b-wait'], NA: ['해당 없음', 'b-none'] };
+      out.appendChild(stats([['호출', r.calls.length], ['확실히 끊김', r.calls.filter((x) => x.severity === 'HIGH').length], ['확인 필요', r.calls.filter((x) => x.severity !== 'HIGH').length]]));
+      out.appendChild(table(['위험', '화면', '버튼·이벤트', '호출', '이유', '검토'], r.calls.map((x) => [x.severity === 'HIGH' ? el('span', 'badge b-fail', '끊김') : el('span', 'badge b-draft', '확인 필요'), named(x.screen, x.menu),
+        x.button || '-', named(x.call, Ont.place(x.file, x.line)), x.message, x.review ? badge(REVIEW, x.review) : short('미검토')]), { testid: 'on-calls' }));
+    });
+  }
+
+  // ================================================================== CQ-09: rules without a test case
+
+  const KIND = { ALLOWED: '허용값', REJECTED: '거부값', THRESHOLD: '한계값', CODE: '구분값', CONDITIONAL: '조건', DYN_SQL: 'SQL 조건' };
+
+  function rules(host) {
+    const b = box('TC가 확인하지 않는 업무 규칙', host);
+    b.appendChild(el('p', 'ex-hint', '소스의 조건문과 SQL 조건에서 찾은 입력값 규칙입니다. 어느 TC의 입력도 그 조건을 만족하지 않으면 여기에 나옵니다.'));
+    const scope = select([['ALL', '전체 흐름'], ['TESTED', 'TC가 있는 흐름만'], ['AFFECTED', '이번 변경에 영향받은 흐름만']], state.scope || 'ALL');
+    scope.dataset.testid = 'on-rule-scope';
+    const options = el('input');
+    options.type = 'checkbox';
+    options.checked = state.options === 'true';
+    options.dataset.testid = 'on-rule-options';
+    const again = () => go({ tab: 'rules', scope: scope.value, options: options.checked ? 'true' : '' });
+    scope.addEventListener('change', again);
+    options.addEventListener('change', again);
+    const bar = el('div', 'ex-filters');
+    bar.append(field('범위', scope), field('정렬·페이지 조건 포함', options));
+    const out = el('div');
+    b.append(bar, out);
+    load(out, query('/untested-rules', { scope: scope.value, options: options.checked }), (r) => {
+      if (!r.loaded) {
+        empty(out, '스냅샷 #' + r.snapshotId + '에는 업무 규칙이 없어 판단할 수 없습니다. 업무 규칙은 이 기능이 생긴 뒤에 적재한 스냅샷부터 있습니다.');
+        return;
+      }
+      const c = r.counts;
+      const s = stats([['규칙', c.rules], ['TC 없음', c.untested], ['그중 TC가 있는 흐름', c.untestedInTestedFlows], ['코드값', c.codeValues], ['TC 없는 코드값', c.untestedCodeValues]]);
+      s.dataset.testid = 'on-rule-stats';
+      out.appendChild(s);
+      if (!options.checked && c.listOptions) out.appendChild(el('p', 'ex-hint', '정렬 순서나 페이지 크기만 정하는 조건 ' + c.listOptions + '건은 뺐습니다.'));
+      if (c.limitedFlows) out.appendChild(el('p', 'on-note', '흐름 ' + c.limitedFlows + '개는 너무 커서 규칙을 끝까지 찾지 못했습니다.'));
+      if (!r.rules.length) {
+        empty(out, c.rules ? '모든 규칙에 TC가 있습니다.' : '이 범위에는 규칙이 없습니다.');
+        return;
+      }
+      if (c.untested > r.rules.length) out.appendChild(el('p', 'ex-hint', 'TC가 있는 흐름, 변경에 영향받은 흐름 순서로 앞의 ' + r.rules.length + '건만 보입니다. 범위를 좁히세요.'));
+      out.appendChild(table(['흐름', '규칙', '종류', '소스', '흐름의 TC'], r.rules.map((x) => {
+        const f = el('div');
+        if (x.level) f.append(badge(LEVEL, x.level), ' ');
+        f.append(x.flow);
+        return [f, x.name, short(KIND[x.kind] || x.kind), named(x.text || '-', Ont.place(x.file, x.line)), x.flowHasTestCase ? '있음' : '없음'];
+      }), { testid: 'on-rules' }));
+      group(out, 'TC가 쓰지 않은 코드값', r.codes, ['입력값', 'TC 없는 값', 'TC 있는 값'], (x) => [named(x.group.split('|')[1], x.group.split('|')[0]), x.untested.join(', '), x.tested.join(', ') || '-']);
+    });
+  }
+
+  // ================================================================== CQ-11: the data a test case needs
+
+  function data(host) {
+    const pick = box('어느 TC의 데이터를 볼까요?', host);
+    pick.appendChild(Ont.picker(system(), ['TestCase'], (x) => go({ tab: 'data', key: x.key }), { testid: 'on-data-tc' }));
+    if (!state.key) return;
+    const out = el('div');
+    host.appendChild(out);
+    load(out, query('/test-data', { testCase: state.key }), (r) => {
+      const b = box(r.target.name || r.target.key, out);
+      b.dataset.testid = 'on-data';
+      const h = el('p', 'ex-hint', r.target.key + ' · ');
+      h.appendChild(badge(Tg.STATUS, r.target.status));
+      b.appendChild(h);
+      b.appendChild(el('p', r.answer === '없음 확인' ? null : r.incomplete ? 'on-note' : null, r.answer === '있음' ? '실행 전에 준비할 데이터가 있습니다.' + (r.incomplete ? ' 다만 아래 분석 공백 때문에 더 필요할 수 있습니다.' : '')
+        : r.answer === '없음 확인' ? '미리 준비할 데이터가 없습니다.' : '필요한 데이터를 다 알 수 없습니다. 아래 분석 공백을 사람이 확인해야 합니다.'));
+      if (r.prep) {
+        const SRC = { LOGIN: '로그인 사용자', INPUT: 'TC 입력값', CONST: '고정값', PICKED: '조회한 행', UNKNOWN: '알 수 없음' };
+        b.appendChild(el('h4', null, '데이터를 고르는 방법'));
+        if (r.prep.note) b.appendChild(el('p', null, r.prep.note));
+        if (r.prep.sqlKey) b.appendChild(el('p', 'ex-hint', '조회 SQL: ' + r.prep.sqlKey));
+        if (r.prep.sql) b.appendChild(el('pre', 'on-sql', r.prep.sql));
+        if (r.prep.values.length) b.appendChild(table(['조건', '값의 출처', '값'], r.prep.values.map((x) => [x.name, SRC[x.source] || x.source, x.value == null ? '-' : typeof x.value === 'object' ? JSON.stringify(x.value) : x.value])));
+      }
+      if (r.tables.length) {
+        b.appendChild(el('h4', null, '테이블'));
+        b.appendChild(table(['테이블', '쓰임', '키', '조회 조건', '꼭 있어야 하는 값', '코드값'], r.tables.map((x) => {
+          const codes = el('div');
+          x.codes.forEach((c) => codes.appendChild(el('div', null, c.column + ': ' + c.values.join(', ') + (c.confirmed ? '' : ' (추정)'))));
+          return [named(x.name, x.key), [x.needed && '미리 있어야 함', x.checked && '결과 확인'].filter(Boolean).join(', '), x.keys.join(', ') || '-', x.conditions.join(', ') || '-', x.required.join(', ') || '-', x.codes.length ? codes : '-'];
+        }), { testid: 'on-data-tables' }));
+      }
+      group(b, '분석 공백', r.gaps, ['종류', '대상', '이유'], (x) => [GAP[x.type] || x.type, x.on || '-', x.reason], true);
+    });
+  }
+
+  // ================================================================== CQ-10, 12: requirements and defects
+
+  const drawRuns = (host, d) => host.appendChild(stats([['판정된 공식 실행', d.officialRuns], ['차단되어 판정 못 함', d.blockedRuns], ['결함 등록 안 한 실패', d.failuresWithoutDefect]]));
+
+  function quality(host) {
+    const out = el('div');
+    host.appendChild(out);
+    const target = state.type && state.key ? { type: state.type === 'DbTable' ? 'TABLE' : 'FLOW', key: state.key } : {};
+    load(out, Promise.all([query('/requirement-coverage'), query('/defect-history', target)]), ([q, d]) => {
+      const b = box('요구사항별 검증 결과', out);
+      b.dataset.testid = 'on-requirements';
+      if (!q.registered) {
+        empty(b, '이 시스템에 등록된 요구사항이 없어 판단할 수 없습니다. 요구사항을 등록하고 시나리오에 연결하면 여기에 나옵니다.');
+      } else {
+        const ST = { PASSED: ['모두 성공', 'b-pass'], FAILED: ['실패 있음', 'b-fail'], NOT_RUN: ['실행 안 한 TC 있음', 'b-draft'], NO_CASE: ['TC 없음', 'b-stale'], UNSURE: ['연결 확인 필요', 'b-wait'] };
+        b.appendChild(stats(Object.entries(q.counts).map(([k, n]) => [ST[k][0], n])));
+        if (q.registered > q.requirements.length) b.appendChild(el('p', 'ex-hint', '앞의 ' + q.requirements.length + '건만 보입니다.'));
+        b.appendChild(table(['요구사항', '업무', '상태', 'TC', '실행함'], q.requirements.map((x) => [named(x.name, x.key), x.bizArea || '-', badge(ST, x.state), x.testCases.length, x.executed])));
+      }
+      const f = box('결함 이력' + (d.target ? ': ' + d.target.name : ''), out);
+      f.dataset.testid = 'on-defects';
+      if (d.target) f.appendChild(link('시스템 전체 보기', () => go({ tab: 'quality' })));
+      if (!d.defects.length) {
+        empty(f, d.answer === '없음 확인' ? '성공·실패로 판정된 공식 실행 ' + d.officialRuns + '건에 결함이 없습니다.' : d.failuresWithoutDefect ? '등록된 결함은 없지만 결함으로 등록하지 않은 실패가 있어 결함이 없다고 말할 수 없습니다.' : '성공·실패로 판정된 공식 실행이 없어 결함이 없다고 말할 수 없습니다.');
+        drawRuns(f, d);
+        return;
+      }
+      f.appendChild(stats([['결함', d.defects.length], ['두 번 이상 발생', d.repeated]]));
+      drawRuns(f, d);
+      f.appendChild(table(['결함', '심각도', '상태', '발생', '처음', '마지막', '흐름', '확인한 테이블'], d.defects.map((x) => [named(x.name, x.key), x.severity || '-', x.status || '-', x.occurrences + '회', x.firstAt || '-', x.lastAt || '-',
+        x.flows.join(', ') || '-', x.tables.join(', ') || '-'])));
+    });
   }
 
   // ================================================================== CQ-05, 07, 08
@@ -416,7 +611,7 @@
 
   function browse(host) {
     const pick = box('개체 찾기', host);
-    pick.appendChild(Ont.picker(system(), ['Method', 'SqlStatement', 'DbTable', 'DbColumn', 'EntryPoint', 'TransactionFlow', 'Screen', 'Menu', 'JavaType', 'TestScenario', 'TestCase', 'Defect'],
+    pick.appendChild(Ont.picker(system(), ['Method', 'SqlStatement', 'DbTable', 'DbColumn', 'EntryPoint', 'TransactionFlow', 'Screen', 'Menu', 'JavaType', 'BusinessRule', 'Requirement', 'TestScenario', 'TestCase', 'Defect'],
       (x, c) => go({ tab: 'browse', type: c, entity: x.entityId }), { value: state.type, testid: 'on-entity' }));
     if (!latest()) pick.appendChild(el('p', 'on-note', '개체 탐색은 고른 스냅샷과 관계없이 최신 스냅샷을 보여줍니다.'));
     if (!state.entity) return;
@@ -428,7 +623,7 @@
   const PROP = {
     filePath: '파일', line: '줄', stereotype: '계층', entry: '진입점', argCount: '인자 수', stmtType: 'SQL 종류', dataType: '자료형', length: '길이', comment: '설명', pkPosition: 'PK 순서', nullable: 'NULL 허용',
     owner: '소유자', inDictionary: 'DB 딕셔너리', url: 'URL', httpMethod: 'HTTP 메서드', route: '경로', path: '메뉴 경로', entryUrl: '연결 URL', stepCount: '단계 수', maxDepth: '최대 깊이', truncated: '단계 제한에서 잘림',
-    status: '상태', priority: '우선순위', riskLevel: '위험도', dynamic: '동적 SQL', dollar: '${} 사용', used: '사용', severity: '심각도',
+    status: '상태', priority: '우선순위', riskLevel: '위험도', dynamic: '동적 SQL', dollar: '${} 사용', used: '사용', severity: '심각도', op: '비교', value: '값',
   };
 
   function drawEntity(host, r) {
@@ -437,14 +632,16 @@
     const h = el('div', 'ex-head');
     h.append(el('h2', null, r.name || r.key), el('span', 'badge b-none', cls(r.type)));
     if (r.closedAt) h.appendChild(el('span', 'badge b-stale', '스냅샷 #' + r.closedAt + '에서 사라짐'));
-    if (['Method', 'SqlStatement', 'DbColumn'].includes(r.type) && !r.closedAt) h.appendChild(button('바뀌면 어디에 영향?', 'btn-sec', () => go({ tab: 'impact', type: r.type, key: r.key }), 'on-to-impact'));
+    if (r.type === 'TestCase' && !r.closedAt) h.appendChild(button('필요한 데이터', 'btn-sec', () => go({ tab: 'data', key: r.key }), 'on-to-data'));
+    if (['TransactionFlow', 'DbTable'].includes(r.type) && !r.closedAt) h.appendChild(button('결함 이력', 'btn-sec', () => go({ tab: 'quality', type: r.type, key: r.key }), 'on-to-defects'));
+    if (['Method', 'SqlStatement', 'DbColumn', 'DbTable', 'EntryPoint'].includes(r.type) && !r.closedAt) h.appendChild(button('바뀌면 어디에 영향?', 'btn-sec', () => go({ tab: 'impact', type: r.type, key: r.key }), 'on-to-impact'));
     b.append(h, el('p', 'ex-hint', r.entityKey));
     const m = el('div', 'ex-meta');
     Object.entries(PROP).forEach(([k, label]) => {
       if (r.props[k] == null || r.props[k] === '') return;
       const v = r.props[k];
       const d = el('div');
-      d.append(el('span', null, label), v === true ? '예' : v === false ? '아니오' : String(v));
+      d.append(el('span', null, r.type === 'BusinessRule' && k === 'path' ? '입력값' : label), v === true ? '예' : v === false ? '아니오' : String(v));
       m.appendChild(d);
     });
     b.appendChild(m);
@@ -562,7 +759,8 @@
       go({ tab: state.tab });
     });
     await fillSnapshots();
-    state = { tab: TABS.some(([t]) => t === h.get('tab')) ? h.get('tab') : 'impact', type: h.get('type'), key: h.get('key'), entity: h.get('entity') };
+    state = { tab: TABS.some(([t]) => t === h.get('tab')) ? h.get('tab') : 'impact', type: h.get('type'), key: h.get('key'), entity: h.get('entity'), sql: h.get('sql'), scope: h.get('scope'),
+      options: h.get('options') };
     render();
   }
 

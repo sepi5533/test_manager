@@ -10,6 +10,7 @@ const Ont = (() => {
     Method: '메서드', SqlStatement: 'SQL', DbTable: '테이블', DbColumn: '컬럼', EntryPoint: 'API·진입점', TransactionFlow: '업무 흐름', Screen: '화면', Menu: '메뉴',
     JavaType: '타입', TestScenario: '시나리오', TestCase: 'TC', Defect: '결함', UiElement: '화면 요소', KnowledgeGap: '분석 공백', ChangeItem: '변경', ImpactFinding: '영향',
     ChangeSet: '변경 묶음', TestResult: '실행 결과', BizDomain: '업무', Module: '모듈', System: '시스템', Requirement: '요구사항',
+    BusinessRule: '업무 규칙', CodeValue: '코드값',
   };
   /** relation: [name, seen from its source, seen from its target] */
   const REL = {
@@ -26,6 +27,8 @@ const Ont = (() => {
     causesImpact: ['영향의 원인', '일으킨 영향', '원인이 된 변경'], affectsEntity: ['영향 대상', '영향받은 대상', '이 대상이 받은 영향'],
     verifiesFlow: ['흐름 검증', '검증하는 흐름', '검증하는 시나리오'], hasTestCase: ['시나리오의 TC', 'TC', '속한 시나리오'], checksTable: ['테이블 확인', '확인하는 테이블', '확인하는 TC'],
     startsFromScreen: ['시작 화면', '시작하는 화면', '여기서 시작하는 TC'], executesCase: ['TC 실행', '실행한 TC', '실행 결과'], revealsDefect: ['결함 발견', '발견한 결함', '발견한 실행'],
+    coversRequirement: ['요구사항 검증', '검증하는 요구사항', '검증하는 시나리오'], governsFlow: ['흐름의 규칙', '적용되는 흐름', '업무 규칙'], comparesCode: ['규칙의 코드값', '비교하는 코드값', '비교하는 규칙'],
+    allowsCode: ['컬럼의 코드값', '들어가는 코드값', '저장되는 컬럼'], exercisesRule: ['규칙 확인', '확인하는 규칙', '확인하는 TC'],
     retestsDefect: ['결함 재시험', '재시험한 결함', '재시험 결과'], limitsAnalysisOf: ['분석 한계', '알 수 없는 대상', '분석 공백'],
   };
   const STATUS = {
@@ -53,6 +56,7 @@ const Ont = (() => {
     CALL_UNRESOLVED: '대상을 알 수 없는 호출', SQL_DYNAMIC: '실행할 때 정해지는 SQL', SQL_PARSE: '소속을 알 수 없는 컬럼', API_UNMATCHED: '연결할 API를 못 찾은 화면 호출',
     FLOW_TRUNCATED: '단계 제한에서 잘린 흐름', DB_META_MISSING: 'DB 딕셔너리에 없는 테이블', SQL_UNMAPPED: '실행하는 메서드를 못 찾은 SQL', NO_CALLER: '부르는 곳을 못 찾은 메서드',
     HUB_STOPPED: '공통 메서드에서 멈춤', NO_ENTRY: 'API까지 이어지지 않음', SQL: 'SQL',
+    RULE_LIMIT: '규칙을 끝까지 찾지 못한 흐름', NO_DATA_PREP: '대상 행을 고르지 못한 TC', UNRESOLVED_BIND: '값을 알 수 없는 검증 조건', SQL_MISSING: '없어진 조회 SQL', NO_SCREEN_RUN: '화면 분석 없음',
   };
 
   const cls = (c) => CLS[c] || c;

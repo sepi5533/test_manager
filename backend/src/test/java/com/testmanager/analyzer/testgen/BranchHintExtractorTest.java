@@ -82,6 +82,11 @@ class BranchHintExtractorTest {
     }
 
     @Test
+    void anEmptyValueInAListIsNoValue() {
+        assertThat(hints("if (!List.of(\"\", \"Y\", \"N\").contains(req.type())) throw bad();")).containsExactly("ALLOWED type=Y", "ALLOWED type=N");
+    }
+
+    @Test
     void oneComparedValueMakesOneAlternate() {
         List<Candidate> c = cases("if (\"A\".equals(req.type())) go();");
         assertThat(c).extracting(Candidate::tcKey).containsExactly("N", "A:type=A");

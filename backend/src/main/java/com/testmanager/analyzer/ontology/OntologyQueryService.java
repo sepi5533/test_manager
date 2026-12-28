@@ -26,7 +26,7 @@ import com.testmanager.analyzer.ontology.OntologyGraph.Entity;
 import com.testmanager.analyzer.ontology.OntologyGraph.Link;
 
 /**
- * The first competency questions (docs/ontology 01, 4장: CQ-01, 02, 05, 06, 07, 08) answered from the ontology store only, with the same
+ * The first competency questions (docs/ontology 01, 4장: CQ-01, 02, 05, 06, 07, 08; the others: {@link OntologyTraceService}) answered from the ontology store only, with the same
  * impact rules as the analysis. Every answer names its snapshot and is one of 영향 있음, 영향 없음 확인, 판단 불가.
  */
 @Service
@@ -44,7 +44,7 @@ public class OntologyQueryService {
     private record Cached(String key, OntologyGraph graph) {
     }
 
-    private record Snapshot(long id, String system, long be, Long fe, String loadedAt) {
+    record Snapshot(long id, String system, long be, Long fe, String loadedAt) {
     }
 
     public OntologyQueryService(DataSource dataSource, RulePolicy policy) {
@@ -473,7 +473,7 @@ public class OntologyQueryService {
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<Long, Entity> flows = affectedFlows(s, g);
         flows.forEach((flow, found) -> {
-            boolean tested = g.in("verifiesFlow", flow).stream().anyMatch(v -> !g.out("hasTestCase", v.other()).isEmpty());
+            boolean tested = g.in("verifiesFlow", flow).stream().anyMatch(v -> g.out("hasTestCase", v.other()).stream().anyMatch(t -> !"RETIRED".equals(g.entities.get(t.other()).text("status"))));
             if (!tested) {
                 Entity f = g.entities.get(flow);
                 Set<String> screens = new java.util.TreeSet<>();
@@ -493,7 +493,7 @@ public class OntologyQueryService {
     // ------------------------------------------------------------------ looking around in the latest snapshot
 
     /** Classes a person looks for by name; changes and findings are asked for as questions. */
-    static final List<String> SEARCHABLE = List.of("Method", "SqlStatement", "DbTable", "DbColumn", "EntryPoint", "TransactionFlow", "Screen", "Menu", "JavaType", "TestScenario", "TestCase", "Defect");
+    static final List<String> SEARCHABLE = List.of("Method", "SqlStatement", "DbTable", "DbColumn", "EntryPoint", "TransactionFlow", "Screen", "Menu", "JavaType", "TestScenario", "TestCase", "Defect", "Requirement", "BusinessRule");
     private static final int PER_RELATION = 50;
 
     /** Entities of a class whose name or key contains the words; a name that is or starts with them comes first. */
@@ -656,7 +656,7 @@ public class OntologyQueryService {
 
     // ------------------------------------------------------------------ helpers
 
-    private Snapshot snapshot(String system, Long id) {
+    Snapshot snapshot(String system, Long id) {
         List<Snapshot> l = jdbc.query("SELECT SNAPSHOT_ID, BE_RUN_ID, FE_RUN_ID, TO_CHAR(LOADED_AT, 'YYYY-MM-DD HH24:MI:SS.FF3') FROM ONT_SNAPSHOT WHERE SYSTEM_CODE = :s AND STATUS = 'LOADED'"
                 + " AND (:id IS NULL OR SNAPSHOT_ID = :id) ORDER BY SNAPSHOT_ID DESC FETCH FIRST 1 ROW ONLY", new MapSqlParameterSource("s", system).addValue("id", id, java.sql.Types.NUMERIC), (rs, n) -> {
             long fe = rs.getLong(3);
@@ -668,7 +668,7 @@ public class OntologyQueryService {
         return l.get(0);
     }
 
-    private OntologyGraph graph(Snapshot s) {
+    OntologyGraph graph(Snapshot s) {
         String key = s.id() + "|" + s.loadedAt() + "|" + jdbc.queryForObject("SELECT NVL(MAX(ACTION_LOG_ID), 0) FROM ONT_ACTION_LOG WHERE SYSTEM_CODE = :s", Map.of("s", s.system()), Long.class);
         Cached c = cached;
         if (c != null && c.key().equals(key)) {
@@ -703,7 +703,7 @@ public class OntologyQueryService {
     }
 
     /** Flow → its finding: level and confidence (LOW: reached over candidates only). */
-    private Map<Long, Entity> affectedFlows(Snapshot s, OntologyGraph g) {
+    Map<Long, Entity> affectedFlows(Snapshot s, OntologyGraph g) {
         Map<Long, Entity> m = new LinkedHashMap<>();
         for (Entity f : findings(s, "ENTRY")) {
             Entity flow = g.byKey.get("flow:" + s.system() + ":" + f.key().substring(f.key().indexOf("|ENTRY|") + 7));
@@ -753,11 +753,11 @@ public class OntologyQueryService {
         return order.indexOf(a) >= order.indexOf(b) ? a : b;
     }
 
-    private static Map<String, Object> answer(Snapshot s, String question) {
+    static Map<String, Object> answer(Snapshot s, String question) {
         return row("question", question, "snapshotId", s.id(), "beRunId", s.be(), "feRunId", s.fe());
     }
 
-    private static Map<String, Object> row(Object... kv) {
+    static Map<String, Object> row(Object... kv) {
         Map<String, Object> m = new LinkedHashMap<>();
         for (int i = 0; i < kv.length; i += 2) {
             m.put((String) kv[i], kv[i + 1]);

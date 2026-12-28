@@ -30,3 +30,4 @@ table[data-testid="on-review"] td:first-child, table[data-testid="on-review"] td
 .on-pick-cell [hidden] { display: none; }
 table[data-testid="on-retest"] td:nth-child(2), table[data-testid="on-retest"] td:nth-child(5) { white-space: nowrap; }
 #on-main > div > div > .ex-box + .ex-box { margin-top: 0.8rem; }
+.on-short { white-space: nowrap; }

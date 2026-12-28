@@ -73,7 +73,7 @@ public final class BranchHintExtractor {
     private static final Pattern EQ_VAR_FIRST = Pattern.compile("(" + CHAIN + ")\\s*\\.\\s*equals(?:IgnoreCase)?\\(\\s*\"([^\"]{1,30})\"\\s*\\)");
     private static final Pattern CONTAINS = Pattern.compile("(?:List\\.of|Set\\.of|Arrays\\.asList)\\(((?:\\s*\"[^\"]*\"\\s*,?)+)\\)\\s*\\.\\s*contains\\(\\s*"
             + OPERAND + "\\s*\\)");
-    private static final Pattern LITERAL = Pattern.compile("\"([^\"]{1,30})\"");
+    private static final Pattern LITERAL = Pattern.compile("\"([^\"]*)\"");
     private static final Pattern ENUM_CMP = Pattern.compile("([\\w.()]+?)\\s*(==|!=)\\s*([A-Z]\\w*\\.[A-Z][A-Z0-9_]*)\\b");
     private static final Pattern SWITCH = Pattern.compile("switch\\s*\\(\\s*([\\w.()]+?)\\s*\\)\\s*\\{");
     private static final String LABEL = "(?:\"[^\"]{1,30}\"|[A-Z][A-Z0-9_]*|\\d+)";
@@ -95,6 +95,11 @@ public final class BranchHintExtractor {
     }
 
     public static List<BranchHint> extract(TestGenFacts f, ParamSchema schema) {
+        return extract(f, schema, MAX_CODE_HINTS);
+    }
+
+    /** With another limit of hints from the code than the one cases are made from. */
+    public static List<BranchHint> extract(TestGenFacts f, ParamSchema schema, int maxCodeHints) {
         List<BranchHint> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         // 1. dynamic SQL tests of the flow's statements
@@ -130,12 +135,12 @@ public final class BranchHintExtractor {
         }
         for (Object[] sn : snippets) {
             Long id = (Long) sn[0];
-            if (!done.add(id) || code >= MAX_CODE_HINTS) {
+            if (!done.add(id) || code >= maxCodeHints) {
                 continue;
             }
             Integer stepSeq = (Integer) sn[1];
             String text = stripComments(f.getSnippets().get(id));
-            code += codeHints(out, seen, schema, text, stepSeq, MAX_CODE_HINTS - code);
+            code += codeHints(out, seen, schema, text, stepSeq, maxCodeHints - code);
         }
         // 3. validator / external steps
         for (TestGenFacts.Step s : f.getSteps()) {
@@ -190,6 +195,9 @@ public final class BranchHintExtractor {
             String kind = guardKind(text, m.start(), m.end());
             Matcher v = LITERAL.matcher(m.group(1));
             for (int i = 0; i < MAX_VALUES_PER_LIST && v.find() && out.size() - before < budget; i++) {
+                if (v.group(1).isBlank() || v.group(1).length() > 30) {
+                    continue; // "" in the list says the input may be left out
+                }
                 add(out, seen, schema, kind, var, "=", v.group(1), stepSeq, line(text, m.start()));
             }
         }

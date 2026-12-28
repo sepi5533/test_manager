@@ -9,7 +9,7 @@ import java.util.Set;
 public final class OntologySchema {
 
     /** Design documents 0.4. */
-    public static final String VERSION = "0.4.3-poc";
+    public static final String VERSION = "0.5.0-poc";
 
     public record Rel(String name, Set<String> from, Set<String> to) {
     }
@@ -20,7 +20,7 @@ public final class OntologySchema {
             "DbTable", "DbColumn", "TransactionFlow", "TestScenario", "TestCase");
 
     public static final List<String> CLASSES = List.of("System", "Module", "Menu", "Screen", "UiElement", "EntryPoint", "Method", "JavaType",
-            "SqlStatement", "DbTable", "DbColumn", "TransactionFlow", "BizDomain", "Requirement", "ChangeSet", "ChangeItem", "ImpactFinding",
+            "SqlStatement", "DbTable", "DbColumn", "TransactionFlow", "BizDomain", "Requirement", "BusinessRule", "CodeValue", "ChangeSet", "ChangeItem", "ImpactFinding",
             "TestScenario", "TestCase", "TestResult", "Defect", "KnowledgeGap");
 
     /** Records of an event: they stay valid when a later snapshot does not have them. */
@@ -50,13 +50,18 @@ public final class OntologySchema {
             rel("includesMethod", "TransactionFlow", "Method"),
             rel("includesSql", "TransactionFlow", "SqlStatement"),
             rel("ownsFlow", "BizDomain", "TransactionFlow"),
+            rel("governsFlow", "BusinessRule", "TransactionFlow"),
+            rel("comparesCode", "BusinessRule", "CodeValue"),
+            rel("allowsCode", "DbColumn", "CodeValue"),
             rel("containsChange", "ChangeSet", "ChangeItem"),
             new Rel("changesEntity", Set.of("ChangeItem"), CHANGE_TARGET),
             rel("causesImpact", "ChangeItem", "ImpactFinding"),
             new Rel("affectsEntity", Set.of("ImpactFinding"), IMPACT_TARGET),
             rel("verifiesFlow", "TestScenario", "TransactionFlow"),
+            rel("coversRequirement", "TestScenario", "Requirement"),
             rel("hasTestCase", "TestScenario", "TestCase"),
             rel("checksTable", "TestCase", "DbTable"),
+            rel("exercisesRule", "TestCase", "BusinessRule"),
             rel("startsFromScreen", "TestCase", "Screen"),
             rel("executesCase", "TestResult", "TestCase"),
             rel("revealsDefect", "TestResult", "Defect"),

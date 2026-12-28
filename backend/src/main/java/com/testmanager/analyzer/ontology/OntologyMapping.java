@@ -47,6 +47,13 @@ final class OntologyMapping {
     private static final String FINDING = key("finding",
             "TO_CHAR(i.BASE_RUN_ID) || '-' || TO_CHAR(i.RUN_ID) || '|' || i.DOMAIN || '|' || i.OBJ_TYPE || '|' || i.OBJ_KEY");
 
+    private static final String RULE = key("rule", "f.FLOW_KEY || '|' || b.PARAM_PATH || '|' || b.OP || '|' || b.RULE_VALUE");
+    private static final String CODE = key("code", "b.CODE_GROUP || '|' || b.RULE_VALUE");
+    /** Rules of the RUN with their flow; the marks of flows with too many conditions are gaps. */
+    private static final String RULES = "TB_BUSINESS_RULE b JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = b.FLOW_ID WHERE b.RUN_ID = :be AND b.RULE_KIND <> 'LIMIT'";
+    /** Inputs that only order or page a list (docs/ontology 02): tested once for a common part, not in every flow. */
+    private static final String LIST_OPTION = "CASE WHEN REGEXP_LIKE(b.PARAM_PATH, '(^|[.])(sort|order|direction|page|searchtype$|size$|rows$|limit$|offset$)[A-Za-z]*$', 'i') THEN 'true' ELSE 'false' END";
+
     /** Methods that start a process, one row per URL: METHOD_ID, METHOD_KEY, ENTRY_KEY, ENTRY_NAME, URL. */
     private static final String ENTRIES = """
             (SELECT m.METHOD_ID, m.METHOD_KEY, m.ENTRY_TYPE, m.HTTP_METHOD, u.URL,
@@ -114,9 +121,12 @@ final class OntologyMapping {
                     JSON_OBJECT('gapType' VALUE 'FLOW_TRUNCATED', 'reason' VALUE '흐름이 단계 제한에서 잘림 (' || f.STEP_COUNT || '단계)' ABSENT ON NULL)
                FROM TB_ANALYSIS_FLOW f WHERE f.RUN_ID = :be AND f.TRUNCATED_YN = 'Y'
              UNION ALL
+             SELECT 'RULE_LIMIT', %s, '-', NVL(f.HTTP_METHOD, f.ENTRY_TYPE) || ' ' || f.URL_PATH, JSON_OBJECT('gapType' VALUE 'RULE_LIMIT', 'reason' VALUE '조건이 많아 업무 규칙을 일부만 읽음')
+               FROM TB_BUSINESS_RULE b JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = b.FLOW_ID WHERE b.RUN_ID = :be AND b.RULE_KIND = 'LIMIT'
+             UNION ALL
              SELECT 'DB_META_MISSING', t.TABLE_KEY, '-', t.TABLE_NAME,
                     JSON_OBJECT('gapType' VALUE 'DB_META_MISSING', 'reason' VALUE '대상 DB 딕셔너리에 없는 테이블')
-               FROM %s t WHERE t.IN_DICT = 'N')""".formatted(METHOD, SQL, SCREEN, FLOW, TABLES);
+               FROM %s t WHERE t.IN_DICT = 'N')""".formatted(METHOD, SQL, SCREEN, FLOW, FLOW, TABLES);
 
     private static final String GAP = key("gap", "g.GAP_TYPE || '|' || g.TK || '|' || g.DISC");
 
@@ -174,6 +184,11 @@ final class OntologyMapping {
         l.add(new EntityMap("BizDomain", "SELECT " + key("biz", "x.BIZ_CODE") + " AS K, MIN(x.BIZ_NAME) AS N, NULL AS P FROM TB_TEST_BIZ_CODE x WHERE x.PROJECT_CODE = :sys AND x.USE_YN = 'Y' GROUP BY x.BIZ_CODE", null));
         l.add(new EntityMap("Requirement", "SELECT " + key("requirement", "x.REQ_ID") + " AS K, x.REQ_NAME AS N, JSON_OBJECT('bizArea' VALUE x.BIZ_AREA, 'priority' VALUE x.PRIORITY ABSENT ON NULL) AS P"
                 + " FROM TB_TEST_REQUIREMENT x WHERE x.PROJECT_CODE = :sys", "SELECT COUNT(*) FROM TB_TEST_REQUIREMENT WHERE PROJECT_CODE = :sys"));
+        l.add(new EntityMap("BusinessRule", "SELECT " + RULE + " AS K, b.PARAM_PATH || ' ' || b.OP || ' ' || b.RULE_VALUE AS N, JSON_OBJECT('kind' VALUE b.RULE_KIND, 'path' VALUE b.PARAM_PATH, 'op' VALUE b.OP, 'value' VALUE b.RULE_VALUE, "
+                + "'listOption' VALUE " + LIST_OPTION + " FORMAT JSON, 'filePath' VALUE b.FILE_PATH, 'line' VALUE b.LINE_NO ABSENT ON NULL) AS P FROM " + RULES,
+                "SELECT COUNT(*) FROM TB_BUSINESS_RULE WHERE RUN_ID = :be AND RULE_KIND <> 'LIMIT'"));
+        l.add(new EntityMap("CodeValue", "SELECT " + CODE + " AS K, b.PARAM_PATH || ' ' || b.RULE_VALUE AS N, JSON_OBJECT('group' VALUE b.CODE_GROUP, 'path' VALUE b.PARAM_PATH, 'value' VALUE b.RULE_VALUE, "
+                + "'listOption' VALUE " + LIST_OPTION + " FORMAT JSON ABSENT ON NULL) AS P FROM " + RULES + " AND b.CODE_GROUP IS NOT NULL", null));
         l.add(new EntityMap("ChangeSet", "SELECT " + CHANGESET + " AS K, 'RUN ' || c.BASE_RUN_ID || ' → ' || c.RUN_ID AS N, JSON_OBJECT('baseRunId' VALUE c.BASE_RUN_ID, 'runId' VALUE c.RUN_ID, "
                 + yn("toolDiff", "c.TOOL_DIFF_YN") + " ABSENT ON NULL) AS P FROM TB_CHG_RUN c WHERE c.RUN_ID IN (:be, :fe) AND c.STATUS = 'DONE' AND c.BASE_RUN_ID IS NOT NULL", null));
         l.add(new EntityMap("ChangeItem", "SELECT " + CHANGE + " AS K, c.OBJ_NAME AS N, JSON_OBJECT('chgId' VALUE c.CHG_ID, 'domain' VALUE c.DOMAIN, 'objType' VALUE c.OBJ_TYPE, 'changeType' VALUE c.CHANGE_TYPE, "
@@ -273,6 +288,12 @@ final class OntologyMapping {
         l.add(rel("ownsFlow", "TEST_ASSET", "TEST_SCENARIO_MASTER", key("biz", "x.BIZ_CODE"), FLOW,
                 "FROM TEST_SCENARIO_MASTER x JOIN TB_ANALYSIS_FLOW f ON f.RUN_ID = :be AND f.FLOW_KEY_HASH = x.FLOW_KEY_HASH WHERE x.PROJECT_CODE = :sys AND x.STATUS <> 'RETIRED'"
                         + " AND EXISTS (SELECT 1 FROM TB_TEST_BIZ_CODE b WHERE b.PROJECT_CODE = :sys AND b.USE_YN = 'Y' AND b.BIZ_CODE = x.BIZ_CODE)"));
+        // business rules: read from the source text by patterns, so less sure than what the parser says
+        l.add(new RelationMap("governsFlow", "AST", "TB_BUSINESS_RULE", select(RULE, FLOW, "'-'", "'MEDIUM'", "'ASSERTED'", "NULL") + "FROM " + RULES));
+        l.add(new RelationMap("comparesCode", "AST", "TB_BUSINESS_RULE", select(RULE, CODE, "'-'", "'MEDIUM'", "'ASSERTED'", "JSON_OBJECT('op' VALUE b.OP)") + "FROM " + RULES + " AND b.CODE_GROUP IS NOT NULL"));
+        // the only column of the flow's SQL with the name of the input: a guess for a person to confirm
+        l.add(new RelationMap("allowsCode", "RULE_INFERENCE", "TB_BUSINESS_RULE", select("t.COLUMN_PREFIX || b.COLUMN_NAME", CODE, "'-'", "'LOW'", "'CANDIDATE'", "NULL")
+                + "FROM TB_BUSINESS_RULE b JOIN " + TABLES + " t ON t.RAW_NAME = b.TABLE_NAME WHERE b.RUN_ID = :be AND b.CODE_GROUP IS NOT NULL AND b.COLUMN_NAME IS NOT NULL"));
         // changes and findings
         l.add(rel("containsChange", "AST", "TB_CHG_ITEM", CHANGESET, CHANGE, "FROM " + CHANGES + " c"));
         for (String t : List.of("method|METHOD", "sql|SQL", "screen|SCREEN", "screen|ROUTE", "menu|MENU")) {
@@ -311,6 +332,14 @@ final class OntologyMapping {
                 + "FROM TEST_SCENARIO_MASTER x JOIN ONT_ENTITY_ALIAS a ON LOWER(RAWTOHEX(STANDARD_HASH(SUBSTR(a.ALIAS_KEY, INSTR(a.ALIAS_KEY, ':', 1, 2) + 1), 'SHA256'))) = TRIM(x.FLOW_KEY_HASH)"
                 + " JOIN ONT_ENTITY o ON o.ENTITY_ID = a.ENTITY_ID AND o.SYSTEM_CODE = :sys AND o.CLASS_NAME = 'TransactionFlow' JOIN ONT_STG_ENTITY e ON e.KEY_HASH = o.KEY_HASH"
                 + " WHERE x.PROJECT_CODE = :sys AND NOT EXISTS (SELECT 1 FROM TB_ANALYSIS_FLOW f WHERE f.RUN_ID = :be AND f.FLOW_KEY_HASH = x.FLOW_KEY_HASH)"));
+        // an ID the generator did not put there was typed by a person; one matched by its pattern is a candidate
+        l.add(new RelationMap("coversRequirement", "TEST_ASSET", "TEST_SCENARIO_MASTER", select(global("scenario", "x.SCENARIO_ID"), key("requirement", "x.REQ_ID"), "'-'", "DECODE(x.MATCHED, 'Y', 'LOW', 'HIGH')",
+                "DECODE(x.MATCHED, 'Y', 'CANDIDATE', 'ASSERTED')", "JSON_OBJECT('match' VALUE DECODE(x.MATCHED, 'Y', 'PATTERN', 'PERSON'))") + "FROM (SELECT s.SCENARIO_ID, q.REQ_ID,"
+                + " CASE WHEN NOT JSON_EXISTS(s.ORIGIN_JSON, '$.header.reqId') OR INSTR(', ' || JSON_VALUE(s.ORIGIN_JSON, '$.header.reqId' RETURNING VARCHAR2(4000)) || ',', ', ' || q.REQ_ID || ',') > 0 THEN 'Y' ELSE 'N' END AS MATCHED"
+                + " FROM TEST_SCENARIO_MASTER s JOIN TB_TEST_REQUIREMENT q ON q.PROJECT_CODE = s.PROJECT_CODE"
+                + " AND INSTR(',' || REPLACE(JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(4000)), ' ') || ',', ',' || REPLACE(q.REQ_ID, ' ') || ',') > 0 WHERE s.PROJECT_CODE = :sys) x"));
+        l.add(new RelationMap("exercisesRule", "TEST_ASSET", "TB_BUSINESS_RULE_TC", select(global("testcase", "x.TC_ID"), RULE, "x.RESULT", "'MEDIUM'", "'DERIVED'", "NULL")
+                + "FROM TB_BUSINESS_RULE_TC x JOIN " + RULES.replace("TB_BUSINESS_RULE b JOIN", "TB_BUSINESS_RULE b ON b.RUN_ID = x.RUN_ID AND b.RULE_SEQ = x.RULE_SEQ JOIN")));
         l.add(rel("hasTestCase", "TEST_ASSET", "TEST_CASE_SPEC", global("scenario", "s.SCENARIO_ID"), global("testcase", "x.TC_ID"),
                 "FROM TEST_CASE_SPEC x JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = x.SCENARIO_ID WHERE s.PROJECT_CODE = :sys"));
         l.add(rel("checksTable", "TEST_ASSET", "TEST_DATA_AND_QUERY", global("testcase", "x.TC_ID"), "t.TABLE_KEY",

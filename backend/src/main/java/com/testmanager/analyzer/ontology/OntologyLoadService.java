@@ -214,6 +214,10 @@ public class OntologyLoadService {
         sourceChecks(p, checks);
         stop(checks);
 
+        long r = System.nanoTime();
+        result.put("businessRules", BusinessRules.store(jdbc, system, be, fe));
+        result.put("businessRuleMs", ms(r));
+
         // stage
         jdbc.update("DELETE FROM ONT_STG_ENTITY", Map.of());
         jdbc.update("DELETE FROM ONT_STG_RELATION", Map.of());
@@ -307,6 +311,9 @@ public class OntologyLoadService {
                 + " AND NOT EXISTS (SELECT 1 FROM TB_ANALYSIS_FLOW f WHERE f.RUN_ID = :be AND f.FLOW_KEY_HASH = s.FLOW_KEY_HASH)");
         count(checks, p, "IC-04", "하나의 URL을 여러 메서드가 처리", true, "SELECT COUNT(*) FROM (SELECT HTTP_METHOD, URL_PATH FROM TB_SRC_METHOD WHERE RUN_ID = :be AND ENTRY_TYPE = 'REST'"
                 + " GROUP BY HTTP_METHOD, URL_PATH HAVING COUNT(*) > 1)");
+        count(checks, p, "IC-06", "시나리오에 적힌 요구사항 ID가 등록되어 있음", true, "SELECT COUNT(*) FROM TEST_SCENARIO_MASTER s CROSS APPLY (SELECT TRIM(REGEXP_SUBSTR(JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(4000)),"
+                + " '[^,]+', 1, LEVEL)) AS ID FROM DUAL CONNECT BY LEVEL <= NVL(REGEXP_COUNT(JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(4000)), ','), 0) + 1) q"
+                + " WHERE s.PROJECT_CODE = :sys AND s.STATUS <> 'RETIRED' AND q.ID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TB_TEST_REQUIREMENT r WHERE r.PROJECT_CODE = :sys AND REPLACE(r.REQ_ID, ' ') = REPLACE(q.ID, ' '))");
         count(checks, p, "IC-05", "대상 DB 딕셔너리에 없는 테이블", true, "SELECT COUNT(DISTINCT u.TABLE_NAME) FROM TB_SQL_TABLE_USE u WHERE u.RUN_ID = :be AND NOT EXISTS (SELECT 1 FROM TB_DB_COLUMN_META d"
                 + " WHERE d.PROJECT_CODE = :sys AND d.TABLE_NAME = REGEXP_SUBSTR(u.TABLE_NAME, '[^.]+$'))");
     }

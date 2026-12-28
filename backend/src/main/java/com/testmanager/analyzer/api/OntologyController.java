@@ -17,9 +17,10 @@ import com.testmanager.analyzer.ontology.OntologyDecisionService;
 import com.testmanager.analyzer.ontology.OntologyLoadService;
 import com.testmanager.analyzer.ontology.OntologyQueryService;
 import com.testmanager.analyzer.ontology.OntologyRetestService;
+import com.testmanager.analyzer.ontology.OntologyTraceService;
 import com.testmanager.analyzer.ontology.ScenarioReviewService;
 
-/** Ontology (docs/ontology): loading a RUN pair, the first competency questions and the decisions of people. snapshotId omitted: the latest one. */
+/** Ontology (docs/ontology): loading a RUN pair, the competency questions and the decisions of people. snapshotId omitted: the latest one. */
 @RestController
 @RequestMapping("/api/v1/ontology/{systemCode}")
 public class OntologyController {
@@ -45,9 +46,11 @@ public class OntologyController {
     private final OntologyRetestService retests;
     private final ImpactReviewService reviews;
     private final ScenarioReviewService scenarios;
+    private final OntologyTraceService traces;
 
     public OntologyController(OntologyLoadService loader, OntologyQueryService queries, OntologyDecisionService decisions, OntologyRetestService retests, ImpactReviewService reviews,
-                              ScenarioReviewService scenarios) {
+                              ScenarioReviewService scenarios, OntologyTraceService traces) {
+        this.traces = traces;
         this.retests = retests;
         this.reviews = reviews;
         this.scenarios = scenarios;
@@ -96,6 +99,46 @@ public class OntologyController {
     @GetMapping("/untested-flows")
     public Map<String, Object> untested(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId) {
         return queries.untested(systemCode, snapshotId);
+    }
+
+    /** table: OWNER.NAME or NAME; sql: only this writing SQL changes. */
+    @GetMapping("/table-readers")
+    public Map<String, Object> tableReaders(@PathVariable String systemCode, @RequestParam String table, @RequestParam(required = false) String sql, @RequestParam(required = false) Long snapshotId) {
+        return traces.tableReaders(systemCode, snapshotId, table, sql);
+    }
+
+    /** entry: the key of an API, e.g. POST /api/v1/approvals/{id}. */
+    @GetMapping("/api-callers")
+    public Map<String, Object> callers(@PathVariable String systemCode, @RequestParam String entry, @RequestParam(required = false) Long snapshotId) {
+        return traces.callers(systemCode, snapshotId, entry);
+    }
+
+    @GetMapping("/broken-calls")
+    public Map<String, Object> brokenCalls(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId) {
+        return traces.brokenCalls(systemCode, snapshotId);
+    }
+
+    /** scope: ALL, TESTED (flows with a test case), AFFECTED; options: with the inputs that only sort or page a list. */
+    @GetMapping("/untested-rules")
+    public Map<String, Object> untestedRules(@PathVariable String systemCode, @RequestParam(required = false) String scope, @RequestParam(defaultValue = "false") boolean options,
+                                             @RequestParam(required = false) Long snapshotId) {
+        return traces.untestedRules(systemCode, snapshotId, scope, options);
+    }
+
+    @GetMapping("/requirement-coverage")
+    public Map<String, Object> requirements(@PathVariable String systemCode, @RequestParam(required = false) String requirement, @RequestParam(required = false) Long snapshotId) {
+        return traces.requirements(systemCode, snapshotId, requirement);
+    }
+
+    @GetMapping("/test-data")
+    public Map<String, Object> testData(@PathVariable String systemCode, @RequestParam String testCase, @RequestParam(required = false) Long snapshotId) {
+        return traces.testData(systemCode, snapshotId, testCase);
+    }
+
+    /** type: FLOW or TABLE with its key; none: every defect. */
+    @GetMapping("/defect-history")
+    public Map<String, Object> defects(@PathVariable String systemCode, @RequestParam(required = false) String type, @RequestParam(required = false) String key, @RequestParam(required = false) Long snapshotId) {
+        return traces.defects(systemCode, snapshotId, type, key);
     }
 
     @GetMapping("/equivalence")

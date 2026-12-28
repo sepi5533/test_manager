@@ -1,6 +1,7 @@
 package com.testmanager.analyzer.ontology;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -81,9 +82,10 @@ final class OntologyGraph {
 
     /** Classes and relations of the code, screens and tests; columns, changes and findings are asked for directly. */
     private static final List<String> CLASSES = List.of("Method", "SqlStatement", "DbTable", "EntryPoint", "TransactionFlow", "Screen", "Menu", "TestScenario",
-            "TestCase", "JavaType", "KnowledgeGap", "Defect", "TestResult");
+            "TestCase", "JavaType", "KnowledgeGap", "Defect", "TestResult", "Requirement", "BusinessRule", "CodeValue");
     private static final List<String> RELATIONS = List.of("callsMethod", "implementsMethod", "executesSql", "readsTable", "writesTable", "startsAt", "invokesHandler", "includesMethod",
-            "includesSql", "verifiesFlow", "hasTestCase", "callsApi", "reachesScreen", "includesScreen", "usesType", "limitsAnalysisOf", "executesCase", "revealsDefect");
+            "includesSql", "verifiesFlow", "hasTestCase", "callsApi", "reachesScreen", "includesScreen", "usesType", "limitsAnalysisOf", "executesCase", "revealsDefect",
+            "checksTable", "coversRequirement", "governsFlow", "comparesCode", "exercisesRule");
 
     /** analyzed: as the analyzer found it, without the decisions of people. */
     OntologyGraph(NamedParameterJdbcTemplate jdbc, String system, long snapshotId, boolean analyzed, List<Entity> changes, Map<String, List<String>> baseCallers,
@@ -94,9 +96,7 @@ final class OntologyGraph {
         Map<Long, String> past = pastKeys(jdbc, system, snapshotId);
         jdbc.query("SELECT e.ENTITY_ID, e.CLASS_NAME, e.ENTITY_KEY, e.NAME, e.PROPS_JSON FROM ONT_ENTITY e WHERE e.SYSTEM_CODE = :sys AND e.CLASS_NAME IN (:c) AND "
                 + validAt("e", "ENTITY", "ENTITY_ID"), p, rs -> {
-            Entity e = entity(rs.getLong(1), rs.getString(2), past.getOrDefault(rs.getLong(1), rs.getString(3)), rs.getString(4), rs.getString(5));
-            entities.put(e.id(), e);
-            byKey.put(e.key(), e);
+            add(entity(rs.getLong(1), rs.getString(2), past.getOrDefault(rs.getLong(1), rs.getString(3)), rs.getString(4), rs.getString(5)));
         });
         jdbc.query("SELECT a.ALIAS_KEY, a.ENTITY_ID, e.ENTITY_KEY FROM ONT_ENTITY_ALIAS a JOIN ONT_ENTITY e ON e.ENTITY_ID = a.ENTITY_ID WHERE e.SYSTEM_CODE = :sys ORDER BY a.UNTIL_SNAPSHOT", p, rs -> {
             aliases.put(rs.getString(1), rs.getLong(2));
@@ -113,11 +113,27 @@ final class OntologyGraph {
             if (analyzed && "verifiesFlow".equals(rel) && OntologyMapping.ALIAS.equals(q)) {
                 return;
             }
-            String c = strength(rs.getString(5), st);
-            out.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(s, k -> new ArrayList<>(4)).add(new Link(t, q, c, st));
-            in.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(t, k -> new ArrayList<>(4)).add(new Link(s, q, c, st));
+            link(rel, s, t, q, strength(rs.getString(5), st), st);
         });
         this.impact = impactGraph(changes, baseCallers, baseSqlMethods);
+    }
+
+    /** A graph put together by hand, for tests of the questions. */
+    OntologyGraph(Collection<Entity> entities, List<Object[]> links) {
+        this.snapshotId = 0;
+        entities.forEach(this::add);
+        links.forEach(l -> link((String) l[0], (Long) l[1], (Long) l[2], (String) l[3], (String) l[4], (String) l[5]));
+        this.impact = null;
+    }
+
+    private void add(Entity e) {
+        entities.put(e.id(), e);
+        byKey.put(e.key(), e);
+    }
+
+    private void link(String rel, long s, long t, String qualifier, String conf, String status) {
+        out.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(s, k -> new ArrayList<>(4)).add(new Link(t, qualifier, conf, status));
+        in.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(t, k -> new ArrayList<>(4)).add(new Link(s, qualifier, conf, status));
     }
 
     static Entity entity(long id, String cls, String key, String name, String props) {
