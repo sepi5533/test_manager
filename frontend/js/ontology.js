@@ -2,11 +2,12 @@
  * Ontology view (docs/ontology 01 CQ-01–12, 16, 17): what a change of a method, SQL, column, table or API would affect, broken screen calls,
  * the risk of the flows and what the changes mean, what to test again, flows and rules without a test, techniques the tests lack, the data of
  * a test case, requirements and defects, what the analysis could not tell, looking around the entities, and the snapshots loaded.
+ * Questions in words are in ontology-ask.js.
  */
 (() => {
   const { $, el, button, field, input, select, badge } = Tg;
   const { enc, LEVEL, base, table, named, link, box, loading, failed, stats, GAP, CONF, MEANING, RISK, cls } = Ont;
-  const TABS = [['impact', '변경 영향'], ['calls', '화면 호출'], ['risk', '리스크'], ['changes', '변경 의미'], ['retest', '재실행 대상'], ['untested', 'TC 없는 흐름'], ['rules', 'TC 없는 규칙'], ['techniques', '빠진 기법'], ['data', 'TC 데이터'], ['quality', '요구사항·결함'], ['gaps', '분석 공백'],
+  const TABS = [['ask', '질문하기'], ['impact', '변경 영향'], ['calls', '화면 호출'], ['risk', '리스크'], ['changes', '변경 의미'], ['retest', '재실행 대상'], ['untested', 'TC 없는 흐름'], ['rules', 'TC 없는 규칙'], ['techniques', '빠진 기법'], ['data', 'TC 데이터'], ['quality', '요구사항·결함'], ['gaps', '분석 공백'],
     ['browse', '개체 탐색'], ['snapshots', '적재 이력']];
   let state = {};
   let turn = 0;
@@ -42,7 +43,13 @@
       box(null, host).appendChild(el('p', 'ex-empty', '이 시스템에는 적재된 온톨로지가 없습니다. [적재 이력] 탭에서 분석 결과를 적재하세요.'));
       return;
     }
-    ({ impact, calls, risk, changes, retest, untested, rules, techniques, data, quality, gaps, browse, snapshots })[state.tab](host);
+    const q = OntAsk.questionOf(state);
+    if (q) {
+      const p = el('p', 'on-explain');
+      p.appendChild(button('AI로 설명', 'btn-sec', () => OntAsk.start(state, go), 'on-explain'));
+      main.insertBefore(p, host);
+    }
+    ({ ask: (h) => OntAsk.render(h, { system: system(), snapshot: snapshot(), state, go }), impact, calls, risk, changes, retest, untested, rules, techniques, data, quality, gaps, browse, snapshots })[state.tab](host);
   }
 
   /** Runs a query into host; an answer that comes after the page went on is dropped. */
@@ -1021,7 +1028,7 @@
       go({ tab: state.tab });
     });
     await fillSnapshots();
-    state = { tab: TABS.some(([t]) => t === h.get('tab')) ? h.get('tab') : 'impact', type: h.get('type'), key: h.get('key'), entity: h.get('entity'), sql: h.get('sql'), scope: h.get('scope'),
+    state = { tab: TABS.some(([t]) => t === h.get('tab')) ? h.get('tab') : 'ask', q: h.get('q'), asked: h.get('asked'), type: h.get('type'), key: h.get('key'), entity: h.get('entity'), sql: h.get('sql'), scope: h.get('scope'),
       options: h.get('options'), level: h.get('level'), meaning: h.get('meaning') };
     render();
   }

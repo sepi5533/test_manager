@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.testmanager.analyzer.ontology.ImpactReviewService;
+import com.testmanager.analyzer.ontology.OntologyAskService;
 import com.testmanager.analyzer.ontology.OntologyDecisionService;
 import com.testmanager.analyzer.ontology.OntologyLoadService;
 import com.testmanager.analyzer.ontology.OntologyQueryService;
@@ -49,9 +50,11 @@ public class OntologyController {
     private final ScenarioReviewService scenarios;
     private final OntologyTraceService traces;
     private final OntologyRiskService risks;
+    private final OntologyAskService asks;
 
     public OntologyController(OntologyLoadService loader, OntologyQueryService queries, OntologyDecisionService decisions, OntologyRetestService retests, ImpactReviewService reviews,
-                              ScenarioReviewService scenarios, OntologyTraceService traces, OntologyRiskService risks) {
+                              ScenarioReviewService scenarios, OntologyTraceService traces, OntologyRiskService risks, OntologyAskService asks) {
+        this.asks = asks;
         this.traces = traces;
         this.risks = risks;
         this.retests = retests;
@@ -183,6 +186,35 @@ public class OntologyController {
     @GetMapping("/entities/{entityId}")
     public Map<String, Object> entity(@PathVariable String systemCode, @PathVariable long entityId) {
         return queries.entity(systemCode, entityId);
+    }
+
+    // ------------------------------------------------------------------ questions in words
+
+    @GetMapping("/ask/questions")
+    public Map<String, Object> questions(@PathVariable String systemCode) {
+        return asks.questions();
+    }
+
+    /** The AI chooses one of the fixed questions; nothing is changed or run. */
+    @PostMapping("/ask")
+    public Map<String, Object> ask(@PathVariable String systemCode, @RequestBody OntologyAskService.Ask b, @RequestHeader(value = "X-User", required = false) String user) {
+        return asks.ask(systemCode, b, user);
+    }
+
+    @PostMapping("/explain")
+    public Map<String, Object> explain(@PathVariable String systemCode, @RequestBody OntologyAskService.Explain b, @RequestHeader(value = "X-User", required = false) String user) {
+        return asks.explain(systemCode, b, user);
+    }
+
+    @GetMapping("/ai-answers")
+    public List<Map<String, Object>> aiAnswers(@PathVariable String systemCode, @RequestParam(defaultValue = "50") int limit) {
+        return asks.history(systemCode, limit);
+    }
+
+    @PostMapping("/ai-answers/{answerId}/feedback")
+    public Map<String, Object> aiFeedback(@PathVariable String systemCode, @PathVariable long answerId, @RequestBody OntologyAskService.Feedback b,
+                                          @RequestHeader(value = "X-User", required = false) String user) {
+        return asks.feedback(systemCode, answerId, b, user);
     }
 
     // ------------------------------------------------------------------ ACT-04

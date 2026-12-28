@@ -37,3 +37,15 @@ table[data-testid="on-changes"] td:nth-child(3), table[data-testid="on-risk"] td
 table[data-testid="on-risk"] td:nth-child(3) small { white-space: normal; }
 #on-main > .ex-tabs { flex-wrap: wrap; row-gap: 2px; }
 table[data-testid="on-risk"] td:nth-child(6) { white-space: nowrap; }
+.on-ask-bar { display: flex; gap: 0.5rem; align-items: center; }
+.on-ask-bar input { flex: 1; min-width: 0; }
+.on-ask-bar button { white-space: nowrap; }
+.on-ask-ex { line-height: 1.9; }
+#on-main .on-ask-ex button.on-link { margin-right: 0.6rem; }
+.on-explain { text-align: right; margin: 0.4rem 0; }
+.on-ai { border-left: 3px solid var(--primary); padding: 0.2rem 0 0.2rem 0.9rem; margin: 0.8rem 0; }
+.on-claims { margin: 0.4rem 0; padding-left: 1.1rem; line-height: 1.7; overflow-wrap: anywhere; }
+.on-rate { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.5rem; }
+.on-rate input { flex: 1; min-width: 160px; max-width: 360px; }
+table[data-testid="on-ask-facts"] tr.sel td { background: #fef9c3; }
+table[data-testid="on-ask-choices"] td:first-child, table[data-testid="on-ask-choices"] td:last-child, table[data-testid="on-ask-unknowns"] td:first-child { white-space: nowrap; overflow-wrap: normal; }
