@@ -37,12 +37,12 @@ final class OntologyMapping {
     }
 
     private static final String METHOD = key("method", "m.METHOD_KEY");
-    private static final String FLOW = key("flow", "f.FLOW_KEY");
+    static final String FLOW = key("flow", "f.FLOW_KEY");
     private static final String SQL = key("sql", "s.SQL_KEY");
     private static final String SCREEN = key("screen", "s.SCREEN_KEY");
     private static final String ELEMENT = key("element", "s.SCREEN_KEY || '|' || e.ELEMENT_KEY");
-    private static final String CHANGESET = key("changeset", "TO_CHAR(c.BASE_RUN_ID) || '-' || TO_CHAR(c.RUN_ID)");
-    private static final String CHANGE = key("change",
+    static final String CHANGESET = key("changeset", "TO_CHAR(c.BASE_RUN_ID) || '-' || TO_CHAR(c.RUN_ID)");
+    static final String CHANGE = key("change",
             "TO_CHAR(c.BASE_RUN_ID) || '-' || TO_CHAR(c.RUN_ID) || '|' || c.DOMAIN || '|' || c.OBJ_TYPE || '|' || c.CHANGE_TYPE || '|' || c.OBJ_KEY");
     private static final String FINDING = key("finding",
             "TO_CHAR(i.BASE_RUN_ID) || '-' || TO_CHAR(i.RUN_ID) || '|' || i.DOMAIN || '|' || i.OBJ_TYPE || '|' || i.OBJ_KEY");
@@ -177,7 +177,8 @@ final class OntologyMapping {
                 + " t ON t.RAW_NAME = u.TABLE_NAME WHERE u.RUN_ID = :be AND u.COLUMN_NAME <> '*' AND NOT EXISTS (SELECT 1 FROM TB_DB_COLUMN_META c WHERE c.PROJECT_CODE = :sys"
                 + " AND c.TABLE_NAME = t.TABLE_NAME AND c.OWNER_NAME = t.OWNER AND c.COLUMN_NAME = u.COLUMN_NAME)", null));
         l.add(new EntityMap("TransactionFlow", "SELECT " + FLOW + " AS K, NVL(u.FLOW_TITLE, TRIM(NVL(f.HTTP_METHOD, f.ENTRY_TYPE) || ' ' || f.URL_PATH)) AS N, JSON_OBJECT('stepCount' VALUE f.STEP_COUNT, "
-                + "'maxDepth' VALUE f.MAX_DEPTH, " + yn("truncated", "f.TRUNCATED_YN") + ", 'flowKeyHash' VALUE TRIM(f.FLOW_KEY_HASH), 'confirmedVersion' VALUE u.VERSION_NO ABSENT ON NULL) AS P FROM TB_ANALYSIS_FLOW f"
+                + "'maxDepth' VALUE f.MAX_DEPTH, " + yn("truncated", "f.TRUNCATED_YN") + ", 'flowKeyHash' VALUE TRIM(f.FLOW_KEY_HASH), 'confirmedVersion' VALUE u.VERSION_NO, 'impactProposed' VALUE q.IMPACT_PROPOSED, 'impactReason' VALUE q.IMPACT_REASON ABSENT ON NULL) AS P"
+                + " FROM TB_ANALYSIS_FLOW f LEFT JOIN TB_FLOW_RISK q ON q.FLOW_ID = f.FLOW_ID"
                 + " LEFT JOIN (SELECT FLOW_KEY_HASH, MAX(VERSION_NO) AS VERSION_NO, MAX(FLOW_TITLE) KEEP (DENSE_RANK LAST ORDER BY VERSION_NO) AS FLOW_TITLE FROM TB_USER_FLOW"
                 + " WHERE PROJECT_CODE = :sys AND STATUS = 'CONFIRMED' GROUP BY FLOW_KEY_HASH) u ON u.FLOW_KEY_HASH = f.FLOW_KEY_HASH WHERE f.RUN_ID = :be",
                 "SELECT COUNT(*) FROM TB_ANALYSIS_FLOW WHERE RUN_ID = :be"));
@@ -189,6 +190,8 @@ final class OntologyMapping {
                 "SELECT COUNT(*) FROM TB_BUSINESS_RULE WHERE RUN_ID = :be AND RULE_KIND <> 'LIMIT'"));
         l.add(new EntityMap("CodeValue", "SELECT " + CODE + " AS K, b.PARAM_PATH || ' ' || b.RULE_VALUE AS N, JSON_OBJECT('group' VALUE b.CODE_GROUP, 'path' VALUE b.PARAM_PATH, 'value' VALUE b.RULE_VALUE, "
                 + "'listOption' VALUE " + LIST_OPTION + " FORMAT JSON ABSENT ON NULL) AS P FROM " + RULES + " AND b.CODE_GROUP IS NOT NULL", null));
+        l.add(new EntityMap("TestTechnique", String.join(" UNION ALL ", TestTechniques.NAMES.entrySet().stream().map(t -> "SELECT " + global("technique", "'" + t.getKey() + "'") + " AS K, '" + t.getValue()
+                + "' AS N, JSON_OBJECT('category' VALUE '명세 기반', 'standard' VALUE 'ISO/IEC/IEEE 29119-4') AS P FROM DUAL").toList()), null));
         l.add(new EntityMap("ChangeSet", "SELECT " + CHANGESET + " AS K, 'RUN ' || c.BASE_RUN_ID || ' → ' || c.RUN_ID AS N, JSON_OBJECT('baseRunId' VALUE c.BASE_RUN_ID, 'runId' VALUE c.RUN_ID, "
                 + yn("toolDiff", "c.TOOL_DIFF_YN") + " ABSENT ON NULL) AS P FROM TB_CHG_RUN c WHERE c.RUN_ID IN (:be, :fe) AND c.STATUS = 'DONE' AND c.BASE_RUN_ID IS NOT NULL", null));
         l.add(new EntityMap("ChangeItem", "SELECT " + CHANGE + " AS K, c.OBJ_NAME AS N, JSON_OBJECT('chgId' VALUE c.CHG_ID, 'domain' VALUE c.DOMAIN, 'objType' VALUE c.OBJ_TYPE, 'changeType' VALUE c.CHANGE_TYPE, "
@@ -200,7 +203,7 @@ final class OntologyMapping {
         l.add(new EntityMap("TestScenario", "SELECT " + global("scenario", "x.SCENARIO_ID") + " AS K, x.SCENARIO_NAME AS N, JSON_OBJECT('status' VALUE x.STATUS, " + yn("stale", "x.STALE_YN")
                 + ", 'specVersion' VALUE x.SPEC_VERSION, 'riskLevel' VALUE JSON_VALUE(x.HEADER_JSON, '$.riskLevel') ABSENT ON NULL) AS P FROM TEST_SCENARIO_MASTER x WHERE x.PROJECT_CODE = :sys", "SELECT COUNT(*) FROM TEST_SCENARIO_MASTER WHERE PROJECT_CODE = :sys"));
         l.add(new EntityMap("TestCase", "SELECT " + global("testcase", "x.TC_ID") + " AS K, x.TC_NAME AS N, JSON_OBJECT('tcType' VALUE x.TC_TYPE, 'priority' VALUE x.PRIORITY, 'status' VALUE x.STATUS, "
-                + "'channel' VALUE x.EXEC_CHANNEL ABSENT ON NULL) AS P FROM TEST_CASE_SPEC x JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = x.SCENARIO_ID WHERE s.PROJECT_CODE = :sys",
+                + "'channel' VALUE x.EXEC_CHANNEL, 'source' VALUE x.SOURCE ABSENT ON NULL) AS P FROM TEST_CASE_SPEC x JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = x.SCENARIO_ID WHERE s.PROJECT_CODE = :sys",
                 "SELECT COUNT(*) FROM TEST_CASE_SPEC x JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = x.SCENARIO_ID WHERE s.PROJECT_CODE = :sys"));
         l.add(new EntityMap("TestResult", "SELECT " + global("result", "x.RESULT_ID") + " AS K, x.EXEC_STATUS || ' ' || TO_CHAR(x.EXEC_DATE, 'YYYY-MM-DD') AS N, JSON_OBJECT('status' VALUE x.EXEC_STATUS, "
                 + "'executedAt' VALUE x.EXEC_DATE, 'mode' VALUE x.EXEC_MODE, 'kind' VALUE x.RESULT_KIND, " + yn("valid", "x.VALID_YN") + " ABSENT ON NULL) AS P FROM TEST_EXEC_RESULT x WHERE x.PROJECT_CODE = :sys"
@@ -338,6 +341,18 @@ final class OntologyMapping {
                 + " CASE WHEN NOT JSON_EXISTS(s.ORIGIN_JSON, '$.header.reqId') OR INSTR(', ' || JSON_VALUE(s.ORIGIN_JSON, '$.header.reqId' RETURNING VARCHAR2(4000)) || ',', ', ' || q.REQ_ID || ',') > 0 THEN 'Y' ELSE 'N' END AS MATCHED"
                 + " FROM TEST_SCENARIO_MASTER s JOIN TB_TEST_REQUIREMENT q ON q.PROJECT_CODE = s.PROJECT_CODE"
                 + " AND INSTR(',' || REPLACE(JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(4000)), ' ') || ',', ',' || REPLACE(q.REQ_ID, ' ') || ',') > 0 WHERE s.PROJECT_CODE = :sys) x"));
+        l.add(new RelationMap("requiresTechnique", "RULE_INFERENCE", "TB_RULE_TECHNIQUE", select(RULE, global("technique", "x.TECHNIQUE"), "'-'", "DECODE(x.TECHNIQUE, 'ST', 'MEDIUM', 'HIGH')", "'DERIVED'",
+                "JSON_OBJECT('ruleId' VALUE x.RULE_ID, 'reason' VALUE x.REASON)") + "FROM TB_RULE_TECHNIQUE x JOIN " + RULES.replace("TB_BUSINESS_RULE b JOIN", "TB_BUSINESS_RULE b ON b.RUN_ID = x.RUN_ID AND b.RULE_SEQ = x.RULE_SEQ JOIN")));
+        // which technique a generated case came from shows in its key (TcKeys); a person says whether it holds, and says it of the cases people wrote
+        l.add(new RelationMap("appliesTechnique", "TEST_ASSET", "TEST_CASE_SPEC", select(global("testcase", "x.TC_ID"), global("technique", "x.T"), "SUBSTR(x.PATH, 1, 400)", "'MEDIUM'", "'CANDIDATE'", "NULL")
+                + "FROM (SELECT c.TC_ID, CASE WHEN REGEXP_LIKE(c.TC_KEY, '^(B:|E:.*:RANGE$)') THEN 'BVA' ELSE 'EP' END AS T, CASE WHEN c.TC_KEY LIKE 'A:%' THEN REGEXP_SUBSTR(c.TC_KEY, '^A:([^=<>!]+)', 1, 1, NULL, 1)"
+                + " ELSE REGEXP_SUBSTR(c.TC_KEY, '^[EB]:(.+):[^:]*$', 1, 1, NULL, 1) END AS PATH FROM TEST_CASE_SPEC c JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = c.SCENARIO_ID"
+                + " WHERE s.PROJECT_CODE = :sys AND REGEXP_LIKE(c.TC_KEY, '^[AEB]:')) x WHERE x.PATH IS NOT NULL"));
+        l.add(new RelationMap("assessesRisk", "RULE_INFERENCE", "TB_FLOW_RISK", select(CHANGESET, FLOW, "'-'", "'MEDIUM'", "'DERIVED'", "JSON_OBJECT('impact' VALUE r.IMPACT_LEVEL, 'impactBy' VALUE r.IMPACT_BY,"
+                + " 'impactReason' VALUE r.IMPACT_REASON, 'likelihood' VALUE r.LIKELIHOOD, 'risk' VALUE r.FINAL_RISK, 'defects' VALUE r.DEFECT_CNT, 'changes' VALUE r.CHANGE_CNT, 'branches' VALUE r.BRANCH_CNT,"
+                + " 'gaps' VALUE r.GAP_CNT, 'policies' VALUE r.POLICY_VERSIONS FORMAT JSON ABSENT ON NULL)")
+                + "FROM TB_CHG_RUN c JOIN (SELECT DISTINCT RUN_ID, OBJ_KEY FROM TB_IMPACT_ITEM WHERE RUN_ID IN (:be, :fe) AND OBJ_TYPE = 'ENTRY') i ON i.RUN_ID = c.RUN_ID JOIN TB_ANALYSIS_FLOW f ON f.RUN_ID = :be AND f.FLOW_KEY = i.OBJ_KEY"
+                + " JOIN TB_FLOW_RISK r ON r.FLOW_ID = f.FLOW_ID WHERE c.STATUS = 'DONE' AND c.BASE_RUN_ID IS NOT NULL"));
         l.add(new RelationMap("exercisesRule", "TEST_ASSET", "TB_BUSINESS_RULE_TC", select(global("testcase", "x.TC_ID"), RULE, "x.RESULT", "'MEDIUM'", "'DERIVED'", "NULL")
                 + "FROM TB_BUSINESS_RULE_TC x JOIN " + RULES.replace("TB_BUSINESS_RULE b JOIN", "TB_BUSINESS_RULE b ON b.RUN_ID = x.RUN_ID AND b.RULE_SEQ = x.RULE_SEQ JOIN")));
         l.add(rel("hasTestCase", "TEST_ASSET", "TEST_CASE_SPEC", global("scenario", "s.SCENARIO_ID"), global("testcase", "x.TC_ID"),

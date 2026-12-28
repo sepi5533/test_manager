@@ -17,6 +17,7 @@ import com.testmanager.analyzer.ontology.OntologyDecisionService;
 import com.testmanager.analyzer.ontology.OntologyLoadService;
 import com.testmanager.analyzer.ontology.OntologyQueryService;
 import com.testmanager.analyzer.ontology.OntologyRetestService;
+import com.testmanager.analyzer.ontology.OntologyRiskService;
 import com.testmanager.analyzer.ontology.OntologyTraceService;
 import com.testmanager.analyzer.ontology.ScenarioReviewService;
 
@@ -47,10 +48,12 @@ public class OntologyController {
     private final ImpactReviewService reviews;
     private final ScenarioReviewService scenarios;
     private final OntologyTraceService traces;
+    private final OntologyRiskService risks;
 
     public OntologyController(OntologyLoadService loader, OntologyQueryService queries, OntologyDecisionService decisions, OntologyRetestService retests, ImpactReviewService reviews,
-                              ScenarioReviewService scenarios, OntologyTraceService traces) {
+                              ScenarioReviewService scenarios, OntologyTraceService traces, OntologyRiskService risks) {
         this.traces = traces;
+        this.risks = risks;
         this.retests = retests;
         this.reviews = reviews;
         this.scenarios = scenarios;
@@ -141,6 +144,31 @@ public class OntologyController {
         return traces.defects(systemCode, snapshotId, type, key);
     }
 
+    /** scope: AFFECTED (flows the changes reached), ALL; level: only this final risk (H, M, L). */
+    @GetMapping("/risk-flows")
+    public Map<String, Object> riskFlows(@PathVariable String systemCode, @RequestParam(required = false) String scope, @RequestParam(required = false) String level, @RequestParam(required = false) Long snapshotId) {
+        return risks.riskFlows(systemCode, snapshotId, scope, level);
+    }
+
+    @GetMapping("/risk-flows/detail")
+    public Map<String, Object> riskFlow(@PathVariable String systemCode, @RequestParam String flow, @RequestParam(required = false) Long snapshotId) {
+        return risks.flow(systemCode, snapshotId, flow);
+    }
+
+    /** scope: ALL, TESTED (flows with a test case), AFFECTED; options: with the inputs that only sort or page a list. */
+    @GetMapping("/missing-techniques")
+    public Map<String, Object> missingTechniques(@PathVariable String systemCode, @RequestParam(required = false) String scope, @RequestParam(defaultValue = "false") boolean options,
+                                                 @RequestParam(required = false) Long snapshotId) {
+        return risks.missingTechniques(systemCode, snapshotId, scope, options);
+    }
+
+    /** meaning: only changes of this meaning (UNKNOWN: none found); objType: METHOD, SQL, MEMBER, ELEMENT, …. */
+    @GetMapping("/changes")
+    public Map<String, Object> changes(@PathVariable String systemCode, @RequestParam(required = false) String meaning, @RequestParam(required = false) String objType, @RequestParam(defaultValue = "200") int limit,
+                                       @RequestParam(required = false) Long snapshotId) {
+        return risks.changes(systemCode, snapshotId, meaning, objType, limit);
+    }
+
     @GetMapping("/equivalence")
     public Map<String, Object> equivalence(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId) {
         return queries.equivalence(systemCode, snapshotId);
@@ -226,6 +254,33 @@ public class OntologyController {
     public Map<String, Object> startRetest(@PathVariable String systemCode, @PathVariable long planId, @RequestBody OntologyRetestService.Start b,
                                            @RequestHeader(value = "X-User", required = false) String user) {
         return retests.start(systemCode, planId, b, user);
+    }
+
+    // ------------------------------------------------------------------ ACT-12, ACT-13: values only a person can settle
+
+    @PostMapping("/risk-assessment")
+    public Map<String, Object> assess(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId, @RequestBody Reason b, @RequestHeader(value = "X-User", required = false) String user) {
+        return risks.assess(systemCode, snapshotId, b.reason(), b.requestId(), user);
+    }
+
+    @PostMapping("/flow-impacts")
+    public Map<String, Object> decideImpact(@PathVariable String systemCode, @RequestBody OntologyRiskService.ImpactDecision b, @RequestHeader(value = "X-User", required = false) String user) {
+        return risks.decideImpact(systemCode, b, user);
+    }
+
+    @PostMapping("/change-meanings")
+    public Map<String, Object> decideMeaning(@PathVariable String systemCode, @RequestBody OntologyRiskService.MeaningDecision b, @RequestHeader(value = "X-User", required = false) String user) {
+        return risks.decideMeaning(systemCode, b, user);
+    }
+
+    @GetMapping("/value-decisions")
+    public List<Map<String, Object>> valueDecisions(@PathVariable String systemCode, @RequestParam(required = false) String status, @RequestParam(defaultValue = "50") int limit) {
+        return risks.decisions(systemCode, status, limit);
+    }
+
+    @PostMapping("/value-decisions/approval")
+    public Map<String, Object> approveValues(@PathVariable String systemCode, @RequestBody OntologyRiskService.ValueApproval b, @RequestHeader(value = "X-User", required = false) String user) {
+        return risks.approve(systemCode, b, user);
     }
 
     // ------------------------------------------------------------------ ACT-05, ACT-02

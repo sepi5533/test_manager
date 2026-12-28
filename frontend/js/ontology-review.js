@@ -105,7 +105,7 @@
   function waiting(host) {
     const out = el('div');
     host.appendChild(out);
-    load(out, ['/decisions?status=REQUESTED&limit=200', '/retest-plans?status=REQUESTED&limit=200', '/impact-reviews'], ([rejected, plans, reviews]) => {
+    load(out, ['/decisions?status=REQUESTED&limit=200', '/retest-plans?status=REQUESTED&limit=200', '/impact-reviews', '/value-decisions?status=REQUESTED&limit=500'], ([rejected, plans, reviews, values]) => {
       const part = (title, rows, testid, draw) => {
         const b = box(title + ' (' + rows.length + ')', out, 'on-panel');
         b.dataset.testid = testid;
@@ -130,8 +130,24 @@
         Ont.approval(one, { requestedBy: g.requestedBy, what: '해당 없음 처리', reason: g.reason, enabled: true },
           (approve, reason, requestId) => Api.put('/api/v1/runs/' + g.runId + '/impact/review/approval', { kind: g.kind, ids: g.items.map((x) => x.id), approve, reason, requestId }), render);
       });
+      // what one person asked at once with one reason is answered at once
+      const asked = new Map();
+      values.forEach((d) => {
+        const k = [d.kind, d.decidedBy, d.snapshotId, d.value, d.reason].join('|');
+        if (!asked.has(k)) asked.set(k, []);
+        asked.get(k).push(d);
+      });
+      part('흐름의 영향도를 낮추거나 변경을 동작 변화 없음으로 보는 결정', [...asked.values()], 'on-wait-values', (one, l) => {
+        const d = l[0];
+        one.appendChild(el('p', null, (d.kind === 'FLOW_IMPACT' ? '흐름의 영향도' : '변경의 의미 ' + l.length + '건') + ' · 스냅샷 #' + d.snapshotId));
+        one.appendChild(table(['대상', '분석 제안', '요청한 값'], l.map((x) => [Ont.natural(x.target), valueText(x.kind, x.proposed), x.value ? valueText(x.kind, x.value) : '제안값으로 되돌림'])));
+        Ont.approval(one, { requestedBy: d.decidedBy, what: d.kind === 'FLOW_IMPACT' ? '영향도 결정' : '동작 변화 없음', reason: d.reason, enabled: true },
+          (approve, reason, requestId) => Api.post(base(system()) + '/value-decisions/approval', { decisionIds: l.map((x) => x.decisionId), approve, reason, requestId }), render);
+      });
     });
   }
+
+  const valueText = (kind, v) => (kind === 'FLOW_IMPACT' ? v : String(v).split(',').map((x) => Ont.MEANING[x] || x).join(', '));
 
   // ================================================================== scenarios of an earlier flow version (ACT-02)
 
@@ -162,6 +178,7 @@
 
   const ENDS = {
     callsMethod: ['Method', 'Method'], executesSql: ['Method', 'SqlStatement'], callsApi: ['Screen', 'EntryPoint'], readsTable: ['SqlStatement', 'DbTable'], writesTable: ['SqlStatement', 'DbTable'],
+    appliesTechnique: ['TestCase', 'TestTechnique'],
   };
 
   function propose(host) {
@@ -222,6 +239,27 @@
       out.appendChild(table(['번호', '관계', '결정', '상태', '사유', '결정자', '승인자'], rows.map((d) => [d.decisionId, d.relation, Ont.ACTION[d.action] || d.action, badge(Ont.DECISION, d.status), d.reason,
         named(d.decidedBy, d.decidedAt), d.approvedBy ? named(d.approvedBy, d.approvedAt + (d.approvalReason ? ' · ' + d.approvalReason : '')) : '-']), { testid: 'on-decisions' }));
     });
+    valueDecisions(host);
+  }
+
+  /** Its own request: load() keeps only the last one of the page. */
+  async function valueDecisions(host) {
+    const out = el('div');
+    box('흐름의 영향도와 변경의 의미를 정한 기록', host).appendChild(out);
+    loading(out);
+    try {
+      const rows = await Api.get(base(system()) + '/value-decisions?limit=200');
+      out.textContent = '';
+      if (!rows.length) {
+        out.appendChild(el('p', 'ex-empty', '아직 정한 값이 없습니다.'));
+        return;
+      }
+      out.appendChild(table(['번호', '구분', '대상', '분석 제안', '정한 값', '상태', '사유', '결정자', '승인자'], rows.map((d) => [d.decisionId, d.kind === 'FLOW_IMPACT' ? '영향도' : '변경 의미', Ont.natural(d.target),
+        valueText(d.kind, d.proposed), d.value ? valueText(d.kind, d.value) : '제안값으로 되돌림', badge(Ont.DECISION, d.status), d.reason, named(d.decidedBy, d.decidedAt),
+        d.approvedBy ? named(d.approvedBy, d.approvedAt + (d.approvalReason ? ' · ' + d.approvalReason : '')) : '-']), { testid: 'on-value-decisions' }));
+    } catch (e) {
+      failed(out, e);
+    }
   }
 
   function actions(host) {

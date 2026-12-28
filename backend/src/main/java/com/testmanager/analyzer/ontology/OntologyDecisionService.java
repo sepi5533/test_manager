@@ -26,9 +26,9 @@ public class OntologyDecisionService {
 
     /** Relations a person may decide on: how the code, the screens and the SQL hang together. Records, structure and gaps are not opinions. */
     static final Set<String> DECIDABLE = Set.of("reachesScreen", "includesScreen", "navigatesTo", "callsApi", "triggersApi", "invokesHandler", "callsMethod", "implementsMethod",
-            "usesType", "executesSql", "readsTable", "writesTable", "readsColumn", "writesColumn", "coversRequirement", "allowsCode");
+            "usesType", "executesSql", "readsTable", "writesTable", "readsColumn", "writesColumn", "coversRequirement", "allowsCode", "appliesTechnique");
     /** Relations a person may add as a candidate: what the analyzer is known to miss. */
-    static final Set<String> PROPOSABLE = Set.of("callsMethod", "executesSql", "callsApi", "readsTable", "writesTable");
+    static final Set<String> PROPOSABLE = Set.of("callsMethod", "executesSql", "callsApi", "readsTable", "writesTable", "appliesTechnique");
 
     /** Hash of the source text a relation was read from: that of its source end; a button has that of its screen. '-' when there is none. */
     static String evidence(String rel, String e) {

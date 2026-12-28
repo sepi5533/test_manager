@@ -10,7 +10,7 @@ const Ont = (() => {
     Method: '메서드', SqlStatement: 'SQL', DbTable: '테이블', DbColumn: '컬럼', EntryPoint: 'API·진입점', TransactionFlow: '업무 흐름', Screen: '화면', Menu: '메뉴',
     JavaType: '타입', TestScenario: '시나리오', TestCase: 'TC', Defect: '결함', UiElement: '화면 요소', KnowledgeGap: '분석 공백', ChangeItem: '변경', ImpactFinding: '영향',
     ChangeSet: '변경 묶음', TestResult: '실행 결과', BizDomain: '업무', Module: '모듈', System: '시스템', Requirement: '요구사항',
-    BusinessRule: '업무 규칙', CodeValue: '코드값',
+    BusinessRule: '업무 규칙', CodeValue: '코드값', TestTechnique: '설계 기법',
   };
   /** relation: [name, seen from its source, seen from its target] */
   const REL = {
@@ -29,6 +29,7 @@ const Ont = (() => {
     startsFromScreen: ['시작 화면', '시작하는 화면', '여기서 시작하는 TC'], executesCase: ['TC 실행', '실행한 TC', '실행 결과'], revealsDefect: ['결함 발견', '발견한 결함', '발견한 실행'],
     coversRequirement: ['요구사항 검증', '검증하는 요구사항', '검증하는 시나리오'], governsFlow: ['흐름의 규칙', '적용되는 흐름', '업무 규칙'], comparesCode: ['규칙의 코드값', '비교하는 코드값', '비교하는 규칙'],
     allowsCode: ['컬럼의 코드값', '들어가는 코드값', '저장되는 컬럼'], exercisesRule: ['규칙 확인', '확인하는 규칙', '확인하는 TC'],
+    requiresTechnique: ['규칙에 필요한 기법', '필요한 기법', '필요한 규칙'], appliesTechnique: ['TC에 적용한 기법', '적용한 기법', '적용한 TC'], assessesRisk: ['흐름의 리스크', '산정한 흐름', '산정한 변경 묶음'],
     retestsDefect: ['결함 재시험', '재시험한 결함', '재시험 결과'], limitsAnalysisOf: ['분석 한계', '알 수 없는 대상', '분석 공백'],
   };
   const STATUS = {
@@ -44,7 +45,13 @@ const Ont = (() => {
     CONFIRM_LIST: '재실행 목록 확정', APPROVE_LIST: '재실행 목록 승인', DENY_LIST: '재실행 목록 반려·철회', FULL_REGRESSION: '전체 회귀로 전환', START_RUN: '테스트 실행',
     CHECK: '영향 확인 완료', REQUEST_NA: '해당 없음 요청', APPROVE_NA: '해당 없음 승인', DENY_NA: '해당 없음 반려·철회', REOPEN: '미검토로 되돌림',
     MARK_STALE: '시나리오 재검토 표시', RETRY_STALE: '재검토 표시 다시 하기',
+    ASSESS: '리스크 산정', SET_IMPACT: '흐름 영향도 결정', SET_MEANING: '변경 의미 결정', APPROVE_VALUE: '영향도·의미 승인', DENY_VALUE: '영향도·의미 반려·철회',
   };
+  /** What a change means; UNKNOWN: the rules found nothing and nobody has said. */
+  const MEANING = {
+    THRESHOLD: '임계치', INPUT: '입력 항목', STATE: '상태 전이', EXTERNAL: '외부 호출', CONDITION: '조건 결합', DATA: '데이터 처리', NONE: '동작 변화 없음', UNKNOWN: '분류 불가',
+  };
+  const RISK = { H: ['H', 'b-fail'], M: ['M', 'b-draft'], L: ['L', 'b-none'] };
   /** State of a list of test cases to run again. */
   const PLAN = {
     REQUESTED: ['승인 대기', 'b-wait'], CONFIRMED: ['확정', 'b-confirmed'], SUPERSEDED: ['다시 확정됨', 'b-none'], DENIED: ['반려', 'b-stale'], WITHDRAWN: ['철회', 'b-none'], EXPIRED: ['만료', 'b-none'],
@@ -363,7 +370,7 @@ const Ont = (() => {
   }
 
   return {
-    CLS, STATUS, DECISION, ACTION, PLAN, LEVEL, CONF, SOURCE, GAP, cls, rel, relFrom, base, natural, place, box, table, named, link, loading, failed, picker, relation, openRelation, waiting, approval, planItems, send, reason,
+    CLS, STATUS, DECISION, ACTION, MEANING, RISK, PLAN, LEVEL, CONF, SOURCE, GAP, cls, rel, relFrom, base, natural, place, box, table, named, link, loading, failed, picker, relation, openRelation, waiting, approval, planItems, send, reason,
     tabs, stats, enc,
   };
 })();

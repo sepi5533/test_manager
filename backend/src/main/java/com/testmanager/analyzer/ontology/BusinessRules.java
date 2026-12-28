@@ -83,6 +83,23 @@ final class BusinessRules {
         return values.isEmpty() ? null : values.stream().anyMatch(v -> holds(r, String.valueOf(v)));
     }
 
+    /** Where the input lies at the limit of a comparison by size: on it (0), one below or above it; null elsewhere. */
+    static Integer edge(Rule r, Object input) {
+        BigDecimal limit = number(r.value());
+        if (limit == null || !r.op().startsWith("<") && !r.op().startsWith(">")) {
+            return null;
+        }
+        List<Object> values = new ArrayList<>();
+        collect(input, r.path(), values);
+        for (Object v : values) {
+            BigDecimal d = number(String.valueOf(v));
+            if (d != null && d.subtract(limit).abs().compareTo(BigDecimal.ONE) <= 0 && d.subtract(limit).stripTrailingZeros().scale() <= 0) {
+                return d.subtract(limit).intValue();
+            }
+        }
+        return null;
+    }
+
     private static void collect(Object at, String path, List<Object> out) {
         if (at instanceof Collection<?> c) {
             c.forEach(x -> collect(x, path, out));
@@ -240,7 +257,7 @@ final class BusinessRules {
                 inputs.getOrDefault(flow.hash(), Map.of()).forEach((tc, input) -> {
                     Boolean ok = satisfied(r, input);
                     if (ok != null) {
-                        links.add(new MapSqlParameterSource("r", be).addValue("s", rows.size()).addValue("tc", tc).addValue("v", ok ? "SATISFIED" : "VIOLATED"));
+                        links.add(new MapSqlParameterSource("r", be).addValue("s", rows.size()).addValue("tc", tc).addValue("v", ok ? "SATISFIED" : "VIOLATED").addValue("e", edge(r, input), java.sql.Types.NUMERIC));
                     }
                 });
             }
@@ -251,7 +268,7 @@ final class BusinessRules {
         }
         batch(jdbc, "INSERT INTO TB_BUSINESS_RULE (RUN_ID, RULE_SEQ, FLOW_ID, RULE_KIND, PARAM_PATH, OP, RULE_VALUE, CODE_GROUP, TABLE_NAME, COLUMN_NAME, FILE_PATH, LINE_NO, RULE_TEXT)"
                 + " VALUES (:r, :s, :f, :k, :p, :o, :v, :g, :t, :c, :file, :line, :text)", rows);
-        batch(jdbc, "INSERT INTO TB_BUSINESS_RULE_TC (RUN_ID, RULE_SEQ, TC_ID, RESULT) VALUES (:r, :s, :tc, :v)", links);
+        batch(jdbc, "INSERT INTO TB_BUSINESS_RULE_TC (RUN_ID, RULE_SEQ, TC_ID, RESULT, EDGE) VALUES (:r, :s, :tc, :v, :e)", links);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("rules", rows.size() - limited);
         out.put("testCaseLinks", links.size());
@@ -265,7 +282,7 @@ final class BusinessRules {
                 .addValue("line", null, java.sql.Types.NUMERIC).addValue("text", null, java.sql.Types.VARCHAR);
     }
 
-    private static void batch(NamedParameterJdbcTemplate jdbc, String sql, List<MapSqlParameterSource> rows) {
+    static void batch(NamedParameterJdbcTemplate jdbc, String sql, List<MapSqlParameterSource> rows) {
         for (int i = 0; i < rows.size(); i += 1000) {
             jdbc.batchUpdate(sql, rows.subList(i, Math.min(rows.size(), i + 1000)).toArray(MapSqlParameterSource[]::new));
         }

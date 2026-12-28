@@ -217,6 +217,9 @@ public class OntologyLoadService {
         long r = System.nanoTime();
         result.put("businessRules", BusinessRules.store(jdbc, system, be, fe));
         result.put("businessRuleMs", ms(r));
+        r = System.nanoTime();
+        result.putAll(FlowRisk.analyze(jdbc, system, be, fe));
+        result.put("riskMs", ms(r));
 
         // stage
         jdbc.update("DELETE FROM ONT_STG_ENTITY", Map.of());

@@ -82,10 +82,10 @@ final class OntologyGraph {
 
     /** Classes and relations of the code, screens and tests; columns, changes and findings are asked for directly. */
     private static final List<String> CLASSES = List.of("Method", "SqlStatement", "DbTable", "EntryPoint", "TransactionFlow", "Screen", "Menu", "TestScenario",
-            "TestCase", "JavaType", "KnowledgeGap", "Defect", "TestResult", "Requirement", "BusinessRule", "CodeValue");
+            "TestCase", "JavaType", "KnowledgeGap", "Defect", "TestResult", "Requirement", "BusinessRule", "CodeValue", "TestTechnique");
     private static final List<String> RELATIONS = List.of("callsMethod", "implementsMethod", "executesSql", "readsTable", "writesTable", "startsAt", "invokesHandler", "includesMethod",
             "includesSql", "verifiesFlow", "hasTestCase", "callsApi", "reachesScreen", "includesScreen", "usesType", "limitsAnalysisOf", "executesCase", "revealsDefect",
-            "checksTable", "coversRequirement", "governsFlow", "comparesCode", "exercisesRule");
+            "checksTable", "coversRequirement", "governsFlow", "comparesCode", "exercisesRule", "requiresTechnique", "appliesTechnique");
 
     /** analyzed: as the analyzer found it, without the decisions of people. */
     OntologyGraph(NamedParameterJdbcTemplate jdbc, String system, long snapshotId, boolean analyzed, List<Entity> changes, Map<String, List<String>> baseCallers,

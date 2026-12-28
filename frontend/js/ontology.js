@@ -1,12 +1,12 @@
 /**
- * Ontology view (docs/ontology 01 CQ-01–12): what a change of a method, SQL, column, table or API would affect, broken screen calls, what to
- * test again, flows and rules without a test, the data of a test case, requirements and defects, what the analysis could not tell, looking
- * around the entities, and the snapshots loaded.
+ * Ontology view (docs/ontology 01 CQ-01–12, 16, 17): what a change of a method, SQL, column, table or API would affect, broken screen calls,
+ * the risk of the flows and what the changes mean, what to test again, flows and rules without a test, techniques the tests lack, the data of
+ * a test case, requirements and defects, what the analysis could not tell, looking around the entities, and the snapshots loaded.
  */
 (() => {
   const { $, el, button, field, input, select, badge } = Tg;
-  const { enc, LEVEL, base, table, named, link, box, loading, failed, stats, GAP, CONF, cls } = Ont;
-  const TABS = [['impact', '변경 영향'], ['calls', '화면 호출'], ['retest', '재실행 대상'], ['untested', 'TC 없는 흐름'], ['rules', 'TC 없는 규칙'], ['data', 'TC 데이터'], ['quality', '요구사항·결함'], ['gaps', '분석 공백'],
+  const { enc, LEVEL, base, table, named, link, box, loading, failed, stats, GAP, CONF, MEANING, RISK, cls } = Ont;
+  const TABS = [['impact', '변경 영향'], ['calls', '화면 호출'], ['risk', '리스크'], ['changes', '변경 의미'], ['retest', '재실행 대상'], ['untested', 'TC 없는 흐름'], ['rules', 'TC 없는 규칙'], ['techniques', '빠진 기법'], ['data', 'TC 데이터'], ['quality', '요구사항·결함'], ['gaps', '분석 공백'],
     ['browse', '개체 탐색'], ['snapshots', '적재 이력']];
   let state = {};
   let turn = 0;
@@ -42,7 +42,7 @@
       box(null, host).appendChild(el('p', 'ex-empty', '이 시스템에는 적재된 온톨로지가 없습니다. [적재 이력] 탭에서 분석 결과를 적재하세요.'));
       return;
     }
-    ({ impact, calls, retest, untested, rules, data, quality, gaps, browse, snapshots })[state.tab](host);
+    ({ impact, calls, risk, changes, retest, untested, rules, techniques, data, quality, gaps, browse, snapshots })[state.tab](host);
   }
 
   /** Runs a query into host; an answer that comes after the page went on is dropped. */
@@ -248,6 +248,268 @@
     });
   }
 
+  // ================================================================== CQ-16: techniques the test cases lack
+
+  const TECHNIQUE = { EP: '동등 분할', BVA: '경계값 분석', DT: '결정 테이블', ST: '상태 전이' };
+  const LACK = { NO_TEST: ['TC 없음', 'b-stale'], MISSING: ['기법 없음', 'b-fail'], WEAK: ['경계값 부족', 'b-draft'], UNKNOWN: ['판단 불가', 'b-wait'] };
+
+  function techniques(host) {
+    const b = box('규칙에 필요한 설계 기법이 빠진 TC', host);
+    b.appendChild(el('p', 'ex-hint', '업무 규칙의 종류로 필요한 기법을 정하고, 그 입력값을 다루는 TC에 기법이 적용됐는지 봅니다.'));
+    const scope = select([['TESTED', 'TC가 있는 흐름만'], ['AFFECTED', '이번 변경에 영향받은 흐름만'], ['ALL', '전체 흐름']], state.scope || 'TESTED');
+    scope.dataset.testid = 'on-tech-scope';
+    const options = el('input');
+    options.type = 'checkbox';
+    options.checked = state.options === 'true';
+    options.dataset.testid = 'on-tech-options';
+    const again = () => go({ tab: 'techniques', scope: scope.value, options: options.checked ? 'true' : '' });
+    scope.addEventListener('change', again);
+    options.addEventListener('change', again);
+    const bar = el('div', 'ex-filters');
+    bar.append(field('범위', scope), field('정렬·페이지 조건 포함', options));
+    const out = el('div');
+    b.append(bar, out);
+    load(out, query('/missing-techniques', { scope: scope.value, options: options.checked }), (r) => {
+      if (!r.loaded) {
+        empty(out, '스냅샷 #' + r.snapshotId + '에는 규칙별 기법이 없어 판단할 수 없습니다. 이 기능이 생긴 뒤에 적재한 스냅샷부터 있습니다.');
+        return;
+      }
+      const n = (t, s) => (r.techniques[t] || {})[s] || 0;
+      out.appendChild(table(['기법', '적용됨', '기법 없음', '경계값 부족', 'TC 없음', '판단 불가'], Object.keys(TECHNIQUE).map((t) => [TECHNIQUE[t], n(t, 'APPLIED'), n(t, 'MISSING'), n(t, 'WEAK'), n(t, 'NO_TEST'), n(t, 'UNKNOWN')]),
+        { testid: 'on-tech-counts' }));
+      if (!options.checked && r.listOptions) out.appendChild(el('p', 'ex-hint', '정렬 순서나 페이지 크기만 정하는 조건 ' + r.listOptions + '건은 뺐습니다.'));
+      const st = r.strengthPolicy.strength;
+      out.appendChild(el('p', 'ex-hint', '경계값은 흐름의 리스크가 H면 ' + st.H + '개, M이면 ' + st.M + '개, L이면 ' + st.L + '개 이상이어야 충분하다고 봅니다 (' + r.strengthPolicy.ruleId + ' ' + (r.strengthPolicy.version || '') + ').'));
+      if (!r.rules.length) {
+        empty(out, Object.values(r.techniques).some((x) => Object.keys(x).length) ? '이 범위의 규칙에는 필요한 기법이 모두 적용됐습니다.' : '이 범위에는 규칙이 없습니다.');
+        return;
+      }
+      if (r.total > r.rules.length) out.appendChild(el('p', 'ex-hint', 'TC가 있는 흐름, 리스크가 높은 흐름 순서로 앞의 ' + r.rules.length + '건만 보입니다. 범위를 좁히세요.'));
+      out.appendChild(table(['상태', '필요한 기법', '규칙', '흐름', '리스크', '이 입력값을 다루는 TC'], r.rules.map((x) => {
+        const s = el('div');
+        s.append(badge(LACK, x.status));
+        if (x.strength != null && x.status === 'WEAK') s.append(' ', short(x.strength + ' / ' + x.needed + '개'));
+        return [s, named(x.techniqueName, x.needRuleId), named(x.name, [x.text, Ont.place(x.file, x.line)].filter(Boolean).join(' · ')), x.flow, x.risk ? badge(RISK, x.risk) : '-', x.testCases.join(', ') || '없음'];
+      }), { testid: 'on-techniques' }));
+    });
+  }
+
+  // ================================================================== CQ-17: risk of the flows (ACT-12)
+
+  const meaningText = (m) => MEANING[m] || m;
+  const OFF = '확정 기능이 꺼져 있습니다. 서버 설정 ONTOLOGY_DECISIONS_ENABLED=true로 켠 뒤 다시 시작해야 합니다.';
+
+  /** An earlier snapshot has no risks: they are found from its analysis results on request. */
+  function assess(host, r) {
+    host.appendChild(el('p', 'on-note', '스냅샷 #' + r.snapshotId + '은 리스크를 산정하지 않았습니다. 산정하면 이 스냅샷의 분석 결과로 업무 규칙, 변경 의미, 필요한 기법, 리스크를 만듭니다. 원래 분석 결과는 바뀌지 않습니다.'));
+    const why = Ont.reason('산정하는 이유 (필수)');
+    const acts = el('div', 'ex-actions');
+    acts.appendChild(button('리스크 산정', null, () => Ont.send(acts, why, (reason, requestId) => Api.post(base(system()) + '/risk-assessment?snapshotId=' + r.snapshotId, { reason, requestId }), render), 'on-assess'));
+    host.append(field('사유', why), acts);
+  }
+
+  function risk(host) {
+    const b = box('흐름의 리스크', host);
+    b.appendChild(el('p', 'ex-hint', '리스크는 장애가 났을 때의 영향도와 장애가 날 가능성으로 정합니다. 가능성 기준은 임시 값입니다. 재실행 순서에는 아직 쓰지 않습니다.'));
+    const scope = select([['AFFECTED', '이번 변경에 영향받은 흐름만'], ['ALL', '전체 흐름']], state.scope || 'AFFECTED');
+    scope.dataset.testid = 'on-risk-scope';
+    const level = select([['', '전체'], ['H', 'H'], ['M', 'M'], ['L', 'L']], state.level || '');
+    level.dataset.testid = 'on-risk-level';
+    [scope, level].forEach((x) => x.addEventListener('change', () => go({ tab: 'risk', scope: scope.value, level: level.value })));
+    const bar = el('div', 'ex-filters');
+    bar.append(field('범위', scope), field('리스크', level));
+    const out = el('div');
+    b.append(bar, out);
+    load(out, query('/risk-flows', { scope: scope.value, level: level.value }), (r) => {
+      if (!r.assessed) {
+        assess(out, r);
+        return;
+      }
+      if (scope.value === 'AFFECTED' && !r.affected) {
+        noChange(out, r, '에는 영향받은 흐름이 없습니다. 범위를 전체 흐름으로 바꾸거나');
+        return;
+      }
+      const s = stats([['H', r.counts.H], ['M', r.counts.M], ['L', r.counts.L], ['영향도 재확인', r.reviewRequired]]);
+      s.dataset.testid = 'on-risk-stats';
+      out.appendChild(s);
+      if (!r.flows.length) {
+        empty(out, '해당하는 흐름이 없습니다.');
+        return;
+      }
+      if (r.total > r.flows.length) out.appendChild(el('p', 'ex-hint', '리스크가 높은 순서로 앞의 ' + r.flows.length + '건만 보입니다.'));
+      out.appendChild(table(['리스크', '흐름', '영향도', '가능성', '변경 의미', 'TC', ''], r.flows.map((x) => {
+        const f = el('div');
+        if (x.level) f.append(badge(LEVEL, x.level), ' ');
+        f.append(x.name);
+        if (x.candidate) f.append(' ', candidate(x));
+        const i = el('div', 'on-named');
+        i.append(badge(RISK, x.impact), ' ', el('span', null, x.impactBy === 'CONFIRMED' ? '확정' : '제안'));
+        if (x.reviewRequired) i.append(' ', el('span', 'badge b-wait', '재확인'));
+        if (x.waiting) i.append(' ', badge(Ont.DECISION, 'REQUESTED'));
+        i.appendChild(el('small', null, x.impactReason || ''));
+        const l = el('div', 'on-named');
+        l.append(badge(RISK, x.likelihood), el('small', null, x.likelihoodReasons.join(' · ') || '해당하는 신호 없음'));
+        return [badge(RISK, x.risk), f, i, l, Object.entries(x.meanings).map(([m, n]) => meaningText(m) + ' ' + n).join(', ') || '-', x.testCases || '없음', link('근거·결정', () => showRisk(x, r.snapshotId), 'on-risk-open')];
+      }), { testid: 'on-risk' }));
+    });
+  }
+
+  async function showRisk(x, snapshotId) {
+    const body = el('div', 'on-panel');
+    let changed = false;
+    const draw = async () => {
+      loading(body);
+      let r;
+      try {
+        r = await query('/risk-flows/detail', { flow: x.key, snapshotId });
+      } catch (e) {
+        failed(body, e);
+        return;
+      }
+      body.textContent = '';
+      const h = el('div', 'ex-head');
+      h.append('리스크 ', badge(RISK, r.risk), ' = 영향도 ', badge(RISK, r.impact), ' × 가능성 ', badge(RISK, r.likelihood));
+      h.dataset.testid = 'on-risk-head';
+      body.append(h, el('p', 'ex-hint', r.key));
+      body.appendChild(table(['항목', '근거'], [['영향도 (분석 제안 ' + r.impactProposed + ')', r.impactReason || '-'], ['가능성', r.likelihoodReasons.join(' · ') || '해당하는 신호 없음']]));
+      if (r.reviewRequired) body.appendChild(el('p', 'on-note', '영향도를 확정한 뒤 분석이 제안하는 값이 바뀌었습니다. 확정한 값을 다시 확인하세요.'));
+      body.appendChild(el('h4', null, '이 흐름에 닿는 변경'));
+      if (r.changes.length) {
+        body.appendChild(table(['변경', '유형', '의미'], r.changes.map((c) => [named(c.name, [c.detail, Ont.place(c.file, c.line)].filter(Boolean).join(' · ')), c.objType + ' ' + c.changeType, c.meanings.map(meaningText).join(', ')])));
+      } else {
+        body.appendChild(el('p', 'ex-hint', x.level ? '흐름 쪽 소스는 바뀌지 않았습니다. 화면이 바뀌어 영향받았습니다.' : '없습니다.'));
+      }
+      if (r.decisions.length) {
+        body.appendChild(el('h4', null, '영향도 결정 이력'));
+        body.appendChild(table(['정한 값', '상태', '사유', '결정자', '일시'], r.decisions.map((d) => [d.value || '제안값으로 되돌림', badge(Ont.DECISION, d.status), d.reason, d.decidedBy + (d.approvedBy ? ' → ' + d.approvedBy : ''), d.decidedAt])));
+      }
+      body.appendChild(el('h4', null, '영향도 정하기'));
+      if (!r.decisionsEnabled) body.appendChild(el('p', 'on-note', OFF));
+      const wait = r.decisions.find((d) => d.status === 'REQUESTED');
+      const done = () => {
+        changed = true;
+        draw();
+      };
+      if (wait) {
+        Ont.approval(body, { requestedBy: wait.decidedBy, what: '영향도 ' + (wait.value || '되돌리기') + ' 결정', reason: wait.reason, enabled: r.decisionsEnabled },
+          (approve, reason, requestId) => Api.post(base(system()) + '/value-decisions/approval', { decisionIds: [wait.decisionId], approve, reason, requestId }), done);
+        return;
+      }
+      body.appendChild(el('p', 'ex-hint', '분석이 제안한 값이나 지금 값보다 낮추면 다른 사람이 승인해야 적용됩니다.'));
+      const to = select([['H', 'H'], ['M', 'M'], ['L', 'L'], ...(r.impactBy === 'CONFIRMED' ? [['', '제안값으로 되돌림']] : [])], r.impact);
+      to.dataset.testid = 'on-impact-level';
+      const why = Ont.reason('그렇게 판단한 이유 (필수)');
+      const acts = el('div', 'ex-actions');
+      acts.appendChild(button('영향도 확정', null, () => Ont.send(acts, why, (reason, requestId) => Api.post(base(system()) + '/flow-impacts',
+        { flow: r.key, level: to.value || null, reason, version: r.version, snapshotId: r.snapshotId, requestId }), done), 'on-impact-set'));
+      if (!r.decisionsEnabled) acts.querySelectorAll('button').forEach((q) => { q.disabled = true; });
+      body.append(field('영향도', to), field('사유', why), acts);
+    };
+    draw();
+    await Tg.dialog('흐름의 리스크: ' + x.name, body, [['닫기', false]], null, true);
+    if (changed) render();
+  }
+
+  // ================================================================== what the changes mean (ACT-13)
+
+  const OBJ = { METHOD: '메서드', SQL: 'SQL', MEMBER: '필드·항목', ENTRY: 'API', ELEMENT: '화면 요소', SCREEN: '화면', FE_CALL: '화면 호출', ROUTE: '화면 경로' };
+
+  function changes(host) {
+    const b = box('변경이 동작에 주는 의미', host);
+    b.appendChild(el('p', 'ex-hint', '바뀌기 전과 뒤의 소스를 비교해 임계치, 입력 항목, 상태 전이, 외부 호출만 자동으로 가려냅니다. 나머지는 분류 불가이며, 시스템 개발 담당자가 정합니다.'));
+    const out = el('div');
+    b.appendChild(out);
+    const q = { limit: 200 };
+    if (state.meaning) q.meaning = state.meaning;
+    if (state.type) q.objType = state.type;
+    load(out, query('/changes', q), (r) => {
+      if (!r.total) {
+        noChange(out, r, '에는 변경이 없습니다.');
+        return;
+      }
+      if (!r.assessed) {
+        assess(out, r);
+        return;
+      }
+      const m = select([['', '전체'], ...Object.keys(MEANING).filter((k) => r.counts[k]).map((k) => [k, MEANING[k] + ' (' + r.counts[k] + ')'])], state.meaning || '');
+      m.dataset.testid = 'on-meaning-filter';
+      const t = select([['', '전체 (' + r.total + ')'], ...Object.entries(r.types).map(([k, n]) => [k, (OBJ[k] || k) + ' (' + n + ')'])], state.type || '');
+      t.dataset.testid = 'on-change-type';
+      [m, t].forEach((x) => x.addEventListener('change', () => go({ tab: 'changes', meaning: m.value, type: t.value })));
+      const bar = el('div', 'ex-filters');
+      bar.append(field('의미', m), field('대상', t));
+      out.appendChild(bar);
+      if (!r.changes.length) {
+        empty(out, '해당하는 변경이 없습니다.');
+        return;
+      }
+      if (r.changes.length === q.limit) out.appendChild(el('p', 'ex-hint', '많은 흐름에 닿는 변경부터 앞의 ' + q.limit + '건만 보입니다. 조건을 좁히세요.'));
+      const picks = r.changes.map((x) => {
+        const c = el('input');
+        c.type = 'checkbox';
+        c.disabled = x.waiting;
+        c.setAttribute('aria-label', x.name + ' 고르기');
+        c.addEventListener('change', count);
+        return c;
+      });
+      const all = button('보이는 변경 모두 고르기', 'btn-sec btn-sm', () => {
+        const on = picks.some((c) => !c.disabled && !c.checked);
+        picks.forEach((c) => { c.checked = on && !c.disabled; });
+        count();
+      }, 'on-pick-all');
+      out.append(all, table(['', '변경', '대상', '의미', '닿는 흐름', '찾은 근거'], r.changes.map((x, i) => {
+        const v = el('div');
+        v.append(x.meanings.map(meaningText).join(', '));
+        if (x.decidedBy) v.append(' ', el('span', 'badge b-confirmed', '확정'));
+        if (x.reviewRequired) v.append(' ', el('span', 'badge b-wait', '재확인'));
+        if (x.waiting) v.append(' ', badge(Ont.DECISION, 'REQUESTED'));
+        return [picks[i], named(x.name, [x.detail, Ont.place(x.file, x.line)].filter(Boolean).join(' · ')), (OBJ[x.objType] || x.objType) + ' ' + x.changeType, v, x.flows, x.why || '-'];
+      }), { testid: 'on-changes' }));
+      const d = box('고른 변경의 의미 정하기', out);
+      if (!r.decisionsEnabled) d.appendChild(el('p', 'on-note', OFF));
+      const sum = el('p', null, '');
+      sum.dataset.testid = 'on-meaning-sum';
+      const kinds = Object.keys(MEANING).filter((k) => k !== 'UNKNOWN').map((k) => {
+        const l = el('label', 'on-kind');
+        const c = el('input');
+        c.type = 'checkbox';
+        c.value = k;
+        c.addEventListener('change', () => {
+          // nothing goes together with "no change of behaviour"
+          if (c.checked) kinds.forEach(([, o]) => { if (o !== c && (k === 'NONE' || o.value === 'NONE')) o.checked = false; });
+        });
+        l.append(c, ' ' + MEANING[k]);
+        return [l, c];
+      });
+      const row = el('div', 'on-kinds');
+      kinds.forEach(([l]) => row.appendChild(l));
+      const why = Ont.reason('그렇게 판단한 이유 (필수)');
+      const acts = el('div', 'ex-actions');
+      const send = (meanings) => {
+        const keys = r.changes.filter((x, i) => picks[i].checked).map((x) => x.key);
+        if (!keys.length) {
+          Tg.info('변경 선택', '위 목록에서 변경을 고르세요.');
+          return;
+        }
+        Ont.send(acts, why, (reason, requestId) => Api.post(base(system()) + '/change-meanings', { changes: keys, meanings, reason, snapshotId: r.snapshotId, requestId }), render);
+      };
+      acts.append(button('의미 확정', null, () => {
+        const meanings = kinds.filter(([, c]) => c.checked).map(([, c]) => c.value);
+        if (!meanings.length) {
+          Tg.info('의미 선택', '의미를 하나 이상 고르세요.');
+          return;
+        }
+        send(meanings);
+      }, 'on-meaning-set'), button('자동 분류로 되돌리기', 'btn-sec', () => send([]), 'on-meaning-reset'));
+      if (!r.decisionsEnabled) acts.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+      d.append(sum, row, el('p', 'ex-hint', '동작 변화 없음은 다른 사람이 승인해야 적용됩니다. 적용되면 그 변경은 가능성 계산에서 빠집니다.'), field('사유', why), acts);
+      function count() {
+        sum.textContent = '고른 변경 ' + picks.filter((c) => c.checked).length + '건';
+      }
+      count();
+    });
+  }
+
   // ================================================================== CQ-11: the data a test case needs
 
   function data(host) {
@@ -389,11 +651,11 @@
     if (!tcs.length) {
       noChange(b, r, '에는 다시 실행할 TC가 없습니다.');
     } else {
-      b.appendChild(el('p', 'ex-hint', '순서 기준: ' + r.orderBy + ' (' + r.ruleId + ' ' + (r.ruleVersion || '') + ')'));
-      b.appendChild(table(['실행', '순서', '등급', 'TC', '상태', '흐름', '위험도', '최근 결과', '미종료 결함', '신뢰도', '이유'], picks.map(({ x, use, why }) => {
+      b.appendChild(el('p', 'ex-hint', '순서 기준: ' + r.orderBy + ' (' + r.ruleId + ' ' + (r.ruleVersion || '') + '). 리스크는 참고로 보여주며 순서에는 쓰지 않습니다.'));
+      b.appendChild(table(['실행', '순서', '등급', 'TC', '상태', '흐름', '위험도', '리스크', '최근 결과', '미종료 결함', '신뢰도', '이유'], picks.map(({ x, use, why }) => {
         const first = el('div', 'on-pick-cell');
         first.append(use, why);
-        return [first, x.order, badge(LEVEL, x.level), named(x.name, x.scenario + ' · ' + x.key), x.status ? badge(Tg.STATUS, x.status) : '없음', x.flow, x.risk || '-', x.lastResult || '-', x.openDefects, conf(x),
+        return [first, x.order, badge(LEVEL, x.level), named(x.name, x.scenario + ' · ' + x.key), x.status ? badge(Tg.STATUS, x.status) : '없음', x.flow, x.risk || '-', x.finalRisk ? badge(RISK, x.finalRisk) : '-', x.lastResult || '-', x.openDefects, conf(x),
           link('보기', () => showWhy(x.flow, x.flowKey))];
       }), { testid: 'on-retest' }));
     }
@@ -611,7 +873,7 @@
 
   function browse(host) {
     const pick = box('개체 찾기', host);
-    pick.appendChild(Ont.picker(system(), ['Method', 'SqlStatement', 'DbTable', 'DbColumn', 'EntryPoint', 'TransactionFlow', 'Screen', 'Menu', 'JavaType', 'BusinessRule', 'Requirement', 'TestScenario', 'TestCase', 'Defect'],
+    pick.appendChild(Ont.picker(system(), ['Method', 'SqlStatement', 'DbTable', 'DbColumn', 'EntryPoint', 'TransactionFlow', 'Screen', 'Menu', 'JavaType', 'BusinessRule', 'TestTechnique', 'Requirement', 'TestScenario', 'TestCase', 'Defect'],
       (x, c) => go({ tab: 'browse', type: c, entity: x.entityId }), { value: state.type, testid: 'on-entity' }));
     if (!latest()) pick.appendChild(el('p', 'on-note', '개체 탐색은 고른 스냅샷과 관계없이 최신 스냅샷을 보여줍니다.'));
     if (!state.entity) return;
@@ -760,7 +1022,7 @@
     });
     await fillSnapshots();
     state = { tab: TABS.some(([t]) => t === h.get('tab')) ? h.get('tab') : 'impact', type: h.get('type'), key: h.get('key'), entity: h.get('entity'), sql: h.get('sql'), scope: h.get('scope'),
-      options: h.get('options') };
+      options: h.get('options'), level: h.get('level'), meaning: h.get('meaning') };
     render();
   }
 

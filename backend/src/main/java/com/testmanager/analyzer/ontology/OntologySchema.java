@@ -9,7 +9,7 @@ import java.util.Set;
 public final class OntologySchema {
 
     /** Design documents 0.4. */
-    public static final String VERSION = "0.5.0-poc";
+    public static final String VERSION = "0.6.0-poc";
 
     public record Rel(String name, Set<String> from, Set<String> to) {
     }
@@ -20,12 +20,12 @@ public final class OntologySchema {
             "DbTable", "DbColumn", "TransactionFlow", "TestScenario", "TestCase");
 
     public static final List<String> CLASSES = List.of("System", "Module", "Menu", "Screen", "UiElement", "EntryPoint", "Method", "JavaType",
-            "SqlStatement", "DbTable", "DbColumn", "TransactionFlow", "BizDomain", "Requirement", "BusinessRule", "CodeValue", "ChangeSet", "ChangeItem", "ImpactFinding",
+            "SqlStatement", "DbTable", "DbColumn", "TransactionFlow", "BizDomain", "Requirement", "BusinessRule", "CodeValue", "TestTechnique", "ChangeSet", "ChangeItem", "ImpactFinding",
             "TestScenario", "TestCase", "TestResult", "Defect", "KnowledgeGap");
 
     /** Records of an event: they stay valid when a later snapshot does not have them. */
     public static final Set<String> EVENT_CLASSES = Set.of("ChangeSet", "ChangeItem", "ImpactFinding");
-    public static final Set<String> EVENT_RELATIONS = Set.of("containsChange", "changesEntity", "causesImpact", "affectsEntity");
+    public static final Set<String> EVENT_RELATIONS = Set.of("containsChange", "changesEntity", "causesImpact", "affectsEntity", "assessesRisk");
 
     public static final Map<String, Rel> RELATIONS = relations(
             rel("hasModule", "System", "Module"),
@@ -53,7 +53,9 @@ public final class OntologySchema {
             rel("governsFlow", "BusinessRule", "TransactionFlow"),
             rel("comparesCode", "BusinessRule", "CodeValue"),
             rel("allowsCode", "DbColumn", "CodeValue"),
+            rel("requiresTechnique", "BusinessRule", "TestTechnique"),
             rel("containsChange", "ChangeSet", "ChangeItem"),
+            rel("assessesRisk", "ChangeSet", "TransactionFlow"),
             new Rel("changesEntity", Set.of("ChangeItem"), CHANGE_TARGET),
             rel("causesImpact", "ChangeItem", "ImpactFinding"),
             new Rel("affectsEntity", Set.of("ImpactFinding"), IMPACT_TARGET),
@@ -62,6 +64,7 @@ public final class OntologySchema {
             rel("hasTestCase", "TestScenario", "TestCase"),
             rel("checksTable", "TestCase", "DbTable"),
             rel("exercisesRule", "TestCase", "BusinessRule"),
+            rel("appliesTechnique", "TestCase", "TestTechnique"),
             rel("startsFromScreen", "TestCase", "Screen"),
             rel("executesCase", "TestResult", "TestCase"),
             rel("revealsDefect", "TestResult", "Defect"),
