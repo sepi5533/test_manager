@@ -9,6 +9,10 @@
       { href: 'system.html', label: '시스템 관리' },
       { href: 'workbench.html', label: '작업 지시' },
     ] },
+    { title: '영향·온톨로지', items: [
+      { href: 'ontology.html', label: '온톨로지 조회' },
+      { href: 'ontology-review.html', label: '관계 확정' },
+    ] },
     { title: '업무 프로세스', items: [
       { href: 'flows.html', label: '프로세스 편집', also: ['flow-editor.html', 'flow-versions.html'] },
     ] },

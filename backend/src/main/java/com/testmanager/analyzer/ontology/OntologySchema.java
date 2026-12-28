@@ -9,7 +9,7 @@ import java.util.Set;
 public final class OntologySchema {
 
     /** Design documents 0.4. */
-    public static final String VERSION = "0.4.2-poc";
+    public static final String VERSION = "0.4.3-poc";
 
     public record Rel(String name, Set<String> from, Set<String> to) {
     }

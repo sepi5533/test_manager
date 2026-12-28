@@ -111,7 +111,23 @@ public class OntologyDecisionService {
                     "line", how.number("line"), "onChangePath", r.reached(), "flows", rs.getInt(14), "highRiskFlows", rs.getInt(15), "conflict", "REJECTED".equals(r.status()),
                     "waiting", waiting, "version", r.version()));
         });
-        return row("systemCode", system, "snapshotId", snapshot, "counts", counts, "relations", rows);
+        return row("systemCode", system, "snapshotId", snapshot, "decisionsEnabled", actions.decisionsEnabled(), "counts", counts, "relations", rows);
+    }
+
+    /** What a person may do with a relation now: the actions its state allows, and the version to send with them; null when the latest snapshot does not have it. */
+    public Map<String, Object> options(String system, long relationId) {
+        List<Rel> l = read(system, relationId);
+        if (l.isEmpty()) {
+            return null;
+        }
+        Rel r = l.get(0);
+        List<Map<String, Object>> waiting = jdbc.query("SELECT DECISION_ID, ACTION, REASON, DECIDED_BY FROM ONT_DECISION WHERE STATUS = 'REQUESTED' AND RELATION_HASH = (" + HASH_OF + ")", Map.of("r", relationId),
+                (rs, i) -> row("decisionId", rs.getLong(1), "action", rs.getString(2), "reason", rs.getString(3), "requestedBy", rs.getString(4)));
+        boolean decided = !effective(r).isEmpty();
+        List<String> allowed = !DECIDABLE.contains(r.name()) || !waiting.isEmpty() ? List.of()
+                : java.util.stream.Stream.of("CONFIRM", "REJECT", "CANCEL").filter(a -> refusal(a, r.status(), decided) == null).toList();
+        return row("enabled", actions.decisionsEnabled(), "decidable", DECIDABLE.contains(r.name()), "actions", allowed, "rejectNeedsApproval", r.reached(), "waiting", waiting.isEmpty() ? null : waiting.get(0),
+                "version", r.version());
     }
 
     public List<Map<String, Object>> decisions(String system, String status, int limit) {
@@ -244,13 +260,17 @@ public class OntologyDecisionService {
     private Rel relation(String system, long id) {
         MapSqlParameterSource p = new MapSqlParameterSource("id", id).addValue("s", system);
         jdbc.queryForList("SELECT RELATION_ID FROM ONT_RELATION WHERE RELATION_ID = :id AND SYSTEM_CODE = :s FOR UPDATE", p);
-        List<Rel> l = jdbc.query("SELECT r.RELATION_ID, r.REL_NAME, r.QUALIFIER, r.ASSERTION_STATUS, r.ANALYZED_STATUS, r.CONFIDENCE, r.SOURCE_TYPE, a.ENTITY_KEY, b.ENTITY_KEY, " + evidence("r.REL_NAME", "a")
-                + ", CASE WHEN " + REACHED + " THEN 1 ELSE 0 END FROM ONT_RELATION r JOIN ONT_ENTITY a ON a.ENTITY_ID = r.SOURCE_ID JOIN ONT_ENTITY b ON b.ENTITY_ID = r.TARGET_ID"
-                + " WHERE r.RELATION_ID = :id AND r.SYSTEM_CODE = :s AND r.TO_SNAPSHOT IS NULL", p, (rs, i) -> rel(rs));
+        List<Rel> l = read(system, id);
         if (l.isEmpty()) {
             throw new AnalyzerException(ErrorCode.API_004, "최신 스냅샷에 없는 관계: " + id);
         }
         return l.get(0);
+    }
+
+    private List<Rel> read(String system, long id) {
+        return jdbc.query("SELECT r.RELATION_ID, r.REL_NAME, r.QUALIFIER, r.ASSERTION_STATUS, r.ANALYZED_STATUS, r.CONFIDENCE, r.SOURCE_TYPE, a.ENTITY_KEY, b.ENTITY_KEY, " + evidence("r.REL_NAME", "a")
+                + ", CASE WHEN " + REACHED + " THEN 1 ELSE 0 END FROM ONT_RELATION r JOIN ONT_ENTITY a ON a.ENTITY_ID = r.SOURCE_ID JOIN ONT_ENTITY b ON b.ENTITY_ID = r.TARGET_ID"
+                + " WHERE r.RELATION_ID = :id AND r.SYSTEM_CODE = :s AND r.TO_SNAPSHOT IS NULL", new MapSqlParameterSource("id", id).addValue("s", system), (rs, i) -> rel(rs));
     }
 
     private static Rel rel(java.sql.ResultSet rs) throws java.sql.SQLException {

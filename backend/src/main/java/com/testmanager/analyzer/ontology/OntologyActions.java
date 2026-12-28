@@ -48,8 +48,12 @@ public class OntologyActions {
     /**
      * Confirming and approving stay closed until they are switched on: without a login nobody can tell who really asks (docs/ontology 09, 8.1).
      */
+    boolean decisionsEnabled() {
+        return props.getOntology().isDecisionsEnabled();
+    }
+
     void requireDecisions() {
-        if (!props.getOntology().isDecisionsEnabled()) {
+        if (!decisionsEnabled()) {
             throw new AnalyzerException(ErrorCode.ONT_001, "확정·승인 기능이 꺼져 있습니다. 로그인 기능이 없어 X-User 값을 확인할 수 없으므로, 허용된 환경에서만 "
                     + "ONTOLOGY_DECISIONS_ENABLED=true로 켜세요");
         }

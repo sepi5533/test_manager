@@ -356,7 +356,7 @@ public class OntologyQueryService {
                 Entity sc = g.entities.get(v.other());
                 for (Link t : g.out("hasTestCase", sc.id())) {
                     Entity tc = g.entities.get(t.other());
-                    Map<String, Object> m = row("key", tc.natural(), "name", tc.name(), "scenario", sc.name(), "flow", g.entities.get(flow).name(), "level", found.text("level"), "risk", sc.text("riskLevel"));
+                    Map<String, Object> m = row("key", tc.natural(), "name", tc.name(), "scenario", sc.name(), "flow", g.entities.get(flow).name(), "flowKey", g.entities.get(flow).natural(), "level", found.text("level"), "risk", sc.text("riskLevel"));
                     m.putAll(record(g, tc, since));
                     m.putAll(row("confidence", found.text("confidence"), "candidate", "LOW".equals(found.text("confidence")), "priority", tc.text("priority"), "status", tc.text("status"), "path", found.text("path")));
                     tcs.add(m);
@@ -426,6 +426,63 @@ public class OntologyQueryService {
         out.put("affectedFlows", flows.size());
         out.put("untested", rows);
         return out;
+    }
+
+    // ------------------------------------------------------------------ looking around in the latest snapshot
+
+    /** Classes a person looks for by name; changes and findings are asked for as questions. */
+    static final List<String> SEARCHABLE = List.of("Method", "SqlStatement", "DbTable", "DbColumn", "EntryPoint", "TransactionFlow", "Screen", "Menu", "JavaType", "TestScenario", "TestCase", "Defect");
+    private static final int PER_RELATION = 50;
+
+    /** Entities of a class whose name or key contains the words; a name that is or starts with them comes first. */
+    public Map<String, Object> search(String system, String cls, String words, int limit) {
+        if (cls == null || !SEARCHABLE.contains(cls)) {
+            throw new AnalyzerException(ErrorCode.API_001, "type은 " + SEARCHABLE + " 중 하나여야 합니다");
+        }
+        String w = words == null ? "" : words.strip().toUpperCase(java.util.Locale.ROOT);
+        if (w.length() < 2) {
+            throw new AnalyzerException(ErrorCode.API_001, "검색어는 두 글자 이상 입력하세요");
+        }
+        Snapshot s = snapshot(system, null);
+        int n = Math.max(1, Math.min(100, limit));
+        MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("c", cls).addValue("w", w).addValue("n", n + 1);
+        // INSTR takes % and _ as they are; the scope of the key is not part of what is searched
+        List<Map<String, Object>> rows = jdbc.query("SELECT ENTITY_ID, ENTITY_KEY, NAME, JSON_VALUE(PROPS_JSON, '$.filePath' RETURNING VARCHAR2(1000)), JSON_VALUE(PROPS_JSON, '$.path' RETURNING VARCHAR2(1000)) FROM ONT_ENTITY"
+                + " WHERE SYSTEM_CODE = :sys AND CLASS_NAME = :c AND TO_SNAPSHOT IS NULL AND (INSTR(UPPER(NAME), :w) > 0 OR INSTR(UPPER(SUBSTR(ENTITY_KEY, INSTR(ENTITY_KEY, ':', 1, 2) + 1)), :w) > 0)"
+                + " ORDER BY CASE WHEN UPPER(NAME) = :w THEN 0 WHEN INSTR(UPPER(NAME), :w) = 1 THEN 1 WHEN INSTR(UPPER(NAME), :w) > 0 THEN 2 ELSE 3 END, LENGTH(NAME), ENTITY_KEY FETCH FIRST :n ROWS ONLY", p,
+                (rs, i) -> row("entityId", rs.getLong(1), "entityKey", rs.getString(2), "key", natural(rs.getString(2)), "name", rs.getString(3), "file", rs.getString(4), "path", rs.getString(5)));
+        return row("snapshotId", s.id(), "type", cls, "more", rows.size() > n, "entities", rows.size() > n ? rows.subList(0, n) : rows);
+    }
+
+    /** An entity with its properties and the relations at both ends, the first ones of each kind. */
+    public Map<String, Object> entity(String system, long entityId) {
+        Snapshot s = snapshot(system, null);
+        MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("e", entityId).addValue("n", PER_RELATION);
+        List<Entity> l = jdbc.query("SELECT ENTITY_ID, CLASS_NAME, ENTITY_KEY, NAME, PROPS_JSON FROM ONT_ENTITY WHERE ENTITY_ID = :e AND SYSTEM_CODE = :sys", p,
+                (rs, i) -> OntologyGraph.entity(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)));
+        if (l.isEmpty()) {
+            throw new AnalyzerException(ErrorCode.API_004, "개체 없음: " + entityId);
+        }
+        Entity e = l.get(0);
+        Map<String, Map<String, Object>> groups = new LinkedHashMap<>();
+        jdbc.query("SELECT * FROM (SELECT x.DIR, x.REL_NAME, x.RELATION_ID, x.QUALIFIER, x.CONFIDENCE, x.ASSERTION_STATUS, o.ENTITY_ID, o.CLASS_NAME, o.ENTITY_KEY, o.NAME,"
+                + " COUNT(*) OVER (PARTITION BY x.DIR, x.REL_NAME) AS CNT, ROW_NUMBER() OVER (PARTITION BY x.DIR, x.REL_NAME ORDER BY o.NAME, x.RELATION_ID) AS NO FROM ("
+                + "SELECT 'OUT' AS DIR, r.REL_NAME, r.RELATION_ID, r.QUALIFIER, r.CONFIDENCE, r.ASSERTION_STATUS, r.TARGET_ID AS OTHER FROM ONT_RELATION r WHERE r.SOURCE_ID = :e AND r.TO_SNAPSHOT IS NULL"
+                + " UNION ALL SELECT 'IN', r.REL_NAME, r.RELATION_ID, r.QUALIFIER, r.CONFIDENCE, r.ASSERTION_STATUS, r.SOURCE_ID FROM ONT_RELATION r WHERE r.TARGET_ID = :e AND r.TO_SNAPSHOT IS NULL) x"
+                + " JOIN ONT_ENTITY o ON o.ENTITY_ID = x.OTHER) WHERE NO <= :n ORDER BY DIR DESC, REL_NAME, NO", p, rs -> {
+            Map<String, Object> g = groups.get(rs.getString(1) + rs.getString(2));
+            if (g == null) {
+                g = row("direction", rs.getString(1), "relation", rs.getString(2), "count", rs.getLong(11), "items", new ArrayList<Map<String, Object>>());
+                groups.put(rs.getString(1) + rs.getString(2), g);
+            }
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> items = (List<Map<String, Object>>) g.get("items");
+            items.add(row("relationId", rs.getLong(3), "qualifier", rs.getString(4), "confidence", rs.getString(5), "status", rs.getString(6), "entityId", rs.getLong(7), "type", rs.getString(8),
+                    "key", natural(rs.getString(9)), "name", rs.getString(10)));
+        });
+        Object closed = jdbc.queryForMap("SELECT TO_SNAPSHOT FROM ONT_ENTITY WHERE ENTITY_ID = :e", p).get("TO_SNAPSHOT");
+        return row("snapshotId", s.id(), "entityId", e.id(), "type", e.cls(), "entityKey", e.key(), "key", e.natural(), "name", e.name(), "closedAt", closed, "props", e.props(),
+                "relations", new ArrayList<>(groups.values()));
     }
 
     // ------------------------------------------------------------------ evidence

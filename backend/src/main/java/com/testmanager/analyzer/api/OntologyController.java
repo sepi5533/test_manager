@@ -89,6 +89,17 @@ public class OntologyController {
         return queries.equivalence(systemCode, snapshotId);
     }
 
+    /** type: a class of the ontology (Method, SqlStatement, DbTable, Screen, …); q: part of the name or the key. */
+    @GetMapping("/entities")
+    public Map<String, Object> entities(@PathVariable String systemCode, @RequestParam String type, @RequestParam String q, @RequestParam(defaultValue = "30") int limit) {
+        return queries.search(systemCode, type, q, limit);
+    }
+
+    @GetMapping("/entities/{entityId}")
+    public Map<String, Object> entity(@PathVariable String systemCode, @PathVariable long entityId) {
+        return queries.entity(systemCode, entityId);
+    }
+
     // ------------------------------------------------------------------ ACT-04
 
     @GetMapping("/relations/review")
@@ -98,7 +109,9 @@ public class OntologyController {
 
     @GetMapping("/relations/{relationId}/evidence")
     public Map<String, Object> evidence(@PathVariable String systemCode, @PathVariable long relationId) {
-        return queries.evidence(systemCode, relationId);
+        Map<String, Object> m = queries.evidence(systemCode, relationId);
+        m.put("options", decisions.options(systemCode, relationId));
+        return m;
     }
 
     @PostMapping("/relations")

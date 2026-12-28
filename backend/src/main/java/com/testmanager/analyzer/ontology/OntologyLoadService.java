@@ -91,6 +91,7 @@ public class OntologyLoadService {
 
     private Map<String, Object> doLoad(String system, long be, Long fe, String user) {
         checkRuns(system, be, fe);
+        String db = dbCode(system);
         long snapshot = snapshot(system, be, fe, user);
         Map<String, Object> result = new LinkedHashMap<>();
         long began = System.nanoTime();
@@ -98,7 +99,7 @@ public class OntologyLoadService {
         String failure = null;
         try {
             tx.executeWithoutResult(t -> {
-                loadIn(system, snapshot, be, fe, result, checks);
+                loadIn(system, db, snapshot, be, fe, result, checks);
                 jdbc.update("UPDATE ONT_SNAPSHOT SET STATUS = 'LOADED', SCHEMA_VERSION = :v, BE_TOOL_VERSION = (SELECT TOOL_VERSION FROM TB_ANALYSIS_RUN WHERE RUN_ID = BE_RUN_ID),"
                                 + " FE_TOOL_VERSION = (SELECT TOOL_VERSION FROM TB_ANALYSIS_RUN WHERE RUN_ID = FE_RUN_ID), LOADED_BY = :u, LOADED_AT = SYSTIMESTAMP WHERE SNAPSHOT_ID = :s",
                         new MapSqlParameterSource("s", snapshot).addValue("u", user).addValue("v", OntologySchema.VERSION));
@@ -157,6 +158,25 @@ public class OntologyLoadService {
         }
     }
 
+    /**
+     * The scope of table and column keys (docs/ontology 03, D3-2). Tables are kept per system in the store: a second system of the same DB would
+     * take them over, and another code would leave every table there twice.
+     */
+    private String dbCode(String system) {
+        List<String> l = jdbc.queryForList("SELECT NVL(DB_CODE, SYSTEM_CODE) FROM TB_SYS_SYSTEM WHERE SYSTEM_CODE = :s", Map.of("s", system), String.class);
+        String db = l.isEmpty() ? system : l.get(0);
+        MapSqlParameterSource p = new MapSqlParameterSource("s", system).addValue("k", "table:" + db + ":");
+        List<String> other = jdbc.queryForList("SELECT DISTINCT SYSTEM_CODE FROM ONT_ENTITY WHERE CLASS_NAME = 'DbTable' AND SYSTEM_CODE <> :s AND SUBSTR(ENTITY_KEY, 1, LENGTH(:k)) = :k", p, String.class);
+        if (!other.isEmpty()) {
+            throw new AnalyzerException(ErrorCode.API_001, "DB " + db + "의 테이블은 시스템 " + other.get(0) + "(으)로 이미 적재되어 있습니다. 같은 DB를 쓰는 두 시스템의 적재는 지원하지 않습니다");
+        }
+        List<String> before = jdbc.queryForList("SELECT ENTITY_KEY FROM ONT_ENTITY WHERE CLASS_NAME = 'DbTable' AND SYSTEM_CODE = :s AND SUBSTR(ENTITY_KEY, 1, LENGTH(:k)) <> :k FETCH FIRST 1 ROW ONLY", p, String.class);
+        if (!before.isEmpty()) {
+            throw new AnalyzerException(ErrorCode.API_001, "시스템 " + system + "의 DB 구분값이 적재한 뒤에 " + db + "(으)로 바뀌었습니다 (적재된 키 " + before.get(0) + "). 구분값은 바꾸지 않습니다");
+        }
+        return db;
+    }
+
     private Map<String, Object> run(long id) {
         List<Map<String, Object>> l = jdbc.queryForList("SELECT PROJECT_CODE, SOURCE_KIND, STATUS, LINKED_RUN_ID FROM TB_ANALYSIS_RUN WHERE RUN_ID = :r", Map.of("r", id));
         if (l.isEmpty()) {
@@ -187,8 +207,8 @@ public class OntologyLoadService {
         return id;
     }
 
-    private void loadIn(String system, long snapshot, long be, Long fe, Map<String, Object> result, List<Check> checks) {
-        MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("be", be).addValue("fe", fe, java.sql.Types.NUMERIC).addValue("snap", snapshot)
+    private void loadIn(String system, String db, long snapshot, long be, Long fe, Map<String, Object> result, List<Check> checks) {
+        MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("db", db).addValue("be", be).addValue("fe", fe, java.sql.Types.NUMERIC).addValue("snap", snapshot)
                 .addValue("owner", jdbc.queryForObject("SELECT NVL(MAX(OWNER_NAME) KEEP (DENSE_RANK LAST ORDER BY N, OWNER_NAME), '?') FROM (SELECT OWNER_NAME, "
                         + "COUNT(DISTINCT TABLE_NAME) AS N FROM TB_DB_COLUMN_META WHERE PROJECT_CODE = :s GROUP BY OWNER_NAME)", Map.of("s", system), String.class));
         sourceChecks(p, checks);

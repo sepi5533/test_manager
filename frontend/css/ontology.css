@@ -1,0 +1,26 @@
+/* Ontology pages (ontology.html, ontology-review.html). Builds on exec.css. */
+.on-named small { display: block; color: var(--muted); font-size: 0.76rem; word-break: break-all; }
+button.on-link { background: none; border: 0; padding: 0; margin: 0; color: var(--primary); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; min-width: 0; height: auto; line-height: inherit; }
+button.on-link:hover { background: none; color: var(--primary); }
+.on-answer { display: flex; gap: 0.7rem; align-items: center; flex-wrap: wrap; border-radius: 8px; padding: 0.7rem 1rem; margin: 0.6rem 0; border: 1px solid var(--border); }
+.on-answer b { font-size: 1.1rem; }
+.on-answer.yes { background: #fee2e2; border-color: #fca5a5; }
+.on-answer.unknown { background: #ffedd5; border-color: #fdba74; }
+.on-answer.no { background: #dcfce7; border-color: #86efac; }
+.on-note { background: #fef9c3; border: 1px solid #fde047; border-radius: 6px; padding: 0.5rem 0.8rem; font-size: 0.86rem; }
+.on-panel h4 { margin: 1rem 0 0.4rem; font-size: 0.92rem; }
+.on-panel .ex-scroll { max-height: 32vh; }
+.on-panel .tg-field { margin-top: 0.4rem; }
+.on-picker { margin-bottom: 0.8rem; }
+.on-picker .ex-scroll { max-height: 34vh; }
+.on-picker .tg-field:nth-child(2) { flex: 1; min-width: 220px; }
+.on-group { margin: 0 0 0.8rem; }
+.on-group > summary { cursor: pointer; font-weight: 600; padding: 0.3rem 0; }
+.on-group .ex-scroll { max-height: 40vh; }
+/* long keys and paths wrap inside their cell, so the columns after them stay in view */
+#on-main td, .on-panel td, #on-main p { overflow-wrap: anywhere; }
+#on-main .badge, .on-panel .badge { white-space: nowrap; }
+#on-main table.ex-table th, .on-panel table.ex-table th { white-space: nowrap; }
+table[data-testid="on-review"] td:first-child, table[data-testid="on-review"] td:last-child, .on-picker td:last-child { white-space: nowrap; overflow-wrap: normal; }
+.on-panel .tg-dl { grid-template-columns: 56px 1fr; }
+#on-main > div > .ex-box + div > .ex-box { margin-top: 0.8rem; }

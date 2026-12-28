@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Mapping contract (docs/ontology 08, 3장) as SQL over the analysis tables. Binds: :sys system code, :be / :fe the RUN pair, :owner the
+ * Mapping contract (docs/ontology 08, 3장) as SQL over the analysis tables. Binds: :sys system code, :db code of its DB, :be / :fe the RUN pair, :owner the
  * default schema of the target DB. An entity query returns K (key), N (name), P (properties JSON); a relation query returns SK, TK
  * (keys of the ends), Q (qualifier), C (confidence), ST (assertion status), P. Rows with the same key are merged by the loader.
  */
@@ -61,8 +61,8 @@ final class OntologyMapping {
     /** Table names as the SQL writes them: RAW_NAME, OWNER, TABLE_NAME, TABLE_KEY, IN_DICT. */
     private static final String TABLES = """
             (SELECT n.RAW_NAME, n.BARE AS TABLE_NAME, NVL(n.OWNER, NVL(d.OWNER_NAME, :owner)) AS OWNER, NVL2(d.TABLE_NAME, 'Y', 'N') AS IN_DICT,
-                    'table:' || :sys || ':' || NVL(n.OWNER, NVL(d.OWNER_NAME, :owner)) || '.' || n.BARE AS TABLE_KEY,
-                    'column:' || :sys || ':' || NVL(n.OWNER, NVL(d.OWNER_NAME, :owner)) || '.' || n.BARE || '.' AS COLUMN_PREFIX
+                    'table:' || :db || ':' || NVL(n.OWNER, NVL(d.OWNER_NAME, :owner)) || '.' || n.BARE AS TABLE_KEY,
+                    'column:' || :db || ':' || NVL(n.OWNER, NVL(d.OWNER_NAME, :owner)) || '.' || n.BARE || '.' AS COLUMN_PREFIX
                FROM (SELECT t AS RAW_NAME, REGEXP_SUBSTR(t, '[^.]+$') AS BARE, REGEXP_SUBSTR(t, '^([^.]+)\\.', 1, 1, NULL, 1) AS OWNER
                        FROM (SELECT TABLE_NAME AS t FROM TB_SQL_TABLE_USE WHERE RUN_ID = :be
                              UNION SELECT TABLE_NAME FROM TB_SQL_COLUMN_USE WHERE RUN_ID = :be AND TABLE_NAME <> '?')) n

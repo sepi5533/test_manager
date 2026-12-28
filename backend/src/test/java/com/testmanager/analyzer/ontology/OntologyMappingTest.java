@@ -36,6 +36,15 @@ class OntologyMappingTest {
                 "INSERT ", "UPDATE ", "DELETE "));
     }
 
+    /** docs/ontology 03, D3-2: the scope of tables and columns is the DB, not the system. */
+    @Test
+    void tablesAndColumnsBelongToTheDatabase() {
+        List<String> sql = new java.util.ArrayList<>(OntologyMapping.entities().stream().map(OntologyMapping.EntityMap::sql).toList());
+        OntologyMapping.relations().forEach(r -> sql.add(r.sql()));
+        assertThat(sql).allSatisfy(q -> assertThat(q).doesNotContain("'table:' || :sys", "'column:' || :sys"));
+        assertThat(sql).anySatisfy(q -> assertThat(q).contains("'table:' || :db")).anySatisfy(q -> assertThat(q).contains("'column:' || :db"));
+    }
+
     @Test
     void conclusionFollowsThePathsAndTheGaps() {
         assertThat(OntologyQueryService.conclusion(true, true, true)).isEqualTo("영향 있음");
