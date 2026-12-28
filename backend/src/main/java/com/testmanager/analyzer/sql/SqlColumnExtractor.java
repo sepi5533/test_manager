@@ -525,6 +525,18 @@ public final class SqlColumnExtractor {
             }
             String alias = alias(i, to);
             i = afterAlias(i, to);
+            if (table != null && !table.contains("${") && alias != null && (dict.containsKey(alias) || branch(bare(table), alias)) && alias(i, to) != null) {
+                List<String> branches = new ArrayList<>(List.of(table)); // FROM TB_A TB_B X: the branches of a <choose> with one alias
+                while (alias(i, to) != null) {
+                    branches.add(alias);
+                    alias = alias(i, to);
+                    i = afterAlias(i, to);
+                }
+                for (String b : branches) {
+                    out.add(new Source(b, alias, dict.get(bare(b))));
+                }
+                continue;
+            }
             out.add(table == null ? new Source(null, alias, columns) : source(table, alias));
         }
     }
@@ -604,9 +616,11 @@ public final class SqlColumnExtractor {
             return;
         }
         for (Scope s = scope; s != null; s = s.outer()) {
-            for (Source src : s.sources()) {
-                if (!src.named(q)) {
-                    continue;
+            List<Source> named = s.sources().stream().filter(x -> x.named(q)).toList();
+            boolean branches = named.size() > 1 && named.stream().anyMatch(x -> x.columns() == null || x.columns().contains(column));
+            for (Source src : named) {
+                if (branches && src.columns() != null && !src.columns().contains(column)) {
+                    continue; // a column only the other branch has
                 }
                 if (src.table() != null) {
                     if (src.columns() != null && !src.columns().contains(column)) {
@@ -614,6 +628,8 @@ public final class SqlColumnExtractor {
                     }
                     add(src.table(), column, "READ", kind, null, UNKNOWN_TABLE.equals(src.table()) ? "AMBIGUOUS" : "QUALIFIED");
                 }
+            }
+            if (!named.isEmpty()) {
                 return;
             }
         }

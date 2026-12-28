@@ -120,6 +120,10 @@ class SqlColumnExtractorTest {
         assertThat(of("UPDATE TB_ORDER TB_USER SET USER_ID = #{u}", DICT)).containsExactly("?.USER_ID W SET BIND AMBIGUOUS");
         assertThat(of("UPDATE TB_X1 TB_X2 SET USER_ID = #{u}", Map.of())).containsExactly("?.USER_ID W SET BIND AMBIGUOUS");
         assertThat(of("SELECT TB_O.AMT FROM TB_ORDER TB_O", DICT)).containsExactly("TB_ORDER.AMT R SELECT QUALIFIED");
+        // with one alias for all: every branch that has the column
+        assertThat(of("SELECT A.USER_NM, A.DEPT_ID FROM TB_USER TB_DEPT A WHERE A.DEPT_NM = 1", DICT)).containsExactlyInAnyOrder("TB_USER.USER_NM R SELECT QUALIFIED",
+                "TB_USER.DEPT_ID R SELECT QUALIFIED", "TB_DEPT.DEPT_ID R SELECT QUALIFIED", "TB_DEPT.DEPT_NM R WHERE QUALIFIED");
+        assertThat(of("SELECT A.X FROM TB_X1 TB_X2 A", Map.of())).containsExactlyInAnyOrder("TB_X1.X R SELECT QUALIFIED", "TB_X2.X R SELECT QUALIFIED");
         SqlColumnExtractor.Result r = SqlColumnExtractor.of("SELECT D.OLD_NM FROM TB_DEPT D", DICT);
         assertThat(r.notInDictionary()).containsExactly("TB_DEPT.OLD_NM");
         assertThat(SqlColumnExtractor.of(null, DICT).uses()).isEmpty();
