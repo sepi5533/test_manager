@@ -92,7 +92,12 @@ public final class ImpactPropagator {
         }
     }
 
-    public record Result(List<Item> items, List<String> notes) {
+    /** causes: every change that reaches an item, by {@link #ref}; the item itself names the strongest one. */
+    public record Result(List<Item> items, List<String> notes, Map<String, Set<Long>> causes) {
+    }
+
+    static String ref(Item i) {
+        return i.objType() + "|" + i.key();
     }
 
     private static final String LEVELS = "ABCD";
@@ -132,7 +137,7 @@ public final class ImpactPropagator {
             p.notes.add("영향 대상이 " + out.size() + "건이라 앞의 " + o.maxItems() + "건만 저장 (등급·신뢰도 순)");
             out = new ArrayList<>(out.subList(0, o.maxItems()));
         }
-        return new Result(out, p.notes);
+        return new Result(out, p.notes, p.causes);
     }
 
     // ------------------------------------------------------------------ seeds
@@ -507,8 +512,10 @@ public final class ImpactPropagator {
 
     private void flows(List<Seed> seeds, Set<Long> changedSqls) {
         Map<Long, Seed> byFlow = new LinkedHashMap<>();
+        Map<Long, Set<Long>> reaching = new HashMap<>(); // flow → all changes in its steps
         for (Seed s : seeds) {
             for (Long f : g.flowsOfMethod().getOrDefault(s.methodId(), List.of())) {
+                reaching.computeIfAbsent(f, k -> new HashSet<>()).add(s.cause().chgId());
                 Seed cur = byFlow.get(f);
                 if (cur == null || LEVELS.indexOf(s.level()) < LEVELS.indexOf(cur.level())) {
                     byFlow.put(f, s);
@@ -525,9 +532,11 @@ public final class ImpactPropagator {
             for (Long f : g.flowsOfSql().getOrDefault(sid, List.of())) {
                 Sql sql = g.sqls().get(sid);
                 Change cause = sqlCause.get(sid);
-                if (cause != null && !byFlow.containsKey(f)) {
-                    byFlow.put(f, new Seed(-1, "A", 1, "HIGH", sql.key(), cause, "R8"));
+                if (cause == null) {
+                    continue;
                 }
+                reaching.computeIfAbsent(f, k -> new HashSet<>()).add(cause.chgId());
+                byFlow.putIfAbsent(f, new Seed(-1, "A", 1, "HIGH", sql.key(), cause, "R8"));
             }
         }
         Map<String, List<Scenario>> scen = new HashMap<>();
@@ -545,25 +554,26 @@ public final class ImpactPropagator {
                 continue;
             }
             Seed s = e.getValue();
+            Set<Long> all = reaching.get(e.getKey());
             String level = "A".equals(s.level()) ? "B" : "C";
             String path = s.path() + " … " + entry.name();
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("flowId", f.id());
             d.put("flowKeyHash", f.flowKeyHash());
             put(withDetail(entryItem(entry, level, "HIGH", s.distance() + 1, "R8",
-                    "흐름 단계에 바뀐 메서드·SQL이 있음: " + entry.entry() + " 흐름 확인", path, s.cause()), d));
+                    "흐름 단계에 바뀐 메서드·SQL이 있음: " + entry.entry() + " 흐름 확인", path, s.cause()), d), all);
             for (Scenario sc : scen.getOrDefault(f.flowKeyHash(), List.of())) {
                 put(item("BACKEND", "SCENARIO", level, "HIGH", sc.name(), "SCENARIO:" + sc.id(), null, s.distance() + 2, "R12",
-                        "영향받는 흐름의 시나리오: 재검증(STALE) 후보", path + " … 시나리오", s.cause(), null, null, d));
+                        "영향받는 흐름의 시나리오: 재검증(STALE) 후보", path + " … 시나리오", s.cause(), null, null, d), all);
                 for (int i = 0; i < sc.tcIds().size(); i++) {
                     String tc = sc.tcIds().get(i);
                     put(item("BACKEND", "TC", level, "HIGH", sc.tcNames().get(i), "TC:" + tc, null, s.distance() + 3, "R12",
-                            "영향받는 흐름의 테스트 케이스: 회귀 테스트 대상", path + " … " + sc.name(), s.cause(), null, null, d));
+                            "영향받는 흐름의 테스트 케이스: 회귀 테스트 대상", path + " … " + sc.name(), s.cause(), null, null, d), all);
                 }
             }
             for (UserFlow u : ufs.getOrDefault(f.flowKeyHash(), List.of())) {
                 put(item("BACKEND", "USER_FLOW", level, "HIGH", u.title() + " v" + u.version(), "UFLOW:" + u.id(), u.id(), s.distance() + 2,
-                        "R12", "확정된 사용자 흐름의 원본 흐름이 바뀜: 재기준화 권고", path, s.cause(), null, null, d));
+                        "R12", "확정된 사용자 흐름의 원본 흐름이 바뀜: 재기준화 권고", path, s.cause(), null, null, d), all);
             }
         }
     }
@@ -633,14 +643,19 @@ public final class ImpactPropagator {
     }
 
     private Item withCauses(Item i) {
-        int n = causes.getOrDefault(i.objType() + "|" + i.key(), Set.of()).size();
+        int n = causes.getOrDefault(ref(i), Set.of()).size();
         return new Item(i.domain(), i.objType(), i.level(), i.conf(), i.name(), i.key(), i.objId(), i.distance(), i.rule(), i.reason(),
                 i.path(), i.causeChgId(), i.causeName(), Math.max(1, n), i.file(), i.line(), i.detail());
     }
 
+    private void put(Item i, Set<Long> all) {
+        put(i);
+        causes.get(ref(i)).addAll(all);
+    }
+
     /** Keeps the strongest item per object: higher level, then higher confidence, then shorter path. */
     private void put(Item i) {
-        String k = i.objType() + "|" + i.key();
+        String k = ref(i);
         causes.computeIfAbsent(k, x -> new HashSet<>()).add(i.causeChgId());
         Item cur = items.get(k);
         if (cur == null || better(i, cur)) {

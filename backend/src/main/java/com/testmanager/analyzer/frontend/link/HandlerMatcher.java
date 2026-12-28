@@ -12,7 +12,8 @@ import com.testmanager.analyzer.model.MethodFact;
 /**
  * Screen URL → controller method (design 9.2): EXACT, PATH_VAR (Spring {var}, *, **), SUFFIX (.do
  * added or removed), WILDCARD (screen URL with {*}). Several candidates → AMBIGUOUS, none →
- * NO_HANDLER. The HTTP method is compared only when known; a mismatch lowers the confidence.
+ * NO_HANDLER. The HTTP method is compared only when known; a mismatch lowers the confidence. A URL that fits more than
+ * {@value #MAX_CANDIDATES} handlers ("/api/v1{*}") says nothing about which one is meant → UNRESOLVED.
  */
 public class HandlerMatcher {
 
@@ -26,6 +27,8 @@ public class HandlerMatcher {
 
     private record Handler(MethodFact method, String path, Pattern pattern, boolean literal) {
     }
+
+    static final int MAX_CANDIDATES = 50;
 
     private final List<Handler> handlers = new ArrayList<>();
     private final String suffix;
@@ -62,7 +65,8 @@ public class HandlerMatcher {
                     return new Match(m.status(), "WILDCARD", m.methodId(), m.candidates(), "MEDIUM");
                 }
             }
-            return pick(wildcard(urlNorm), http, "WILDCARD", "LOW");
+            Match m = pick(wildcard(urlNorm), http, "WILDCARD", "LOW");
+            return m.candidates().size() > MAX_CANDIDATES ? Match.unresolved() : m;
         }
         Match m = pick(exact(urlNorm), http, "EXACT", "HIGH");
         if (!"NO_HANDLER".equals(m.status())) {

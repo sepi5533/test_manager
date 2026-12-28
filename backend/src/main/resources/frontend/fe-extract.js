@@ -365,6 +365,8 @@ function evalStr(n, bind, depth) {
   if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) return evalStr(n.left, bind, depth + 1) + evalStr(n.right, bind, depth + 1);
   if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.BarBarToken || n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
     const l = evalStr(n.left, bind, depth + 1);
+    // init.method ?? 'GET' with a method the caller passes but that cannot be told: not the default
+    if (l === ANY && ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'method') return ANY;
     return l.includes(ANY) || l === '' ? evalStr(n.right, bind, depth + 1) : l;
   }
   if (ts.isConditionalExpression(n)) {
@@ -384,6 +386,11 @@ function evalStr(n, bind, depth) {
     return pre.length > 1 && pre.startsWith('/') ? pre + ANY : ANY;
   }
   if (ts.isPropertyAccessExpression(n)) {
+    // init.method inside a wrapper: the options object the caller passed
+    if (n.name.text === 'method' && ts.isIdentifier(n.expression)) {
+      const arg = argOf(n.expression, bind);
+      if (arg) return methodValue(arg.node, arg.bind, depth + 1);
+    }
     const t = n.getText();
     const m = t.match(/^import\.meta\.env\.(\w+)$/) || t.match(/^process\.env\.(\w+)$/);
     if (m) return env[m[1]] !== undefined ? env[m[1]] : ANY;
@@ -409,6 +416,10 @@ function evalStr(n, bind, depth) {
     const v = obj ? objProp(obj, key) : null;
     return v ? evalStr(v, null, depth + 1) : ANY;
   }
+  if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && !n.arguments.length && /^to(Upper|Lower)Case$/.test(n.expression.name.text)) {
+    const v = evalStr(n.expression.expression, bind, depth + 1);
+    return v.includes(ANY) ? ANY : n.expression.name.text === 'toUpperCase' ? v.toUpperCase() : v.toLowerCase();
+  }
   if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
     // path helpers: regulationPath(scope) -> `/company-regulations/${scope}`, detailPath(id) -> root + '/' + id. The
     // returned expression with the parameters bound to the evaluated arguments: an expression arrow, or a body of
@@ -427,6 +438,7 @@ function evalStr(n, bind, depth) {
     if (!ret && !(rets && rets.length)) return ANY;
     const b = {};
     fn.parameters.forEach((p, i) => { if (ts.isIdentifier(p.name)) b[p.name.text] = i < n.arguments.length ? evalStr(n.arguments[i], bind, depth + 1) : ANY; });
+    b[ARGS] = argsOf(fn, n, bind);
     if (ret) return evalStr(ret, b, depth + 1);
     // several returns (withMenuId: `return path` / `return `${path}${sep}${query}``): the same value, else the
     // common start of them all when one return is that start itself (a suffix added only sometimes) + {*}
@@ -444,6 +456,85 @@ function evalStr(n, bind, depth) {
     return ANY;
   }
   return ANY;
+}
+
+/** arguments of the call being followed, by parameter name: { node, bind } (symbol key, so evalStr never sees it) */
+const ARGS = Symbol('arguments');
+function argsOf(fn, call, bind) {
+  const out = {};
+  (fn.parameters || []).forEach((p, i) => {
+    if (!ts.isIdentifier(p.name) || p.dotDotDotToken) return;
+    const a = call.arguments[i];
+    const absent = !a || (ts.isIdentifier(a) && a.text === 'undefined');
+    out[p.name.text] = absent ? { node: p.initializer || null, bind: null } : { node: a, bind };
+  });
+  return out;
+}
+/** The argument a parameter of the function being followed stands for; null for any other identifier. */
+function argOf(id, bind) {
+  const args = bind && bind[ARGS];
+  if (!args || !Object.prototype.hasOwnProperty.call(args, id.text)) return null;
+  const d = declOf(id);
+  return d && ts.isParameter(d) ? args[id.text] : null; // not a local of the same name
+}
+/** HTTP method of a request options object as written, '' when it has none (the default applies), ANY when it cannot be told. */
+function methodValue(n, bind, depth) {
+  depth = depth || 0;
+  if (!n) return '';
+  if (depth > 10) return ANY;
+  if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(n))) return methodValue(n.expression, bind, depth + 1);
+  if (ts.isObjectLiteralExpression(n)) {
+    let v = '';
+    for (const p of n.properties) { // the last one wins
+      if (ts.isSpreadAssignment(p)) v = methodValue(p.expression, bind, depth + 1) || v;
+      else if (p.name && propName(p.name) === 'method') {
+        if (ts.isPropertyAssignment(p)) v = ts.isIdentifier(p.initializer) && p.initializer.text === 'undefined' ? '' : evalStr(p.initializer, bind, depth + 1);
+        else if (ts.isShorthandPropertyAssignment(p)) v = shorthandValue(p, bind, depth + 1);
+        else v = ANY;
+      }
+    }
+    return v;
+  }
+  if (ts.isConditionalExpression(n)) {
+    const decided = evalCond(n.condition, bind, depth);
+    if (decided !== null) return methodValue(decided ? n.whenTrue : n.whenFalse, bind, depth + 1);
+    const a = methodValue(n.whenTrue, bind, depth + 1);
+    return a === methodValue(n.whenFalse, bind, depth + 1) ? a : ANY;
+  }
+  if (ts.isIdentifier(n)) {
+    if (n.text === 'undefined') return '';
+    const arg = argOf(n, bind);
+    if (arg) return methodValue(arg.node, arg.bind, depth + 1);
+    const d = declOf(n);
+    if (d && ts.isVariableDeclaration(d) && d.initializer && (d.parent.flags & ts.NodeFlags.Const)) return methodValue(d.initializer, bind, depth + 1);
+  }
+  if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+    // jsonOptions('POST', body): the object the helper returns
+    const fn = functionBody(declOf(n.expression));
+    const rets = !fn || !fn.body ? null : ts.isBlock(fn.body) ? returnsOf(fn.body) : [fn.body];
+    if (rets && rets.length) {
+      const b = {};
+      fn.parameters.forEach((p, i) => { if (ts.isIdentifier(p.name)) b[p.name.text] = n.arguments[i] ? evalStr(n.arguments[i], bind, depth + 1) : p.initializer ? evalStr(p.initializer, null, depth + 1) : ANY; });
+      b[ARGS] = argsOf(fn, n, bind);
+      const vals = [...new Set(rets.map((r) => methodValue(r, b, depth + 1)))];
+      return vals.length === 1 ? vals[0] : ANY;
+    }
+  }
+  return hasNoMethod(n) ? '' : ANY;
+}
+/** { method } : the value of the variable of that name */
+function shorthandValue(p, bind, depth) {
+  if (bind && Object.prototype.hasOwnProperty.call(bind, p.name.text)) return bind[p.name.text];
+  const sym = checker.getShorthandAssignmentValueSymbol(p);
+  const d = sym && (sym.declarations || [])[0];
+  return d && ts.isVariableDeclaration(d) && d.initializer && (d.parent.flags & ts.NodeFlags.Const) ? evalStr(d.initializer, bind, depth) : ANY;
+}
+/** The type is known and has no property `method` ({ signal }). */
+function hasNoMethod(n) {
+  try {
+    const t = checker.getTypeAtLocation(n);
+    return !!t && !(t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) && !t.isUnion() && !t.getStringIndexType() && !t.getProperty('method');
+  } catch (e) { return false; }
 }
 
 /** Return expressions of a function body, not those of nested functions; null when one returns nothing. */
@@ -588,7 +679,8 @@ function callsFrom(fn, bind, chain, depth, seen) {
             const body = functionBody(decl);
             if (body && !body.getSourceFile().fileName.includes('node_modules')) {
               const b = {};
-              (body.parameters || []).forEach((p, i) => { if (ts.isIdentifier(p.name) && n.arguments[i]) b[p.name.text] = evalStr(n.arguments[i], bind); });
+              (body.parameters || []).forEach((p, i) => { if (ts.isIdentifier(p.name) && n.arguments[i]) b[p.name.text] = evalStr(n.arguments[i], bind); else if (ts.isIdentifier(p.name) && p.initializer) b[p.name.text] = evalStr(p.initializer); });
+              b[ARGS] = argsOf(body, n, bind);
               const sub = callsFrom(body, b, chain.concat(name), depth + 1, seen);
               const wrapper = body.getSourceFile() !== fn.getSourceFile() ? name : null;
               sub.forEach((s) => { if (wrapper && !s.call.wrapper) { s.call.wrapper = wrapper; s.call.callType = s.call.callType === 'AXIOS' || s.call.callType === 'FETCH' ? 'WRAPPER' : s.call.callType; if (!s.call.params.length) s.call.params = n.arguments.length ? paramsOf(n.arguments[n.arguments.length - 1], bind) : []; } });
@@ -621,17 +713,19 @@ function asApiCall(n, bind) {
   }
   if (ts.isPropertyAccessExpression(e) && e.name.text === 'request' && axiosBase(e.expression) !== null && a.length) {
     const cfg = a[0];
-    return mk('AXIOS', (evalOrNull(objProp(cfg, 'method')) || 'GET').toUpperCase(), objProp(cfg, 'url'), joinUrl(axiosBase(e.expression), evalStr(objProp(cfg, 'url'), bind)), objProp(cfg, 'data') || objProp(cfg, 'params'), bind, n);
+    return mk('AXIOS', httpMethod(cfg, bind), objProp(cfg, 'url'), joinUrl(axiosBase(e.expression), evalStr(objProp(cfg, 'url'), bind)), objProp(cfg, 'data') || objProp(cfg, 'params'), bind, n);
   }
   if (ts.isIdentifier(e) && e.text === 'axios' && a.length && ts.isObjectLiteralExpression(a[0])) {
-    return mk('AXIOS', (evalOrNull(objProp(a[0], 'method')) || 'GET').toUpperCase(), objProp(a[0], 'url'), evalStr(objProp(a[0], 'url'), bind), objProp(a[0], 'data') || objProp(a[0], 'params'), bind, n);
+    return mk('AXIOS', httpMethod(a[0], bind), objProp(a[0], 'url'), evalStr(objProp(a[0], 'url'), bind), objProp(a[0], 'data') || objProp(a[0], 'params'), bind, n);
   }
   if (ts.isIdentifier(e) && e.text === 'fetch' && a.length) {
     const init = a[1];
-    return mk('FETCH', ((init && evalOrNull(objProp(init, 'method'))) || 'GET').toUpperCase(), a[0], evalStr(a[0], bind), init ? objProp(init, 'body') : null, bind, n);
+    return mk('FETCH', httpMethod(init, bind), a[0], evalStr(a[0], bind), init ? objProp(init, 'body') : null, bind, n);
   }
   return null;
 }
+/** HTTP method of a call with these options; GET when they name none. */
+function httpMethod(options, bind) { return (methodValue(options, bind) || 'GET').toUpperCase(); }
 function mk(callType, method, urlNode, url, data, bind, node) {
   let d = data;
   if (d && ts.isCallExpression(d) && /JSON\.stringify$/.test(d.expression.getText()) && d.arguments.length) d = d.arguments[0];

@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -77,7 +78,7 @@ class ScreenImpactPropagatorTest {
 
     @Test
     void backendApisReachTheirScreenCallsButtonsAndRemovedApisAreRisks() {
-        List<ApiImpact> apis = List.of(new ApiImpact("c.Api#list()", "GET /api/items  Api.list()", "A", "HIGH", "Api.list()", 7, "Api.list()"));
+        List<ApiImpact> apis = List.of(new ApiImpact("c.Api#list()", "GET /api/items  Api.list()", "A", "HIGH", "Api.list()", 7, "Api.list()", Set.of(7L, 9L)));
         List<Change> backend = List.of(new Change(8, "BACKEND", "ENTRY", "REMOVED", "Api.remove(long)", "c.Api#remove(long)", null,
                 "src/Api.java", "진입점 삭제", null));
         ScreenImpactPropagator.Result r = ScreenImpactPropagator.propagate(graph(0), List.of(), List.of(), backend, apis, 30);
@@ -85,7 +86,8 @@ class ScreenImpactPropagatorTest {
         assertThat(m.get("FE_CALL|REACT:src/List.tsx|50")).extracting(Item::level, Item::rule).containsExactly("B", "R9");
         assertThat(m.get("ELEMENT|REACT:src/List.tsx|BUTTON:label=조회").name()).isEqualTo("목록 › 조회");
         assertThat(m.get("SCREEN|REACT:src/List.tsx").causeChgId()).isEqualTo(7);
-        assertThat(m).containsKey("MENU|M1");
+        assertThat(m.get("MENU|M1").causeCount()).isEqualTo(2); // all changes behind the API, not only the one it names
+        assertThat(r.causes().get("SCREEN|REACT:src/List.tsx")).containsExactlyInAnyOrder(7L, 9L);
         assertThat(r.risks()).singleElement().satisfies(k -> {
             assertThat(k.type()).isEqualTo("ENDPOINT_REMOVED");
             assertThat(k.screenName()).isEqualTo("상세");

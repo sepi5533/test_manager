@@ -128,6 +128,19 @@ class ImpactPropagatorTest {
         assertThat(items.get(0).level()).isEqualTo("A");
     }
 
+    /** Every change that reaches an item is kept, also those the item does not name. */
+    @Test
+    void everyCauseOfAnItemIsKept() {
+        ImpactPropagator.Result r = ImpactPropagator.propagate(graph(Map.of()), List.of(chg(1, "SQL", "MODIFIED", "order.insert", 11L, "mapper/Order.xml"),
+                chg(2, "METHOD", "MODIFIED", "a.OrderService#save(a.Order)", SAVE, "src/a.OrderService.java"),
+                chg(3, "METHOD", "MODIFIED", "a.OrderService#list(int)", SVC_LIST, "src/a.OrderService.java")), Options.defaults());
+        for (Item i : List.of(find(r.items(), "ENTRY", "#create("), find(r.items(), "SCENARIO", "ORD_001"), find(r.items(), "TC", "CASE_01"), find(r.items(), "USER_FLOW", "701"))) {
+            assertThat(r.causes().get(ImpactPropagator.ref(i))).as(i.key()).containsExactlyInAnyOrder(1L, 2L).contains(i.causeChgId());
+            assertThat(i.causeCount()).isEqualTo(2);
+        }
+        assertThat(r.causes().get(ImpactPropagator.ref(find(r.items(), "ENTRY", "#list(")))).containsExactly(3L);
+    }
+
     @Test
     void removedMethodClassLevelSettingsAndHubs() {
         Map<String, List<String>> baseCallers = Map.of("a.Audit#old(java.lang.String)", List.of("a.OrderService#save(a.Order)"));

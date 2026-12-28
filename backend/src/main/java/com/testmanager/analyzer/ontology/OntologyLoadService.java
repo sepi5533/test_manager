@@ -99,7 +99,8 @@ public class OntologyLoadService {
         try {
             tx.executeWithoutResult(t -> {
                 loadIn(system, snapshot, be, fe, result, checks);
-                jdbc.update("UPDATE ONT_SNAPSHOT SET STATUS = 'LOADED', SCHEMA_VERSION = :v, LOADED_BY = :u, LOADED_AT = SYSTIMESTAMP WHERE SNAPSHOT_ID = :s",
+                jdbc.update("UPDATE ONT_SNAPSHOT SET STATUS = 'LOADED', SCHEMA_VERSION = :v, BE_TOOL_VERSION = (SELECT TOOL_VERSION FROM TB_ANALYSIS_RUN WHERE RUN_ID = BE_RUN_ID),"
+                                + " FE_TOOL_VERSION = (SELECT TOOL_VERSION FROM TB_ANALYSIS_RUN WHERE RUN_ID = FE_RUN_ID), LOADED_BY = :u, LOADED_AT = SYSTIMESTAMP WHERE SNAPSHOT_ID = :s",
                         new MapSqlParameterSource("s", snapshot).addValue("u", user).addValue("v", OntologySchema.VERSION));
             });
         } catch (CheckFailed e) {
@@ -107,7 +108,7 @@ public class OntologyLoadService {
         }
         if (failure == null) {
             long t = System.nanoTime();
-            for (String table : List.of("ONT_ENTITY", "ONT_RELATION")) {
+            for (String table : List.of("ONT_ENTITY", "ONT_RELATION", "ONT_EVIDENCE")) {
                 jdbc.getJdbcOperations().execute("BEGIN DBMS_STATS.GATHER_TABLE_STATS(USER, '" + table + "', cascade => TRUE); END;");
             }
             result.put("statsMs", ms(t));
@@ -213,6 +214,7 @@ public class OntologyLoadService {
         }
         result.put("entities", entities);
         result.put("stageEntityMs", ms(t));
+        result.put("renamed", OntologyAliases.follow(jdbc, p));
         t = System.nanoTime();
         for (OntologyMapping.RelationMap m : OntologyMapping.relations()) {
             jdbc.update("INSERT INTO ONT_STG_RELATION (REL_NAME, SOURCE_HASH, TARGET_HASH, QUALIFIER, CONFIDENCE, ASSERTION_STATUS, SOURCE_TYPE, EVIDENCE, PROPS_JSON) SELECT '"
@@ -268,6 +270,11 @@ public class OntologyLoadService {
         count(checks, p, "IC-18", "사람의 결정 없이 확정·기각된 관계", false, OntologyDecisionService.UNDECIDED);
         stop(checks);
         result.put("mergeRelationMs", ms(t));
+        t = System.nanoTime();
+        result.put("evidence", OntologyEvidence.record(jdbc, p));
+        count(checks, p, "IC-19", "근거 기록이 없는 관계", false, OntologyEvidence.MISSING);
+        stop(checks);
+        result.put("evidenceMs", ms(t));
     }
 
     private void sourceChecks(MapSqlParameterSource p, List<Check> checks) {

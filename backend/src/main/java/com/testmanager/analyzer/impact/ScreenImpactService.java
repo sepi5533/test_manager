@@ -221,12 +221,15 @@ public class ScreenImpactService {
         return new Graph(feRunId, screens, files, baseScreensOfFile, menus, calls);
     }
 
-    /** Screen call changes of the RUN, any origin (the link risks). */
+    /**
+     * Screen call changes of the RUN for the link risks. A call only the analyzer reads differently is not a new one; a lost link counts
+     * whatever changed (the backend may have).
+     */
     List<CallChange> callChanges(long runId) {
         List<CallChange> out = new ArrayList<>();
         jdbc.query("""
                 SELECT CHG_ID, CHANGE_TYPE, OBJ_NAME, FILE_PATH, DETAIL_JSON FROM TB_CHG_ITEM
-                 WHERE RUN_ID = :r AND OBJ_TYPE = 'FE_CALL' ORDER BY CHG_ID""", new MapSqlParameterSource("r", runId), rs -> {
+                 WHERE RUN_ID = :r AND OBJ_TYPE = 'FE_CALL' AND (CHANGE_ORIGIN = 'SOURCE' OR CHANGE_TYPE <> 'ADDED') ORDER BY CHG_ID""", new MapSqlParameterSource("r", runId), rs -> {
             java.sql.Clob c = rs.getClob(5);
             String j = c == null ? null : c.getSubString(1, (int) c.length());
             out.add(new CallChange(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), j == null ? null : JsonUtil.toMap(j)));

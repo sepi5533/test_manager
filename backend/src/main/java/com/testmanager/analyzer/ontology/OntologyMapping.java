@@ -22,6 +22,8 @@ final class OntologyMapping {
 
     /** Qualifier of implementsMethod as declared in the source; '-' is a pair guessed from the signature. */
     static final String OVERRIDE = "OVERRIDE";
+    /** Qualifier of a verifiesFlow found over a former key; the analysis itself does not see it. */
+    static final String ALIAS = "ALIAS";
     private static final String NO_INHERITANCE = "NOT EXISTS (SELECT 1 FROM TB_TYPE_REL i WHERE i.RUN_ID = :be)";
 
     // ------------------------------------------------------------------ keys (docs/ontology 03, 4장)
@@ -175,18 +177,18 @@ final class OntologyMapping {
         l.add(new EntityMap("ChangeSet", "SELECT " + CHANGESET + " AS K, 'RUN ' || c.BASE_RUN_ID || ' → ' || c.RUN_ID AS N, JSON_OBJECT('baseRunId' VALUE c.BASE_RUN_ID, 'runId' VALUE c.RUN_ID, "
                 + yn("toolDiff", "c.TOOL_DIFF_YN") + " ABSENT ON NULL) AS P FROM TB_CHG_RUN c WHERE c.RUN_ID IN (:be, :fe) AND c.STATUS = 'DONE' AND c.BASE_RUN_ID IS NOT NULL", null));
         l.add(new EntityMap("ChangeItem", "SELECT " + CHANGE + " AS K, c.OBJ_NAME AS N, JSON_OBJECT('chgId' VALUE c.CHG_ID, 'domain' VALUE c.DOMAIN, 'objType' VALUE c.OBJ_TYPE, 'changeType' VALUE c.CHANGE_TYPE, "
-                + "'objKey' VALUE c.OBJ_KEY, 'beforeKey' VALUE JSON_VALUE(c.DETAIL_JSON, '$.beforeKey' RETURNING VARCHAR2(2000)), 'filePath' VALUE c.FILE_PATH, 'detail' VALUE SUBSTR(c.DETAIL, 1, 200) ABSENT ON NULL) AS P"
+                + "'objKey' VALUE c.OBJ_KEY, 'beforeKey' VALUE JSON_VALUE(c.DETAIL_JSON, '$.beforeKey' RETURNING VARCHAR2(2000)), 'filePath' VALUE c.FILE_PATH, 'line' VALUE c.LINE_FROM, 'detail' VALUE SUBSTR(c.DETAIL, 1, 200) ABSENT ON NULL) AS P"
                 + " FROM " + CHANGES + " c", null));
         l.add(new EntityMap("ImpactFinding", "SELECT " + FINDING + " AS K, i.OBJ_NAME AS N, JSON_OBJECT('domain' VALUE i.DOMAIN, 'objType' VALUE i.OBJ_TYPE, 'level' VALUE i.IMPACT_LEVEL, 'confidence' VALUE i.CONFIDENCE, "
                 + "'distance' VALUE i.DISTANCE, 'rule' VALUE i.RULE_CODE, 'ruleId' VALUE i.RULE_ID, 'ruleVersion' VALUE i.RULE_VERSION, 'reason' VALUE SUBSTR(i.REASON, 1, 300), 'path' VALUE SUBSTR(i.PATH_TEXT, 1, 500), 'causeCount' VALUE i.CAUSE_COUNT, "
                 + "'review' VALUE i.REVIEW_STATUS ABSENT ON NULL) AS P FROM " + FINDINGS + " i", null));
         l.add(new EntityMap("TestScenario", "SELECT " + global("scenario", "x.SCENARIO_ID") + " AS K, x.SCENARIO_NAME AS N, JSON_OBJECT('status' VALUE x.STATUS, " + yn("stale", "x.STALE_YN")
-                + ", 'specVersion' VALUE x.SPEC_VERSION ABSENT ON NULL) AS P FROM TEST_SCENARIO_MASTER x WHERE x.PROJECT_CODE = :sys", "SELECT COUNT(*) FROM TEST_SCENARIO_MASTER WHERE PROJECT_CODE = :sys"));
+                + ", 'specVersion' VALUE x.SPEC_VERSION, 'riskLevel' VALUE JSON_VALUE(x.HEADER_JSON, '$.riskLevel') ABSENT ON NULL) AS P FROM TEST_SCENARIO_MASTER x WHERE x.PROJECT_CODE = :sys", "SELECT COUNT(*) FROM TEST_SCENARIO_MASTER WHERE PROJECT_CODE = :sys"));
         l.add(new EntityMap("TestCase", "SELECT " + global("testcase", "x.TC_ID") + " AS K, x.TC_NAME AS N, JSON_OBJECT('tcType' VALUE x.TC_TYPE, 'priority' VALUE x.PRIORITY, 'status' VALUE x.STATUS, "
                 + "'channel' VALUE x.EXEC_CHANNEL ABSENT ON NULL) AS P FROM TEST_CASE_SPEC x JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = x.SCENARIO_ID WHERE s.PROJECT_CODE = :sys",
                 "SELECT COUNT(*) FROM TEST_CASE_SPEC x JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = x.SCENARIO_ID WHERE s.PROJECT_CODE = :sys"));
         l.add(new EntityMap("TestResult", "SELECT " + global("result", "x.RESULT_ID") + " AS K, x.EXEC_STATUS || ' ' || TO_CHAR(x.EXEC_DATE, 'YYYY-MM-DD') AS N, JSON_OBJECT('status' VALUE x.EXEC_STATUS, "
-                + "'executedAt' VALUE x.EXEC_DATE, 'mode' VALUE x.EXEC_MODE, " + yn("valid", "x.VALID_YN") + " ABSENT ON NULL) AS P FROM TEST_EXEC_RESULT x WHERE x.PROJECT_CODE = :sys"
+                + "'executedAt' VALUE x.EXEC_DATE, 'mode' VALUE x.EXEC_MODE, 'kind' VALUE x.RESULT_KIND, " + yn("valid", "x.VALID_YN") + " ABSENT ON NULL) AS P FROM TEST_EXEC_RESULT x WHERE x.PROJECT_CODE = :sys"
                 + " AND (x.RESULT_KIND = 'OFFICIAL' OR x.RESULT_ID IN (SELECT RESULT_ID FROM TB_TEST_DEFECT_RESULT))", null));
         l.add(new EntityMap("Defect", "SELECT " + global("defect", "x.DEFECT_ID") + " AS K, x.DEFECT_TITLE AS N, JSON_OBJECT('severity' VALUE x.SEVERITY, 'status' VALUE x.STATUS, 'category' VALUE x.DEFECT_CATEGORY ABSENT ON NULL) AS P"
                 + " FROM TEST_DEFECT_MGMT x WHERE x.PROJECT_CODE = :sys", "SELECT COUNT(*) FROM TEST_DEFECT_MGMT WHERE PROJECT_CODE = :sys"));
@@ -286,7 +288,9 @@ final class OntologyMapping {
         l.add(rel("changesEntity", "AST", "TB_CHG_ITEM", CHANGE, key("type", "m.CLASS_FQN"),
                 "FROM " + CHANGES + " c JOIN (SELECT DISTINCT CLASS_FQN, FILE_PATH FROM TB_SRC_METHOD WHERE RUN_ID = :be) m ON m.FILE_PATH = c.FILE_PATH WHERE c.OBJ_TYPE = 'CLASS'"));
         l.add(rel("changesEntity", "AST", "TB_CHG_ITEM", CHANGE, feCall("c.OBJ_KEY"), "FROM " + CHANGES + " c " + feCallJoin("c") + " WHERE c.OBJ_TYPE = 'FE_CALL'"));
-        l.add(rel("causesImpact", "RULE_INFERENCE", "TB_IMPACT_ITEM", CHANGE, FINDING, "FROM " + FINDINGS + " i JOIN TB_CHG_ITEM c ON c.CHG_ID = i.CAUSE_CHG_ID"));
+        l.add(new RelationMap("causesImpact", "RULE_INFERENCE", "TB_IMPACT_CAUSE", select(CHANGE, FINDING, "'-'", "'HIGH'", "'ASSERTED'",
+                "JSON_OBJECT('main' VALUE CASE WHEN z.CHG_ID = i.CAUSE_CHG_ID THEN 'true' ELSE 'false' END FORMAT JSON)") + "FROM " + FINDINGS + " i JOIN (SELECT IMPACT_ID, CHG_ID FROM TB_IMPACT_CAUSE"
+                + " UNION SELECT IMPACT_ID, CAUSE_CHG_ID FROM TB_IMPACT_ITEM WHERE RUN_ID IN (:be, :fe)) z ON z.IMPACT_ID = i.IMPACT_ID JOIN TB_CHG_ITEM c ON c.CHG_ID = z.CHG_ID"));
         for (String t : List.of("method|METHOD", "sql|SQL", "screen|SCREEN", "menu|MENU")) {
             String[] p = t.split("\\|");
             l.add(rel("affectsEntity", "RULE_INFERENCE", "TB_IMPACT_ITEM", FINDING, key(p[0], "i.OBJ_KEY"), "FROM " + FINDINGS + " i WHERE i.OBJ_TYPE = '" + p[1] + "'"));
@@ -302,6 +306,11 @@ final class OntologyMapping {
         // test assets
         l.add(rel("verifiesFlow", "TEST_ASSET", "TEST_SCENARIO_MASTER", global("scenario", "x.SCENARIO_ID"), FLOW,
                 "FROM TEST_SCENARIO_MASTER x JOIN TB_ANALYSIS_FLOW f ON f.RUN_ID = :be AND f.FLOW_KEY_HASH = x.FLOW_KEY_HASH WHERE x.PROJECT_CODE = :sys"));
+        // the scenario still names the flow by the entry method's former key (03, 5장): the same flow, though the scenario must be brought up to date
+        l.add(new RelationMap("verifiesFlow", "TEST_ASSET", "ONT_ENTITY_ALIAS", select(global("scenario", "x.SCENARIO_ID"), "e.ENTITY_KEY", "'" + ALIAS + "'", "'HIGH'", "'DERIVED'", "NULL")
+                + "FROM TEST_SCENARIO_MASTER x JOIN ONT_ENTITY_ALIAS a ON LOWER(RAWTOHEX(STANDARD_HASH(SUBSTR(a.ALIAS_KEY, INSTR(a.ALIAS_KEY, ':', 1, 2) + 1), 'SHA256'))) = TRIM(x.FLOW_KEY_HASH)"
+                + " JOIN ONT_ENTITY o ON o.ENTITY_ID = a.ENTITY_ID AND o.SYSTEM_CODE = :sys AND o.CLASS_NAME = 'TransactionFlow' JOIN ONT_STG_ENTITY e ON e.KEY_HASH = o.KEY_HASH"
+                + " WHERE x.PROJECT_CODE = :sys AND NOT EXISTS (SELECT 1 FROM TB_ANALYSIS_FLOW f WHERE f.RUN_ID = :be AND f.FLOW_KEY_HASH = x.FLOW_KEY_HASH)"));
         l.add(rel("hasTestCase", "TEST_ASSET", "TEST_CASE_SPEC", global("scenario", "s.SCENARIO_ID"), global("testcase", "x.TC_ID"),
                 "FROM TEST_CASE_SPEC x JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = x.SCENARIO_ID WHERE s.PROJECT_CODE = :sys"));
         l.add(rel("checksTable", "TEST_ASSET", "TEST_DATA_AND_QUERY", global("testcase", "x.TC_ID"), "t.TABLE_KEY",

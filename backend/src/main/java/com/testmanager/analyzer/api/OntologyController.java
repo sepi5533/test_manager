@@ -96,6 +96,11 @@ public class OntologyController {
         return decisions.review(systemCode, relation, limit);
     }
 
+    @GetMapping("/relations/{relationId}/evidence")
+    public Map<String, Object> evidence(@PathVariable String systemCode, @PathVariable long relationId) {
+        return queries.evidence(systemCode, relationId);
+    }
+
     @PostMapping("/relations")
     public Map<String, Object> propose(@PathVariable String systemCode, @RequestBody Candidate b, @RequestHeader(value = "X-User", required = false) String user) {
         return decisions.propose(systemCode, b.relation(), b.source(), b.target(), b.reason(), b.requestId(), user);

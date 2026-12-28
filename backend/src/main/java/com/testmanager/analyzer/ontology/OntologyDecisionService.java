@@ -262,6 +262,13 @@ public class OntologyDecisionService {
         return jdbc.queryForList("SELECT DECISION_ID FROM ONT_DECISION WHERE STATUS = 'EFFECTIVE' AND RELATION_HASH = (" + HASH_OF + ")", Map.of("r", r.id()), Long.class);
     }
 
+    /** Decisions made on a relation, the latest first. */
+    static List<Map<String, Object>> of(NamedParameterJdbcTemplate jdbc, long relationId) {
+        return jdbc.query("SELECT DECISION_ID, ACTION, STATUS, REASON, DECIDED_BY, TO_CHAR(DECIDED_AT, 'YYYY-MM-DD HH24:MI:SS'), APPROVED_BY FROM ONT_DECISION WHERE RELATION_HASH = (" + HASH_OF + ") ORDER BY DECISION_ID DESC",
+                Map.of("r", relationId), (rs, i) -> row("decisionId", rs.getLong(1), "action", rs.getString(2), "status", rs.getString(3), "reason", rs.getString(4), "decidedBy", rs.getString(5),
+                        "decidedAt", rs.getString(6), "approvedBy", rs.getString(7)));
+    }
+
     private void supersede(Rel r) {
         jdbc.update("UPDATE ONT_DECISION SET STATUS = 'SUPERSEDED' WHERE STATUS = 'EFFECTIVE' AND RELATION_HASH = (" + HASH_OF + ")", Map.of("r", r.id()));
     }

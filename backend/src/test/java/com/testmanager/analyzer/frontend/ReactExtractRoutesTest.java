@@ -77,6 +77,69 @@ class ReactExtractRoutesTest {
     }
 
     /**
+     * The HTTP method a shared request(path, init) wrapper sends is the one its caller names: read through
+     * `(init.method ?? 'GET').toUpperCase()` and `{ ...init, method }`, a helper returning options, or a method parameter.
+     */
+    @Test
+    void methodThroughRequestWrapper(@TempDir Path dir) throws Exception {
+        Path ts = typescript();
+        assumeTrue(ts != null, "TypeScript 5 not installed");
+        Path app = dir.resolve("app");
+        write(app.resolve("src/shared/http.ts"), """
+                interface Init { method?: string; body?: string; signal?: number }
+                export async function request<T>(path: string, init: Init = {}, optional = false): Promise<T> {
+                  const method = (init.method ?? 'GET').toUpperCase()
+                  const response = await fetch(path, { ...init, method, credentials: 'include' })
+                  return (await response.json()) as T
+                }
+                export const json = (method: string, body: unknown): Init => ({ method, body: JSON.stringify(body) })
+                export function send(path: string, method = 'PUT') { return request(path, { method }) }
+                """);
+        write(app.resolve("src/features/item/ItemPage.tsx"), """
+                import { json, request, send } from '../../shared/http'
+                const removal = { method: 'delete' }
+                export default function ItemPage({ id, init }: { id: string; init: { method?: string } }) {
+                  const signal = 1
+                  return <div>
+                    <button onClick={() => request('/api/list')}>a</button>
+                    <button onClick={() => request('/api/signal', { signal })}>b</button>
+                    <button onClick={() => request('/api/create', { method: 'POST', body: '{}' })}>c</button>
+                    <button onClick={() => request('/api/remove', removal)}>d</button>
+                    <button onClick={() => request('/api/helper', json('PATCH', {}))}>e</button>
+                    <button onClick={() => send('/api/default')}>f</button>
+                    <button onClick={() => send('/api/named', 'POST')}>g</button>
+                    <button onClick={() => request('/api/either', { method: id ? 'PUT' : 'POST' })}>h</button>
+                    <button onClick={() => request('/api/unknown', init)}>i</button>
+                    <button onClick={() => request('/api/spread', { ...removal, method: 'POST' })}>j</button>
+                    <button onClick={() => request('/api/override', { method: 'POST', ...removal })}>k</button>
+                  </div>
+                }
+                """);
+        write(app.resolve("src/App.tsx"), """
+                import { Route, Routes } from 'react-router-dom'
+                import ItemPage from './features/item/ItemPage'
+                export default function App() { return <Routes><Route path="/items" element={<ItemPage id="1" init={{}} />} /></Routes> }
+                """);
+        Path script = dir.resolve("fe-extract.js");
+        try (InputStream in = getClass().getResourceAsStream("/frontend/fe-extract.js")) {
+            Files.copy(in, script);
+        }
+        Path out = dir.resolve("facts.jsonl");
+        Process p = new ProcessBuilder(List.of("node", script.toString(), "--root", app.toString(), "--out", out.toString(),
+                "--ts", ts.toString())).redirectErrorStream(true).start();
+        String log = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).as(log).isZero();
+
+        Map<String, Object> methods = new java.util.TreeMap<>();
+        FactJsonReader.read(out).calls().forEach(c -> methods.put(String.valueOf(c.get("url")), c.get("method")));
+        assertThat(methods).isEqualTo(new java.util.TreeMap<>(Map.ofEntries(Map.entry("/api/list", "GET"), Map.entry("/api/signal", "GET"),
+                Map.entry("/api/create", "POST"), Map.entry("/api/remove", "DELETE"), Map.entry("/api/helper", "PATCH"),
+                Map.entry("/api/default", "PUT"), Map.entry("/api/named", "POST"), Map.entry("/api/either", "{*}"),
+                Map.entry("/api/unknown", "{*}"), Map.entry("/api/spread", "POST"), Map.entry("/api/override", "DELETE"))));
+    }
+
+    /**
      * Route paths built from constants (newcpms): path={paths.reports}, template paths in a loop over a string array,
      * paths[scope] in a loop over Object.keys, a path helper function, an element behind a login condition or held in
      * a local const; a component taken from a loop parameter never makes routes.tsx a screen.

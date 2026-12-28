@@ -8,8 +8,8 @@ import java.util.Set;
 /** Classes and relations of the ontology that are loaded (docs/ontology 02, 04), with the end classes a relation allows. */
 public final class OntologySchema {
 
-    /** Design documents 0.4; pilot store without aliases and the evidence table. */
-    public static final String VERSION = "0.4.1-poc";
+    /** Design documents 0.4. */
+    public static final String VERSION = "0.4.2-poc";
 
     public record Rel(String name, Set<String> from, Set<String> to) {
     }

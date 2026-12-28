@@ -35,7 +35,7 @@ public final class ScreenImpactPropagator {
     }
 
     /** An API (entry point) the backend impact found: its method key, level and how it was reached. */
-    public record ApiImpact(String key, String name, String level, String conf, String path, long causeChgId, String causeName) {
+    public record ApiImpact(String key, String name, String level, String conf, String path, long causeChgId, String causeName, Set<Long> causes) {
     }
 
     /** A screen call change of TB_CHG_ITEM (any origin), for the link risks. */
@@ -53,7 +53,8 @@ public final class ScreenImpactPropagator {
                        String apiName, String file, Integer line, String message, Long causeChgId) {
     }
 
-    public record Result(List<Item> items, List<Risk> risks, List<String> notes) {
+    /** causes: every change that reaches an item, by {@link ImpactPropagator#ref}. */
+    public record Result(List<Item> items, List<Risk> risks, List<String> notes, Map<String, Set<Long>> causes) {
     }
 
     private static final String LEVELS = "ABCD";
@@ -102,7 +103,7 @@ public final class ScreenImpactPropagator {
         out.sort(Comparator.comparing(Item::level).thenComparing(i -> CONFS.indexOf(i.conf())).thenComparing(Item::distance)
                 .thenComparing(Item::objType).thenComparing(Item::key));
         p.risks.sort(Comparator.comparing((Risk r) -> CONFS.indexOf(r.severity())).thenComparing(r -> nz(r.screenName())));
-        return new Result(out, p.risks, p.notes);
+        return new Result(out, p.risks, p.notes, p.causes);
     }
 
     // ------------------------------------------------------------------ changes
@@ -242,13 +243,13 @@ public final class ScreenImpactPropagator {
                 Change cause = new Change(a.causeChgId(), "BACKEND", "ENTRY", "", a.causeName(), a.key(), null, null, null, null);
                 put(new Item(FE, "FE_CALL", level, a.conf(), s.name() + " › " + call, s.key() + "|" + c.id(), c.id(), 1, "R9",
                         "영향 받는 API " + a.name() + "를 부르는 화면 호출: 요청·응답 처리 확인", path, a.causeChgId(), a.causeName(), 1,
-                        c.file(), c.line(), d));
+                        c.file(), c.line(), d), a.causes());
                 if (c.elementId() != null) {
                     put(new Item(FE, "ELEMENT", level, a.conf(), s.name() + " › " + nz(c.elementName()), s.key() + "|" + c.elementKey(),
                             c.elementId(), 1, "R9", "누르면 영향 받는 API " + a.name() + "를 부름: 버튼 동작 확인", path, a.causeChgId(),
-                            a.causeName(), 1, c.file(), c.line(), d));
+                            a.causeName(), 1, c.file(), c.line(), d), a.causes());
                 }
-                put(screenItem(s, level, a.conf(), 1, "R9", "영향 받는 API " + a.name() + "를 부름 (" + call + "): 화면 동작 확인", path, cause));
+                put(screenItem(s, level, a.conf(), 1, "R9", "영향 받는 API " + a.name() + "를 부름 (" + call + "): 화면 동작 확인", path, cause), a.causes());
             }
         }
     }
@@ -264,7 +265,7 @@ public final class ScreenImpactPropagator {
                         ? m.conf() : i.conf();
                 put(new Item(FE, "MENU", i.level(), conf, m.menuName(), m.menuId(), null, i.distance() + 1, "MNU",
                         "메뉴 화면 " + i.name() + "에 영향: 메뉴에서 들어가 확인", i.path() + " ⋯ " + m.menuName(), i.causeChgId(),
-                        i.causeName(), 1, null, null, null));
+                        i.causeName(), 1, null, null, null), Set.copyOf(causes.get(ImpactPropagator.ref(i))));
             }
         }
     }
@@ -361,14 +362,19 @@ public final class ScreenImpactPropagator {
     }
 
     private Item withCauses(Item i) {
-        int n = causes.getOrDefault(i.objType() + "|" + i.key(), Set.of()).size();
+        int n = causes.getOrDefault(ImpactPropagator.ref(i), Set.of()).size();
         return new Item(i.domain(), i.objType(), i.level(), i.conf(), i.name(), i.key(), i.objId(), i.distance(), i.rule(), i.reason(),
                 i.path(), i.causeChgId(), i.causeName(), Math.max(1, n), i.file(), i.line(), i.detail());
     }
 
+    private void put(Item i, Set<Long> all) {
+        put(i);
+        causes.get(ImpactPropagator.ref(i)).addAll(all);
+    }
+
     /** Keeps the strongest item per object: higher level, then higher confidence, then shorter path. */
     private void put(Item i) {
-        String k = i.objType() + "|" + i.key();
+        String k = ImpactPropagator.ref(i);
         causes.computeIfAbsent(k, x -> new HashSet<>()).add(i.causeChgId());
         Item cur = items.get(k);
         if (cur == null || better(i, cur)) {

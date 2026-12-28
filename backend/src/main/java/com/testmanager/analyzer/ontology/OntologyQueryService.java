@@ -60,7 +60,7 @@ public class OntologyQueryService {
         OntologyGraph g = graph(s);
         String t = type == null ? "" : type.toUpperCase(java.util.Locale.ROOT);
         Entity start = switch (t) {
-            case "METHOD" -> g.byKey.get("method:" + system + ":" + key);
+            case "METHOD" -> g.find("method:" + system + ":" + key);
             case "SQL" -> g.byKey.get("sql:" + system + ":" + key);
             default -> throw new AnalyzerException(ErrorCode.API_001, "type은 METHOD 또는 SQL이어야 합니다");
         };
@@ -68,7 +68,7 @@ public class OntologyQueryService {
             throw new AnalyzerException(ErrorCode.API_004, "스냅샷 " + s.id() + "에 없는 대상: " + key);
         }
         Map<String, Object> out = answer(s, "CQ-01");
-        out.put("target", Map.of("type", t, "key", key, "name", start.name()));
+        out.put("target", row("type", t, "key", start.natural(), "name", start.name(), "askedKey", start.natural().equals(key) ? null : key));
         out.putAll(whatIf(g, List.of(start), Map.of(), Set.of()));
         return out;
     }
@@ -276,23 +276,38 @@ public class OntologyQueryService {
     public Map<String, Object> why(String system, Long snapshotId, String type, String key) {
         Snapshot s = snapshot(system, snapshotId);
         Map<String, Object> out = answer(s, "CQ-05");
-        List<Map<String, Object>> found = new ArrayList<>();
-        for (Entity f : findings(s, null)) {
-            if (type.equalsIgnoreCase(f.text("objType")) && f.key().endsWith("|" + key)) {
-                List<Map<String, Object>> causes = new ArrayList<>();
-                jdbc.query("SELECT c.NAME, c.PROPS_JSON FROM ONT_RELATION r JOIN ONT_ENTITY c ON c.ENTITY_ID = r.SOURCE_ID WHERE r.TARGET_ID = :f AND r.REL_NAME = 'causesImpact'",
-                        Map.of("f", f.id()), rs -> {
-                    Entity c = OntologyGraph.entity(0, "ChangeItem", "", rs.getString(1), rs.getString(2));
-                    causes.add(row("name", c.name(), "changeType", c.text("changeType"), "objType", c.text("objType"), "file", c.text("filePath"), "detail", c.text("detail")));
-                });
-                Integer n = f.number("causeCount");
-                found.add(row("name", f.name(), "level", f.text("level"), "confidence", f.text("confidence"), "rule", f.text("rule"), "ruleId", f.text("ruleId"), "ruleVersion", f.text("ruleVersion"), "reason", f.text("reason"),
-                        "path", f.text("path"), "causes", causes, "causeCount", n, "causesComplete", n == null || n <= causes.size()));
+        List<Entity> all = findings(s, type.toUpperCase(java.util.Locale.ROOT));
+        List<Map<String, Object>> found = why(all, key);
+        if (found.isEmpty() && List.of("METHOD", "ENTRY").contains(type.toUpperCase(java.util.Locale.ROOT))) {
+            Entity m = graph(s).find("method:" + system + ":" + key); // asked by a key it had before
+            if (m != null && !m.natural().equals(key)) {
+                found = why(all, m.natural());
+                out.put("askedKey", key);
             }
         }
         out.put("answer", found.isEmpty() ? "이 스냅샷의 영향 목록에 없음" : YES);
         out.put("findings", found);
         return out;
+    }
+
+    private List<Map<String, Object>> why(List<Entity> findings, String key) {
+        List<Map<String, Object>> found = new ArrayList<>();
+        for (Entity f : findings) {
+            if (!f.key().endsWith("|" + f.text("objType") + "|" + key)) {
+                continue;
+            }
+            List<Map<String, Object>> causes = new ArrayList<>();
+            jdbc.query("SELECT c.NAME, c.PROPS_JSON, r.PROPS_JSON FROM ONT_RELATION r JOIN ONT_ENTITY c ON c.ENTITY_ID = r.SOURCE_ID WHERE r.TARGET_ID = :f AND r.REL_NAME = 'causesImpact'"
+                    + " ORDER BY JSON_VALUE(r.PROPS_JSON, '$.main') DESC, c.NAME, c.ENTITY_ID", Map.of("f", f.id()), rs -> {
+                Entity c = OntologyGraph.entity(0, "ChangeItem", "", rs.getString(1), rs.getString(2));
+                causes.add(row("name", c.name(), "changeType", c.text("changeType"), "objType", c.text("objType"), "key", c.text("objKey"), "file", c.text("filePath"), "line", c.number("line"),
+                        "detail", c.text("detail"), "main", OntologyGraph.entity(0, "", "", null, rs.getString(3)).flag("main")));
+            });
+            Integer n = f.number("causeCount");
+            found.add(row("name", f.name(), "level", f.text("level"), "confidence", f.text("confidence"), "rule", f.text("rule"), "ruleId", f.text("ruleId"), "ruleVersion", f.text("ruleVersion"), "reason", f.text("reason"),
+                    "path", f.text("path"), "causes", causes, "causeCount", n, "causesComplete", n == null || n <= causes.size()));
+        }
+        return found;
     }
 
     /** CQ-06: what could not be analyzed, all of it and on the objects this snapshot's changes reached. */
@@ -330,36 +345,63 @@ public class OntologyQueryService {
         return out;
     }
 
-    /** CQ-07: test cases to run again, the higher impact level first, then what found defects or failed before, then priority. */
+    /** CQ-07: test cases to run again, in the order of POL-REG-01. */
     public Map<String, Object> retest(String system, Long snapshotId) {
         Snapshot s = snapshot(system, snapshotId);
         OntologyGraph g = graph(s);
+        String since = java.time.LocalDate.now().minusDays(90).toString();
         List<Map<String, Object>> tcs = new ArrayList<>();
         affectedFlows(s, g).forEach((flow, found) -> {
             for (Link v : g.in("verifiesFlow", flow)) {
                 Entity sc = g.entities.get(v.other());
                 for (Link t : g.out("hasTestCase", sc.id())) {
                     Entity tc = g.entities.get(t.other());
-                    int defects = 0;
-                    int failed = 0;
-                    for (Link r : g.in("executesCase", tc.id())) {
-                        defects += g.out("revealsDefect", r.other()).size();
-                        failed += "FAIL".equals(g.entities.get(r.other()).text("status")) ? 1 : 0;
-                    }
-                    tcs.add(row("key", tc.natural(), "name", tc.name(), "scenario", sc.name(), "flow", g.entities.get(flow).name(), "level", found.text("level"), "confidence", found.text("confidence"), "candidate", "LOW".equals(found.text("confidence")), "path", found.text("path"), "defects", defects, "failed", failed,
-                            "priority", tc.text("priority"), "status", tc.text("status")));
+                    Map<String, Object> m = row("key", tc.natural(), "name", tc.name(), "scenario", sc.name(), "flow", g.entities.get(flow).name(), "level", found.text("level"), "risk", sc.text("riskLevel"));
+                    m.putAll(record(g, tc, since));
+                    m.putAll(row("confidence", found.text("confidence"), "candidate", "LOW".equals(found.text("confidence")), "priority", tc.text("priority"), "status", tc.text("status"), "path", found.text("path")));
+                    tcs.add(m);
                 }
             }
         });
-        tcs.sort(Comparator.comparing((Map<String, Object> m) -> (String) m.get("level")).thenComparing(m -> -(Integer) m.get("defects")).thenComparing(m -> -(Integer) m.get("failed"))
-                .thenComparing(m -> String.valueOf(m.get("priority"))).thenComparing(m -> (String) m.get("key")));
+        tcs.sort(RETEST_ORDER);
         for (int i = 0; i < tcs.size(); i++) {
             tcs.get(i).put("order", i + 1);
         }
         Map<String, Object> out = answer(s, "CQ-07");
-        out.put("orderBy", "영향 등급 → 과거 결함 수 → 과거 실패 수 → 우선순위");
+        out.put("ruleId", "POL-REG-01");
+        out.put("ruleVersion", policy.active().versions().get("POL-REG-01"));
+        out.put("orderBy", "영향 등급 → 시나리오 위험도 → 미종료 결함 또는 최근 공식 결과 FAIL → 신뢰도 → TC 우선순위 → 최근 90일 실패 수 → TC ID");
         out.put("testCases", tcs);
         return out;
+    }
+
+    /** What a test case has shown so far: defects still open, whether its last official result failed, failures since that day. Trials and voided results do not count. */
+    private static Map<String, Object> record(OntologyGraph g, Entity tc, String since) {
+        Set<Long> open = new HashSet<>();
+        Entity last = null;
+        int failures = 0;
+        for (Link r : g.in("executesCase", tc.id())) {
+            Entity e = g.entities.get(r.other());
+            g.out("revealsDefect", e.id()).stream().filter(d -> !List.of("CLOSED", "REJECTED").contains(String.valueOf(g.entities.get(d.other()).text("status")))).forEach(d -> open.add(d.other()));
+            String at = e.text("executedAt");
+            if (at == null || !"OFFICIAL".equals(e.text("kind")) || !e.flag("valid")) {
+                continue;
+            }
+            last = last == null || last.text("executedAt").compareTo(at) < 0 ? e : last;
+            failures += "FAIL".equals(e.text("status")) && at.compareTo(since) >= 0 ? 1 : 0;
+        }
+        return row("openDefects", open.size(), "lastResult", last == null ? null : last.text("status"), "failures90d", failures);
+    }
+
+    /** POL-REG-01 (docs/ontology 07, 6.2): one criterion after the other, no weights. */
+    static final Comparator<Map<String, Object>> RETEST_ORDER = Comparator.comparingInt((Map<String, Object> m) -> rank("ABCD", m.get("level"))).thenComparingInt(m -> rank("HML", m.get("risk")))
+            .thenComparingInt(m -> (Integer) m.get("openDefects") > 0 || "FAIL".equals(m.get("lastResult")) ? 0 : 1).thenComparingInt(m -> rank("HML", m.get("confidence")))
+            .thenComparingInt(m -> rank("HML", m.get("priority"))).thenComparing(m -> -(Integer) m.get("failures90d")).thenComparing(m -> (String) m.get("key"));
+
+    /** Place of the first letter in the order; what is not known comes last. */
+    private static int rank(String order, Object value) {
+        int i = value == null || value.toString().isEmpty() ? -1 : order.indexOf(value.toString().charAt(0));
+        return i < 0 ? order.length() : i;
     }
 
     /** CQ-08: affected flows without a test case, with the screens calling them. */
@@ -383,6 +425,27 @@ public class OntologyQueryService {
         Map<String, Object> out = answer(s, "CQ-08");
         out.put("affectedFlows", flows.size());
         out.put("untested", rows);
+        return out;
+    }
+
+    // ------------------------------------------------------------------ evidence
+
+    /** Where a relation comes from: every evidence observed for it, the latest one first, and what people decided on it. */
+    public Map<String, Object> evidence(String system, long relationId) {
+        MapSqlParameterSource p = new MapSqlParameterSource("s", system).addValue("r", relationId);
+        List<Map<String, Object>> l = jdbc.query("SELECT r.REL_NAME, r.QUALIFIER, a.ENTITY_KEY, b.ENTITY_KEY, r.ASSERTION_STATUS, r.CONFIDENCE, r.SOURCE_TYPE, r.EVIDENCE, r.FROM_SNAPSHOT, r.TO_SNAPSHOT FROM ONT_RELATION r"
+                + " JOIN ONT_ENTITY a ON a.ENTITY_ID = r.SOURCE_ID JOIN ONT_ENTITY b ON b.ENTITY_ID = r.TARGET_ID WHERE r.RELATION_ID = :r AND r.SYSTEM_CODE = :s", p, (rs, i) -> row("relationId", relationId,
+                "relation", rs.getString(1), "qualifier", rs.getString(2), "source", rs.getString(3), "target", rs.getString(4), "status", rs.getString(5), "confidence", rs.getString(6), "sourceType", rs.getString(7),
+                "sourceName", rs.getString(8), "fromSnapshot", rs.getLong(9), "toSnapshot", rs.getObject(10)));
+        if (l.isEmpty()) {
+            throw new AnalyzerException(ErrorCode.API_004, "관계 없음: " + relationId);
+        }
+        Map<String, Object> out = l.get(0);
+        out.put("evidence", jdbc.query("SELECT e.SNAPSHOT_ID, e.RUN_ID, e.SOURCE_TYPE, e.SOURCE_NAME, e.FILE_PATH, e.LINE_NO, e.CONTENT_HASH, e.RULE_ID, e.RULE_VERSION,"
+                + " CASE e.RUN_ID WHEN s.BE_RUN_ID THEN s.BE_TOOL_VERSION WHEN s.FE_RUN_ID THEN s.FE_TOOL_VERSION END FROM ONT_EVIDENCE e JOIN ONT_SNAPSHOT s ON s.SNAPSHOT_ID = e.SNAPSHOT_ID"
+                + " WHERE e.RELATION_ID = :r ORDER BY e.SNAPSHOT_ID DESC", p, (rs, i) -> row("snapshotId", rs.getLong(1), "runId", rs.getObject(2), "sourceType", rs.getString(3), "sourceName", rs.getString(4),
+                "file", rs.getString(5), "line", rs.getObject(6), "contentHash", rs.getString(7), "ruleId", rs.getString(8), "ruleVersion", rs.getString(9), "extractorVersion", rs.getString(10))));
+        out.put("decisions", OntologyDecisionService.of(jdbc, relationId));
         return out;
     }
 
@@ -460,11 +523,13 @@ public class OntologyQueryService {
     /** Callers of methods (or methods executing SQL) in an earlier snapshot, by natural key. */
     private Map<String, List<String>> callersAt(String system, long snapshot, Collection<String> keys, String rel) {
         Map<String, List<String>> m = new HashMap<>();
-        jdbc.query("SELECT t.ENTITY_KEY, c.ENTITY_KEY FROM ONT_RELATION r JOIN ONT_ENTITY t ON t.ENTITY_ID = r.TARGET_ID JOIN ONT_ENTITY c ON c.ENTITY_ID = r.SOURCE_ID"
+        Map<Long, String> past = OntologyGraph.pastKeys(jdbc, system, snapshot);
+        jdbc.query("SELECT t.ENTITY_KEY, c.ENTITY_KEY, t.ENTITY_ID, c.ENTITY_ID FROM ONT_RELATION r JOIN ONT_ENTITY t ON t.ENTITY_ID = r.TARGET_ID JOIN ONT_ENTITY c ON c.ENTITY_ID = r.SOURCE_ID"
                 + " WHERE r.SYSTEM_CODE = :sys AND r.REL_NAME = :rel AND r.ANALYZED_STATUS <> 'CANDIDATE' AND " + OntologyGraph.validAt("r", "RELATION", "RELATION_ID"),
                 new MapSqlParameterSource("sys", system).addValue("rel", rel).addValue("snap", snapshot), rs -> {
-            if (keys.contains(rs.getString(1))) {
-                m.computeIfAbsent(natural(rs.getString(1)), k -> new ArrayList<>()).add(natural(rs.getString(2)));
+            String key = past.getOrDefault(rs.getLong(3), rs.getString(1));
+            if (keys.contains(key)) {
+                m.computeIfAbsent(natural(key), k -> new ArrayList<>()).add(natural(past.getOrDefault(rs.getLong(4), rs.getString(2))));
             }
         });
         return m;

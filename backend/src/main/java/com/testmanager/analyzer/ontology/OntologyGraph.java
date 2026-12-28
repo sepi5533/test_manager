@@ -61,9 +61,20 @@ final class OntologyGraph {
                 + " WHERE v.OWNER_KIND = '" + kind + "' AND v.OWNER_ID = " + alias + "." + id + " AND v.FROM_SNAPSHOT <= :snap AND v.TO_SNAPSHOT > :snap))";
     }
 
+    /** Entities whose key at snapshot :snap was another one than now (docs/ontology 03, 5장). */
+    static Map<Long, String> pastKeys(NamedParameterJdbcTemplate jdbc, String system, long snapshot) {
+        Map<Long, String> m = new HashMap<>();
+        jdbc.query("SELECT a.ENTITY_ID, MIN(a.ALIAS_KEY) KEEP (DENSE_RANK FIRST ORDER BY a.UNTIL_SNAPSHOT) FROM ONT_ENTITY_ALIAS a JOIN ONT_ENTITY e ON e.ENTITY_ID = a.ENTITY_ID"
+                + " WHERE e.SYSTEM_CODE = :sys AND a.UNTIL_SNAPSHOT > :snap GROUP BY a.ENTITY_ID", new MapSqlParameterSource("sys", system).addValue("snap", snapshot), rs -> {
+            m.put(rs.getLong(1), rs.getString(2));
+        });
+        return m;
+    }
+
     final long snapshotId;
     final Map<Long, Entity> entities = new HashMap<>();
     final Map<String, Entity> byKey = new HashMap<>();
+    private final Map<String, Long> aliases = new HashMap<>();
     private final Map<String, Map<Long, List<Link>>> out = new HashMap<>();
     private final Map<String, Map<Long, List<Link>>> in = new HashMap<>();
     final ImpactPropagator.Graph impact;
@@ -80,11 +91,16 @@ final class OntologyGraph {
         this.snapshotId = snapshotId;
         MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("snap", snapshotId).addValue("c", CLASSES).addValue("r", RELATIONS);
         jdbc.getJdbcTemplate().setFetchSize(2000);
+        Map<Long, String> past = pastKeys(jdbc, system, snapshotId);
         jdbc.query("SELECT e.ENTITY_ID, e.CLASS_NAME, e.ENTITY_KEY, e.NAME, e.PROPS_JSON FROM ONT_ENTITY e WHERE e.SYSTEM_CODE = :sys AND e.CLASS_NAME IN (:c) AND "
                 + validAt("e", "ENTITY", "ENTITY_ID"), p, rs -> {
-            Entity e = entity(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5));
+            Entity e = entity(rs.getLong(1), rs.getString(2), past.getOrDefault(rs.getLong(1), rs.getString(3)), rs.getString(4), rs.getString(5));
             entities.put(e.id(), e);
             byKey.put(e.key(), e);
+        });
+        jdbc.query("SELECT a.ALIAS_KEY, a.ENTITY_ID, e.ENTITY_KEY FROM ONT_ENTITY_ALIAS a JOIN ONT_ENTITY e ON e.ENTITY_ID = a.ENTITY_ID WHERE e.SYSTEM_CODE = :sys ORDER BY a.UNTIL_SNAPSHOT", p, rs -> {
+            aliases.put(rs.getString(1), rs.getLong(2));
+            aliases.put(rs.getString(3), rs.getLong(2)); // the present key, asked of an earlier snapshot
         });
         String status = analyzed ? "r.ANALYZED_STATUS" : "r.ASSERTION_STATUS";
         jdbc.query("SELECT r.REL_NAME, r.SOURCE_ID, r.TARGET_ID, r.QUALIFIER, r.CONFIDENCE, " + status + " FROM ONT_RELATION r WHERE r.SYSTEM_CODE = :sys AND r.REL_NAME IN (:r)"
@@ -94,6 +110,9 @@ final class OntologyGraph {
             long t = rs.getLong(3);
             String q = rs.getString(4);
             String st = rs.getString(6);
+            if (analyzed && "verifiesFlow".equals(rel) && OntologyMapping.ALIAS.equals(q)) {
+                return;
+            }
             String c = strength(rs.getString(5), st);
             out.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(s, k -> new ArrayList<>(4)).add(new Link(t, q, c, st));
             in.computeIfAbsent(rel, k -> new HashMap<>()).computeIfAbsent(t, k -> new ArrayList<>(4)).add(new Link(s, q, c, st));
@@ -103,6 +122,12 @@ final class OntologyGraph {
 
     static Entity entity(long id, String cls, String key, String name, String props) {
         return new Entity(id, cls, key, name, props == null ? Map.of() : JsonUtil.toMap(props));
+    }
+
+    /** The entity with this key, or the one that had it before or got it later. */
+    Entity find(String key) {
+        Entity e = byKey.get(key);
+        return e != null || !aliases.containsKey(key) ? e : entities.get(aliases.get(key));
     }
 
     List<Link> out(String rel, long id) {
