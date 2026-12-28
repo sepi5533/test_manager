@@ -67,6 +67,7 @@ public class ResultTableService {
             new TableInfo("TB_ANALYSIS_FLOW", "BACKEND", "흐름(진입점)"),
             new TableInfo("RAW_METHOD_MATRIX", "BACKEND", "흐름 단계"),
             new TableInfo("TB_SQL_TABLE_USE", "BACKEND", "SQL-테이블 사용"),
+            new TableInfo("TB_SQL_COLUMN_USE", "BACKEND", "SQL-컬럼 사용"),
             new TableInfo("TB_FUNC_UNIT", "RUN", "기능 단위 (SCR·COM·API·JOB)"),
             new TableInfo("TB_FUNC_UNIT_METHOD", "RUN", "기능 단위-메서드"),
             new TableInfo("TB_FE_SCREEN_GROUP", "FRONTEND", "화면 구분 (SCR·COM)"),

@@ -28,8 +28,12 @@ public final class SqlTableExtractor {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern NAMED = Pattern.compile(
             "\\b(?:FROM|JOIN|INTO|UPDATE|USING)\\s+([A-Za-z_][\\w$#]*(?:\\.[A-Za-z_][\\w$#]*)?)", Pattern.CASE_INSENSITIVE);
+    /** FROM inside a function, and a function where a table can stand: EXTRACT(YEAR FROM X), JSON_TABLE(…). */
+    private static final Pattern NOT_FROM = Pattern.compile(
+            "\\b(?:YEAR|MONTH|DAY|HOUR|MINUTE|SECOND|BOTH|LEADING|TRAILING)\\s+FROM\\b|\\b(?:FROM|JOIN|USING)\\s+[A-Za-z_][\\w$#.]*\\s*\\(", Pattern.CASE_INSENSITIVE);
     private static final Pattern CTE = Pattern.compile("(?:\\bWITH|,)\\s*([A-Za-z_][\\w$#]*)\\s+AS\\s*\\(", Pattern.CASE_INSENSITIVE);
-    private static final Set<String> NOT_TABLES = Set.of("DUAL", "SELECT", "WHERE", "SET", "VALUES", "TABLE", "LATERAL", "UNNEST");
+    private static final Set<String> NOT_TABLES = Set.of("DUAL", "SELECT", "WHERE", "SET", "VALUES", "TABLE", "LATERAL", "UNNEST", "OF", "SYSDATE",
+            "SYSTIMESTAMP");
     private static final Set<String> WRITES = Set.of("INSERT", "UPDATE", "DELETE", "MERGE");
 
     private SqlTableExtractor() {
@@ -55,7 +59,7 @@ public final class SqlTableExtractor {
             }
         } catch (Exception | Error e) {
             rule = "PATTERN";
-            Matcher m = NAMED.matcher(s);
+            Matcher m = NAMED.matcher(NOT_FROM.matcher(s).replaceAll(" ("));
             while (m.find()) {
                 all.add(norm(m.group(1)));
             }

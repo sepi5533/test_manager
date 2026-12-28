@@ -26,6 +26,14 @@ class SqlTableExtractorTest {
     }
 
     @Test
+    void functionsAndLockColumnsAreNoTables() {
+        // <<x>> makes the statement unparsable, so the names come from the patterns
+        assertThat(of("SELECT EXTRACT(YEAR FROM SYSDATE) FROM TB_A A JOIN JSON_TABLE(V_IN, '$[*]') J ON <<x>> WHERE A.ID = ? FOR UPDATE OF A.ID", "SELECT"))
+                .containsExactly("TB_A:READ");
+        assertThat(of("INSERT INTO TB_B(ID) SELECT ID FROM TB_A WHERE <<x>>", "INSERT")).containsExactlyInAnyOrder("TB_B:WRITE", "TB_A:READ");
+    }
+
+    @Test
     void ctesDynamicNamesAndUnparsableSql() {
         assertThat(of("WITH recent AS (SELECT * FROM TB_ORDER WHERE DT > ?) SELECT * FROM recent r JOIN TB_CUST c ON c.ID = r.CID", "SELECT"))
                 .containsExactlyInAnyOrder("TB_ORDER:READ", "TB_CUST:READ");

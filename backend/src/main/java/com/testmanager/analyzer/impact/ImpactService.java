@@ -425,12 +425,8 @@ public class ImpactService {
         return new ImpactPropagator.Members(refs, params);
     }
 
-    /** Parses the tables of every SQL of the RUN once (TB_SQL_TABLE_USE); kept when already there. */
+    /** Parses the tables of every SQL of the RUN (TB_SQL_TABLE_USE); replaced each time, so a better extractor corrects older RUNs. */
     void storeSqlTables(long runId) {
-        Integer have = jdbc.queryForObject("SELECT COUNT(*) FROM TB_SQL_TABLE_USE WHERE RUN_ID = :r", new MapSqlParameterSource("r", runId), Integer.class);
-        if (have != null && have > 0) {
-            return;
-        }
         List<MapSqlParameterSource> batch = new ArrayList<>();
         jdbc.query("SELECT SQL_STMT_ID, STMT_TYPE, NORMALIZED_SQL, STATIC_SQL FROM TB_SQL_STMT WHERE RUN_ID = :r",
                 new MapSqlParameterSource("r", runId), rs -> {
@@ -535,7 +531,7 @@ public class ImpactService {
         return out;
     }
 
-    private static String clobText(java.sql.ResultSet rs, int col) throws java.sql.SQLException {
+    static String clobText(java.sql.ResultSet rs, int col) throws java.sql.SQLException {
         Object v = rs.getObject(col);
         if (v instanceof java.sql.Clob c) {
             return c.getSubString(1, (int) c.length());

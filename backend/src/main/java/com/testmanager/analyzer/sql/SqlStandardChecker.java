@@ -221,7 +221,7 @@ public final class SqlStandardChecker {
     }
 
     /** Names (quotes removed), numbers, 'literals', ${…} and single characters; comments and hints are left out. */
-    private static List<String> tokens(String s) {
+    static List<String> tokens(String s) {
         List<String> out = new ArrayList<>();
         int n = s.length();
         int i = 0;

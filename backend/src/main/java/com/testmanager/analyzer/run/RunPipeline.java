@@ -26,6 +26,7 @@ import com.testmanager.analyzer.flow.FlowBuilder;
 import com.testmanager.analyzer.impact.ChangeDetectionService;
 import com.testmanager.analyzer.impact.ImpactService;
 import com.testmanager.analyzer.impact.SourceFileHasher;
+import com.testmanager.analyzer.impact.SqlColumnUseService;
 import com.testmanager.analyzer.model.CallFact;
 import com.testmanager.analyzer.model.FlowFact;
 import com.testmanager.analyzer.model.FlowStep;
@@ -75,11 +76,14 @@ public class RunPipeline {
     private final org.springframework.context.ApplicationEventPublisher events;
     private final ChangeDetectionService changes;
     private final ImpactService impact;
+    private final SqlColumnUseService sqlColumns;
 
     public RunPipeline(AnalyzerProperties props, AnalysisRunMapper runs, BatchWriter writer, FrontendStages frontend,
                        AiAnnotationStage ai, AiRunService aiRuns, RunSettings runSettings,
                        com.testmanager.analyzer.system.SystemSecretService secrets,
-                       org.springframework.context.ApplicationEventPublisher events, ChangeDetectionService changes, ImpactService impact) {
+                       org.springframework.context.ApplicationEventPublisher events, ChangeDetectionService changes, ImpactService impact,
+                       SqlColumnUseService sqlColumns) {
+        this.sqlColumns = sqlColumns;
         this.events = events;
         this.changes = changes;
         this.impact = impact;
@@ -116,6 +120,7 @@ public class RunPipeline {
 
                 stage = RunStage.SQL_ANALYZED;
                 analyzeSql(ctx);
+                storeSqlColumns(ctx);
                 progress(ctx, stage);
 
                 ctx.getStats().put("metaLoad", "SKIPPED"); // META_LOADED: optional, disabled in phase 1
@@ -333,6 +338,16 @@ public class RunPipeline {
         IssueCollector standard = new IssueCollector(SqlStandardChecker.STAGE, Integer.MAX_VALUE);
         ctx.getStats().put("sqlStandardErrors", SqlStandardChecker.check(sql.statements(), standard));
         saveIssues(ctx, standard);
+    }
+
+    /** Columns of the SQL, with the dictionary of the target DB when it can be reached. A failure is recorded and never fails the RUN. */
+    private void storeSqlColumns(RunContext ctx) {
+        try {
+            ctx.getStats().put("sqlColumns", sqlColumns.store(ctx.runId()));
+        } catch (RuntimeException | StackOverflowError e) {
+            log.warn("run {} SQL columns failed: {}", ctx.runId(), e.toString());
+            ctx.getStats().put("sqlColumns", "FAILED: " + Texts.cut(rootMessage(e), 200));
+        }
     }
 
     private void buildFlows(RunContext ctx) {
