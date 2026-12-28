@@ -7,6 +7,7 @@ import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.resolution.types.ResolvedType;
 
 /** Finds the static type of a call's receiver from source text first, then the SymbolSolver. */
@@ -29,7 +30,18 @@ public class ScopeResolver {
         if (call.getScope().isEmpty() || call.getScope().get().isThisExpr()) {
             return new Scope(encl.getFqn(), encl, null);
         }
-        Expression e = call.getScope().get();
+        return resolve(call.getScope().get(), md, encl, cu);
+    }
+
+    /** The type an expression in front of "." or "::" stands for or evaluates to. */
+    Scope resolve(Expression e, MethodDeclaration md, TypeInfo encl, CompilationUnit cu) {
+        if (e.isThisExpr()) {
+            return new Scope(encl.getFqn(), encl, null);
+        }
+        if (e.isTypeExpr()) { // the parser reads mapper::find like Type::find
+            String text = e.asTypeExpr().getType().asString();
+            return text.matches("\\w+") ? resolve(new NameExpr(text), md, encl, cu) : of(names.qualify(text, cu, encl.getFqn()), null);
+        }
         if (e.isSuperExpr()) {
             return encl.getSuperTypes().isEmpty() ? Scope.UNKNOWN : of(encl.getSuperTypes().get(0), null);
         }

@@ -234,14 +234,17 @@ public class OntologyQueryService {
     private static String noCaller(OntologyGraph g, Entity m) {
         String key = m.natural();
         int h = key.indexOf('#');
+        String file = m.text("filePath");
+        boolean called = !g.in("callsMethod", m.id()).isEmpty() || g.out("implementsMethod", m.id()).stream().anyMatch(l -> !g.in("callsMethod", l.other()).isEmpty());
+        if (called || file != null && file.contains("src/test/")) {
+            return null;
+        }
         Entity type = h < 0 ? null : g.byKey.get("type:" + scope(g, m.id()) + ":" + key.substring(0, h));
         String name = m.text("method");
         if (type != null && g.in("usesType", type.id()).stream().anyMatch(l -> l.qualifier().startsWith("MREF|" + name + "|"))) {
             return "메서드 참조(::" + name + ")로 넘겨져 부르는 곳을 알 수 없음";
         }
-        String file = m.text("filePath");
-        boolean called = !g.in("callsMethod", m.id()).isEmpty() || g.out("implementsMethod", m.id()).stream().anyMatch(l -> !g.in("callsMethod", l.other()).isEmpty());
-        return called || file != null && file.contains("src/test/") ? null : "부르는 곳을 찾지 못함 (프레임워크·메서드 참조·리플렉션으로 부를 수 있음)";
+        return "부르는 곳을 찾지 못함 (프레임워크·메서드 참조·리플렉션으로 부를 수 있음)";
     }
 
     /** docs/ontology 06, 7장: a sure path; only candidate paths or nothing found with a gap on the way; nothing found and no gap. */

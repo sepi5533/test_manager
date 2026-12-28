@@ -8,13 +8,16 @@ import java.util.Set;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
+import com.github.javaparser.Position;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.ConditionalExpr;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.MethodReferenceExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.github.javaparser.ast.stmt.CatchClause;
 import com.github.javaparser.ast.stmt.DoStmt;
@@ -36,7 +39,8 @@ import com.testmanager.analyzer.model.ResolveStatus;
 /**
  * CallExtractor of design 4.3: resolves each MethodCallExpr with the SymbolSolver and falls back
  * to type/name matching when a symbol cannot be resolved (PARSE-002). Interface calls are narrowed
- * to an implementation by {@link ImplResolver} (PARSE-003 when still ambiguous).
+ * to an implementation by {@link ImplResolver} (PARSE-003 when still ambiguous). A method reference (mapper::find) to a
+ * project method is a call too: whoever gets it runs it for this method.
  */
 public class CallExtractor {
 
@@ -69,15 +73,67 @@ public class CallExtractor {
     }
 
     public List<CallFact> extract(MethodFact caller, MethodDeclaration md, TypeInfo encl) {
-        List<MethodCallExpr> calls = new ArrayList<>(md.findAll(MethodCallExpr.class));
-        calls.sort(Comparator.comparing((MethodCallExpr c) -> c.getName().getBegin().map(p -> p.line).orElse(0))
-                .thenComparing(c -> c.getName().getBegin().map(p -> p.column).orElse(0)));
+        List<Expression> calls = new ArrayList<>(md.findAll(MethodCallExpr.class));
+        calls.addAll(md.findAll(MethodReferenceExpr.class));
+        calls.sort(Comparator.comparing(CallExtractor::position));
         List<CallFact> out = new ArrayList<>(calls.size());
-        int seq = 0;
-        for (MethodCallExpr call : calls) {
-            out.add(one(caller, md, encl, call, ++seq));
+        for (Expression e : calls) {
+            CallFact c = e instanceof MethodCallExpr call ? one(caller, md, encl, call, out.size() + 1)
+                    : reference(caller, md, encl, (MethodReferenceExpr) e, out.size() + 1);
+            if (c != null) {
+                out.add(c);
+            }
         }
         return out;
+    }
+
+    /** Where the name of the called method is. */
+    private static Position position(Expression e) {
+        return (e instanceof MethodCallExpr c ? c.getName().getBegin() : e.getEnd()).orElse(Position.HOME);
+    }
+
+    /** A method reference to a method of the project, null for any other (String::trim, Row::new, a record component). */
+    private CallFact reference(MethodFact caller, MethodDeclaration md, TypeInfo encl, MethodReferenceExpr ref, int seq) {
+        String name = ref.getIdentifier();
+        if ("new".equals(name)) {
+            return null;
+        }
+        ScopeResolver.Scope scope = scopes.resolve(ref.getScope(), md, encl, md.findCompilationUnit().orElse(encl.getCompilationUnit()));
+        TypeInfo type = scope.projectType();
+        MethodFact callee = null;
+        ResolveStatus status = ResolveStatus.INFERRED;
+        if (type == null) {
+            try { // a receiver only the SymbolSolver knows (var, a lambda parameter)
+                ResolvedMethodDeclaration r = ref.resolve();
+                type = types.get(r.declaringType().getQualifiedName());
+                callee = byKey.get(MethodKeys.keyOf(r));
+                status = callee == null ? status : ResolveStatus.RESOLVED;
+            } catch (Exception | StackOverflowError e) {
+                return null;
+            }
+        }
+        List<MethodFact> candidates = type == null || callee != null ? List.of() : named(type, name, -1);
+        if (callee == null && candidates.isEmpty()) {
+            return null;
+        }
+        String reason = "method reference";
+        if (callee == null && candidates.size() == 1) {
+            callee = candidates.get(0);
+        } else if (callee == null) {
+            status = ResolveStatus.AMBIGUOUS;
+            reason = "method reference, overloaded: " + candidates.size() + " candidates";
+        }
+        CallFact c = new CallFact();
+        c.setCallId(ids.getAsLong());
+        c.setCallerMethodId(caller.getMethodId());
+        c.setCallSeq(seq);
+        c.setCalleeName(name);
+        c.setArgCount(callee == null ? 0 : callee.getParamCount());
+        c.setScopeText(Texts.cut(ref.getScope().toString(), 500));
+        c.setLineNo(ref.getEnd().map(p -> p.line).orElse(0));
+        flags(c, ref, md);
+        finish(c, caller, scope, type.getFqn(), callee, null, status, reason, candidates, null);
+        return c;
     }
 
     private CallFact one(MethodFact caller, MethodDeclaration md, TypeInfo encl, MethodCallExpr call, int seq) {
@@ -163,6 +219,17 @@ public class CallExtractor {
             }
         }
 
+        finish(c, caller, scope, typeName, callee, resolvedKey, status, reason, candidates, forced);
+        if (c.getCallKind() == CallKind.MAPPER && c.getCallee() == null && argc > 0 && call.getArgument(0) instanceof StringLiteralExpr s) {
+            c.setSqlKeyHint(s.asString()); // sqlSession.selectOne("ns.id", ...)
+        }
+        return c;
+    }
+
+    /** Narrows an interface method to its implementation and fills in what the call reaches. */
+    private void finish(CallFact c, MethodFact caller, ScopeResolver.Scope scope, String typeName, MethodFact callee, String resolvedKey,
+                        ResolveStatus status, String reason, List<MethodFact> candidates, CallKind forced) {
+        String name = c.getCalleeName();
         if (callee != null && callee.isAbstractMethod()) {
             TypeInfo owner = types.get(callee.getClassFqn());
             if (owner != null && !owner.isMapper() && !owner.isSpringDataRepository() && !owner.isFeignClient()) {
@@ -186,15 +253,12 @@ public class CallExtractor {
         c.setCalleeMethodId(callee == null ? null : callee.getMethodId());
         String key = callee != null ? callee.getMethodKey()
                 : resolvedKey != null ? resolvedKey
-                : (typeName == null ? "?" : typeName) + "#" + name + "(" + argc + ")";
+                : (typeName == null ? "?" : typeName) + "#" + name + "(" + c.getArgCount() + ")";
         c.setCalleeKey(Texts.cutBytes(key, 4000));
         if (candidates.size() > 1) {
             c.setCandidatesJson(JsonUtil.toJson(candidates.stream().map(MethodFact::getMethodKey).toList()));
         }
         c.setUnresolvedReason(Texts.cut(reason, 500));
-        if (kind == CallKind.MAPPER && callee == null && argc > 0 && call.getArgument(0) instanceof StringLiteralExpr s) {
-            c.setSqlKeyHint(s.asString()); // sqlSession.selectOne("ns.id", ...)
-        }
 
         if (status == ResolveStatus.UNRESOLVED) {
             issues.warn(ErrorCode.PARSE_002, Texts.cut(name + "(): " + reason, 1000), caller.getFilePath(),
@@ -203,14 +267,14 @@ public class CallExtractor {
             issues.warn(ErrorCode.PARSE_003, Texts.cut(name + "(): " + reason, 1000), caller.getFilePath(),
                     c.getLineNo(), caller.getMethodKey());
         }
-        return c;
     }
 
+    /** Methods of the name, the nearest declaration first; argc -1: any number of arguments. */
     private List<MethodFact> named(TypeInfo t, String name, int argc) {
         List<MethodFact> list = new ArrayList<>();
         for (TypeInfo ti : types.selfAndProjectAncestors(t)) {
             for (MethodFact m : ti.getMethods()) {
-                if (m.getMethodName().equals(name) && m.getParamCount() == argc) {
+                if (m.getMethodName().equals(name) && (argc < 0 || m.getParamCount() == argc)) {
                     list.add(m);
                 }
             }
@@ -264,7 +328,7 @@ public class CallExtractor {
         return null;
     }
 
-    private static void flags(CallFact c, MethodCallExpr call, MethodDeclaration md) {
+    private static void flags(CallFact c, Expression call, MethodDeclaration md) {
         Node n = call.getParentNode().orElse(null);
         while (n != null && n != md) {
             if (n instanceof ForStmt || n instanceof ForEachStmt || n instanceof WhileStmt || n instanceof DoStmt) {
