@@ -190,7 +190,7 @@ final class OntologyMapping {
                 "SELECT COUNT(*) FROM TB_BUSINESS_RULE WHERE RUN_ID = :be AND RULE_KIND <> 'LIMIT'"));
         l.add(new EntityMap("CodeValue", "SELECT " + CODE + " AS K, b.PARAM_PATH || ' ' || b.RULE_VALUE AS N, JSON_OBJECT('group' VALUE b.CODE_GROUP, 'path' VALUE b.PARAM_PATH, 'value' VALUE b.RULE_VALUE, "
                 + "'listOption' VALUE " + LIST_OPTION + " FORMAT JSON ABSENT ON NULL) AS P FROM " + RULES + " AND b.CODE_GROUP IS NOT NULL", null));
-        l.add(new EntityMap("TestTechnique", String.join(" UNION ALL ", TestTechniques.NAMES.entrySet().stream().map(t -> "SELECT " + global("technique", "'" + t.getKey() + "'") + " AS K, '" + t.getValue()
+        l.add(new EntityMap("TestTechnique", String.join(" UNION ALL ", TestTechniques.NAMES.entrySet().stream().map(t -> "SELECT " + key("technique", "'" + t.getKey() + "'") + " AS K, '" + t.getValue()
                 + "' AS N, JSON_OBJECT('category' VALUE '명세 기반', 'standard' VALUE 'ISO/IEC/IEEE 29119-4') AS P FROM DUAL").toList()), null));
         l.add(new EntityMap("ChangeSet", "SELECT " + CHANGESET + " AS K, 'RUN ' || c.BASE_RUN_ID || ' → ' || c.RUN_ID AS N, JSON_OBJECT('baseRunId' VALUE c.BASE_RUN_ID, 'runId' VALUE c.RUN_ID, "
                 + yn("toolDiff", "c.TOOL_DIFF_YN") + " ABSENT ON NULL) AS P FROM TB_CHG_RUN c WHERE c.RUN_ID IN (:be, :fe) AND c.STATUS = 'DONE' AND c.BASE_RUN_ID IS NOT NULL", null));
@@ -341,10 +341,10 @@ final class OntologyMapping {
                 + " CASE WHEN NOT JSON_EXISTS(s.ORIGIN_JSON, '$.header.reqId') OR INSTR(', ' || JSON_VALUE(s.ORIGIN_JSON, '$.header.reqId' RETURNING VARCHAR2(4000)) || ',', ', ' || q.REQ_ID || ',') > 0 THEN 'Y' ELSE 'N' END AS MATCHED"
                 + " FROM TEST_SCENARIO_MASTER s JOIN TB_TEST_REQUIREMENT q ON q.PROJECT_CODE = s.PROJECT_CODE"
                 + " AND INSTR(',' || REPLACE(JSON_VALUE(s.HEADER_JSON, '$.reqId' RETURNING VARCHAR2(4000)), ' ') || ',', ',' || REPLACE(q.REQ_ID, ' ') || ',') > 0 WHERE s.PROJECT_CODE = :sys) x"));
-        l.add(new RelationMap("requiresTechnique", "RULE_INFERENCE", "TB_RULE_TECHNIQUE", select(RULE, global("technique", "x.TECHNIQUE"), "'-'", "DECODE(x.TECHNIQUE, 'ST', 'MEDIUM', 'HIGH')", "'DERIVED'",
+        l.add(new RelationMap("requiresTechnique", "RULE_INFERENCE", "TB_RULE_TECHNIQUE", select(RULE, key("technique", "x.TECHNIQUE"), "'-'", "DECODE(x.TECHNIQUE, 'ST', 'MEDIUM', 'HIGH')", "'DERIVED'",
                 "JSON_OBJECT('ruleId' VALUE x.RULE_ID, 'reason' VALUE x.REASON)") + "FROM TB_RULE_TECHNIQUE x JOIN " + RULES.replace("TB_BUSINESS_RULE b JOIN", "TB_BUSINESS_RULE b ON b.RUN_ID = x.RUN_ID AND b.RULE_SEQ = x.RULE_SEQ JOIN")));
         // which technique a generated case came from shows in its key (TcKeys); a person says whether it holds, and says it of the cases people wrote
-        l.add(new RelationMap("appliesTechnique", "TEST_ASSET", "TEST_CASE_SPEC", select(global("testcase", "x.TC_ID"), global("technique", "x.T"), "SUBSTR(x.PATH, 1, 400)", "'MEDIUM'", "'CANDIDATE'", "NULL")
+        l.add(new RelationMap("appliesTechnique", "TEST_ASSET", "TEST_CASE_SPEC", select(global("testcase", "x.TC_ID"), key("technique", "x.T"), "SUBSTR(x.PATH, 1, 400)", "'MEDIUM'", "'CANDIDATE'", "NULL")
                 + "FROM (SELECT c.TC_ID, CASE WHEN REGEXP_LIKE(c.TC_KEY, '^(B:|E:.*:RANGE$)') THEN 'BVA' ELSE 'EP' END AS T, CASE WHEN c.TC_KEY LIKE 'A:%' THEN REGEXP_SUBSTR(c.TC_KEY, '^A:([^=<>!]+)', 1, 1, NULL, 1)"
                 + " ELSE REGEXP_SUBSTR(c.TC_KEY, '^[EB]:(.+):[^:]*$', 1, 1, NULL, 1) END AS PATH FROM TEST_CASE_SPEC c JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = c.SCENARIO_ID"
                 + " WHERE s.PROJECT_CODE = :sys AND REGEXP_LIKE(c.TC_KEY, '^[AEB]:')) x WHERE x.PATH IS NOT NULL"));

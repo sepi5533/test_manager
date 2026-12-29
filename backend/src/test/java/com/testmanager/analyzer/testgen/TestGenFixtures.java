@@ -126,7 +126,7 @@ public final class TestGenFixtures {
 
     static TestGenFacts.Step step(int seq, int depth, Long methodId, String cls, String method, String type, String callKind, String sqlKey,
                                   String sqlType, List<String> tables, String bizTerm, boolean verify) {
-        return new TestGenFacts.Step(seq, seq, String.format("%064d", seq), depth == 0 ? null : seq - 1, depth, methodId, cls, method, type,
+        return new TestGenFacts.Step(seq, seq, String.format("%032d", seq), depth == 0 ? null : seq - 1, depth, methodId, cls, method, type,
                 callKind, sqlKey, sqlType, new ArrayList<>(tables), bizTerm, null, verify, null, null, method);
     }
 

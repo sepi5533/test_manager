@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import com.testmanager.analyzer.OracleIt;
 import com.testmanager.analyzer.api.dto.RunCreateRequest;
 import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.persist.RunRecord;
@@ -31,6 +32,7 @@ class AnalysisPipelineOracleTest {
     @Test
     void analyzesFixtureIntoOracle() throws Exception {
         String fixture = Path.of(getClass().getResource("/fixtures/vacct").toURI()).toString();
+        OracleIt.register(jdbc, "IT-VACCT");
         RunRecord run = service.create(new RunCreateRequest("IT-VACCT", "LOCAL", null, fixture, null, null, null, "API"), "it");
         RunRecord done = run;
         for (int i = 0; i < 120 && !done.getStatus().matches("COMPLETED|FAILED"); i++) {

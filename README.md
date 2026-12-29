@@ -121,6 +121,20 @@ cd backend && ./mvnw test
 `SystemControllerTest` 같은 Web 계층 테스트는 DB 없이 실행됩니다(매퍼 Mock).
 화면에는 Playwright 자동화를 위해 `data-testid` 속성을 붙이는 것을 규칙으로 합니다.
 
+### 합치기 전 자동 검사
+
+```bash
+./scripts/check.sh          # 전체 검사 (Windows: scripts\check.ps1)
+./scripts/check.sh quick    # DB 없이: 단위 테스트와 정의 검사
+./scripts/check.sh db       # 임시 Oracle: Flyway, 온톨로지 적재, 기존 Oracle 시험
+./scripts/check.sh live     # 실행 중인 서버의 응답 시간 (조회만)
+```
+
+- 마지막 줄이 `결과: 통과`이고 종료 코드가 0이면 통과입니다. 로그는 `logs/check/`에 있습니다.
+- `db` 검사는 Docker로 새 Oracle을 만들고 끝나면 지웁니다. `.env`의 DB는 쓰지 않습니다. 여유 메모리가 1.5GB 필요합니다.
+- React 분석 시험은 `FE_TYPESCRIPT_PATH`를 지정해야 실행됩니다.
+- Oracle 시험(`-Dit.oracle=true`)을 직접 실행하면 `.env`의 DB에 기록하므로 이 스크립트로 실행하세요.
+
 ## 6. WSL2 참고
 
 - 프로젝트가 Windows 드라이브(`/mnt/g/TestManager`)에 있으면 WSL에서 빌드 속도가 느릴 수 있습니다.

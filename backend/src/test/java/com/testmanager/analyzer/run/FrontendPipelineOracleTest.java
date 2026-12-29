@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import com.testmanager.analyzer.OracleIt;
 import com.testmanager.analyzer.api.dto.RunCreateRequest;
 import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.frontend.model.CaptureFact;
@@ -84,6 +85,7 @@ class FrontendPipelineOracleTest {
     }
 
     private RunRecord run(String fixture) throws InterruptedException {
+        OracleIt.register(jdbc, "IT-COSY");
         RunRecord run = service.create(new RunCreateRequest("IT-COSY", "LOCAL", null, fixture, null, null, null, "API", "FULL", null), "it");
         RunRecord done = run;
         for (int i = 0; i < 240 && !done.getStatus().matches("COMPLETED|FAILED"); i++) {

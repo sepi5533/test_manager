@@ -120,7 +120,7 @@ class FlowRiskTest {
     }
 
     private Entity needs(String technique) {
-        Entity t = add("TestTechnique", "technique:*:" + technique, Map.of());
+        Entity t = add("TestTechnique", "technique:t:" + technique, Map.of());
         link("requiresTechnique", rule, t, "-", "DERIVED");
         return t;
     }

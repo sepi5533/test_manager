@@ -46,6 +46,14 @@
       "problemMatcher": []
     },
     {
+      "label": "TM: check",
+      "type": "shell",
+      "command": "bash ./scripts/check.sh",
+      "windows": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\check.ps1" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
       "label": "TM: backend log",
       "type": "shell",
       "command": "tail -f logs/backend.log",

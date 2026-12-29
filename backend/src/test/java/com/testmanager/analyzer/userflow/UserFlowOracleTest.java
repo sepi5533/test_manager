@@ -15,6 +15,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.testmanager.analyzer.ai.MermaidLint;
+import com.testmanager.analyzer.OracleIt;
 import com.testmanager.analyzer.api.dto.RunCreateRequest;
 import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
@@ -51,6 +52,7 @@ class UserFlowOracleTest {
     void editConfirmEditConfirm() throws Exception {
         String project = "IT-UF-" + (System.currentTimeMillis() % 100_000_000L);
         String fixture = Path.of(getClass().getResource("/fixtures/cosy").toURI()).toString();
+        OracleIt.register(jdbc, project);
         RunRecord run = runs.create(new RunCreateRequest(project, "LOCAL", null, fixture, null, null, null, "API"), "it");
         for (int i = 0; i < 480 && !run.getStatus().matches("COMPLETED|FAILED"); i++) {
             Thread.sleep(500);
