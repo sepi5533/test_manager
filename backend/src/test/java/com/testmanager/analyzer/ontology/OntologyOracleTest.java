@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import com.testmanager.analyzer.OracleIt;
 import com.testmanager.analyzer.api.dto.RunCreateRequest;
@@ -76,6 +77,16 @@ class OntologyOracleTest {
         long second = backend(sys, dir, first);
         Map<String, Object> two = loaded(sys, second, null);
         assertThat((Integer) two.get("closedEntities")).isPositive();
+
+        // a RUN assessed before the complexity was counted gets the same risks when it is assessed again
+        List<String> risks = risks(second);
+        assertThat(risks).isNotEmpty().allSatisfy(r -> assertThat(r).matches(".*\\|[HML]\\|[HML]\\|\\d.*"));
+        assertThat(jdbc.update("UPDATE TB_FLOW_RISK SET METHOD_CNT = NULL, SQL_COMPLEXITY = NULL, SQL_CNT = NULL, WRITE_TABLE_CNT = NULL, COMPLEXITY_SCORE = NULL, LIKELIHOOD = 'H' WHERE RUN_ID = ?", second)).isEqualTo(risks.size());
+        NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(jdbc);
+        FlowRisk.Policy policy = FlowRisk.Policy.read(named);
+        assertThat(policy.versions()).containsEntry("POL-RSK-02", "2.0.0");
+        FlowRisk.assess(named, sys, second, policy);
+        assertThat(risks(second)).isEqualTo(risks);
 
         // the same impact by two ways of calculating
         Map<String, Object> eq = queries.equivalence(sys, null);
@@ -145,6 +156,11 @@ class OntologyOracleTest {
         assertThat(r).as("%s", r.get("failure")).containsEntry("status", "LOADED");
         assertThat((List<Map<String, Object>>) r.get("checks")).hasSizeGreaterThanOrEqualTo(14).noneSatisfy(c -> assertThat(c).containsEntry("result", "실패"));
         return r;
+    }
+
+    private List<String> risks(long run) {
+        return jdbc.queryForList("SELECT f.FLOW_KEY || '|' || r.LIKELIHOOD || '|' || r.FINAL_RISK || '|' || TO_CHAR(r.COMPLEXITY_SCORE, 'FM990.0') || '|' || r.METHOD_CNT || '|' || r.SQL_COMPLEXITY || '|' || r.SQL_CNT || '|' || r.WRITE_TABLE_CNT"
+                + " FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID WHERE r.RUN_ID = ? ORDER BY 1", String.class, run);
     }
 
     private List<String> content(String sys) {

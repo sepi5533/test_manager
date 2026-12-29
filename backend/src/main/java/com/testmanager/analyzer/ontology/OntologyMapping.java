@@ -350,7 +350,7 @@ final class OntologyMapping {
                 + " WHERE s.PROJECT_CODE = :sys AND REGEXP_LIKE(c.TC_KEY, '^[AEB]:')) x WHERE x.PATH IS NOT NULL"));
         l.add(new RelationMap("assessesRisk", "RULE_INFERENCE", "TB_FLOW_RISK", select(CHANGESET, FLOW, "'-'", "'MEDIUM'", "'DERIVED'", "JSON_OBJECT('impact' VALUE r.IMPACT_LEVEL, 'impactBy' VALUE r.IMPACT_BY,"
                 + " 'impactReason' VALUE r.IMPACT_REASON, 'likelihood' VALUE r.LIKELIHOOD, 'risk' VALUE r.FINAL_RISK, 'defects' VALUE r.DEFECT_CNT, 'changes' VALUE r.CHANGE_CNT, 'branches' VALUE r.BRANCH_CNT,"
-                + " 'gaps' VALUE r.GAP_CNT, 'policies' VALUE r.POLICY_VERSIONS FORMAT JSON ABSENT ON NULL)")
+                + " 'gaps' VALUE r.GAP_CNT, 'complexity' VALUE r.COMPLEXITY_SCORE, 'policies' VALUE r.POLICY_VERSIONS FORMAT JSON ABSENT ON NULL)")
                 + "FROM TB_CHG_RUN c JOIN (SELECT DISTINCT RUN_ID, OBJ_KEY FROM TB_IMPACT_ITEM WHERE RUN_ID IN (:be, :fe) AND OBJ_TYPE = 'ENTRY') i ON i.RUN_ID = c.RUN_ID JOIN TB_ANALYSIS_FLOW f ON f.RUN_ID = :be AND f.FLOW_KEY = i.OBJ_KEY"
                 + " JOIN TB_FLOW_RISK r ON r.FLOW_ID = f.FLOW_ID WHERE c.STATUS = 'DONE' AND c.BASE_RUN_ID IS NOT NULL"));
         l.add(new RelationMap("exercisesRule", "TEST_ASSET", "TB_BUSINESS_RULE_TC", select(global("testcase", "x.TC_ID"), RULE, "x.RESULT", "'MEDIUM'", "'DERIVED'", "NULL")

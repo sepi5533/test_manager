@@ -413,7 +413,7 @@ public class OntologyQueryService {
         OntologyGraph g = graph(s);
         String since = java.time.LocalDate.now().minusDays(90).toString();
         List<Map<String, Object>> tcs = new ArrayList<>();
-        // shown only: the order goes on with the risk of the scenario until POL-RSK-02 is validated (docs/ontology 07, D7-5)
+        // shown only: the order goes on with the risk of the scenario until the switch is decided (docs/ontology 07, D7-5)
         Map<String, String> finalRisk = FlowRisk.levels(jdbc, s.be());
         affectedFlows(s, g).forEach((flow, found) -> {
             for (Link v : g.in("verifiesFlow", flow)) {

@@ -3,6 +3,7 @@ package com.testmanager.analyzer.ontology;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -12,22 +13,63 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import com.testmanager.analyzer.common.AnalyzerException;
+import com.testmanager.analyzer.common.JsonUtil;
+import com.testmanager.analyzer.ontology.FlowRisk.Size;
 import com.testmanager.analyzer.ontology.OntologyGraph.Entity;
 import com.testmanager.analyzer.ontology.OntologyRiskService.Risk;
 import com.testmanager.analyzer.ontology.TestTechniques.Need;
 
-/** Stage 8: likelihood and final risk, the techniques a rule needs, and which of them the test cases lack (CQ-16). */
+/** Stage 8: complexity, likelihood and final risk, the techniques a rule needs, and which of them the test cases lack (CQ-16). */
 class FlowRiskTest {
 
     private final FlowRisk.Policy policy = FlowRisk.Policy.defaults();
 
+    /** Flows of 리스크기준표_검증거래목록.xlsx with the score the workbook gives them. */
     @Test
-    void likelihoodCountsTheSigns() {
-        assertThat(policy.likelihood(0, 0, 19, 0)).isEqualTo("L");
-        assertThat(policy.likelihood(0, 0, 20, 0)).isEqualTo("M");
-        assertThat(policy.likelihood(0, 9, 0, 0)).isEqualTo("M"); // many changes are one sign
-        assertThat(policy.likelihood(0, 1, 0, 1)).isEqualTo("H");
-        assertThat(policy.likelihood(1, 0, 0, 0)).isEqualTo("H"); // a defect is enough
+    void theScoreIsTheOneOfTheWorkbook() {
+        assertThat(policy.score(new Size(2, 5, 14, 1, 0, 0))).isEqualTo(5.0);
+        assertThat(policy.score(new Size(4, 7, 129, 3, 1, 0))).isEqualTo(26.7);
+        assertThat(policy.score(new Size(10, 10, 14, 3, 0, 2))).isEqualTo(30.0);
+        assertThat(policy.score(new Size(21, 9, 22, 7, 4, 1))).isEqualTo(60.0);
+        assertThat(policy.score(new Size(37, 26, 31, 13, 7, 4))).isEqualTo(91.7);
+        assertThat(policy.score(new Size(0, 0, 0, 0, 0, 0))).isZero();
+        assertThat(policy.score(new Size(99, 99, 99, 99, 99, 99))).isEqualTo(100.0);
+    }
+
+    @Test
+    void likelihoodIsTheComplexityUnlessThereIsADefect() {
+        assertThat(List.of(policy.likelihood(0, 29.9), policy.likelihood(0, 30), policy.likelihood(0, 59.9), policy.likelihood(0, 60))).containsExactly("L", "M", "M", "H");
+        assertThat(policy.likelihood(1, 0)).isEqualTo("H");
+    }
+
+    @Test
+    void theRegisteredPolicyIsTheDefaultOfTheCode() throws Exception {
+        String sql = new String(getClass().getResourceAsStream("/db/migration/V47__ontology_complexity_likelihood.sql").readAllBytes(), StandardCharsets.UTF_8);
+        String json = sql.substring(sql.indexOf("'{\"name\"") + 1, sql.indexOf("}}}'") + 3);
+        assertThat(FlowRisk.Policy.of(JsonUtil.toMap(json), policy.table(), Map.of())).isEqualTo(policy);
+    }
+
+    @Test
+    void aPolicyOfTheFirstVersionIsNotReadAsScores() {
+        assertThat(FlowRisk.Policy.of(Map.of("branches", 20, "high", 2, "medium", 1), policy.table(), Map.of())).isEqualTo(policy);
+    }
+
+    @Test
+    void theReasonNamesWhatGivesPoints() {
+        Risk r = new Risk("k", "n", "H", "why", "H", false, new Size(4, 7, 129, 3, 1, 0), 26.7, 0, 3, "L", "M", "{}", null, null);
+        assertThat(OntologyRiskService.signs(r, policy)).containsExactly("기능 복잡도 26.7점 (SQL 복잡도 129, SQL 3, 변경하는 테이블 1)");
+        assertThat(OntologyRiskService.signs(risk("H", "L", true, "H"), policy).get(0)).startsWith("이전 기준으로 산정함");
+    }
+
+    @Test
+    void sqlComplexityCountsJoinsSubqueriesConditionsAndFunctions() {
+        assertThat(SqlComplexity.of("SELECT A.X, NVL(B.Y, 0) FROM TA A INNER JOIN TB B ON A.I = B.I LEFT OUTER JOIN TC C ON C.I = B.I WHERE A.X IN (1, 2)")).isEqualTo(3);
+        assertThat(SqlComplexity.of("SELECT 1 FROM TA A, TB B, (SELECT X, Y FROM TC) C WHERE A.I IN (SELECT I FROM TD)")).isEqualTo(4);
+        assertThat(SqlComplexity.of("SELECT CASE WHEN X = 1 THEN 'A' WHEN X = 2 THEN 'B' END FROM T")).isEqualTo(2);
+        assertThat(SqlComplexity.of("INSERT INTO T (A, B) VALUES (#{a}, TO_DATE(#{b}, 'JOIN (SELECT'))")).isEqualTo(1);
+        assertThat(SqlComplexity.of("/* A JOIN B, NVL(X) */ WITH W AS (SELECT 1 FROM DUAL) SELECT * FROM W")).isEqualTo(1);
+        assertThat(SqlComplexity.of("MERGE INTO T USING S ON (T.I = S.I) WHEN MATCHED THEN UPDATE SET X = 1 WHEN NOT MATCHED THEN INSERT (I) VALUES (S.I)")).isZero();
+        assertThat(SqlComplexity.of(null)).isZero();
     }
 
     @Test
@@ -51,7 +93,7 @@ class FlowRiskTest {
     }
 
     private static Risk risk(String proposed, String impact, boolean confirmed, String decidedOn) {
-        return new Risk("k", "n", proposed, "why", impact, confirmed, 0, 0, 0, 0, "L", "L", "{}", decidedOn, null);
+        return new Risk("k", "n", proposed, "why", impact, confirmed, new Size(0, 0, 0, 0, 0, 0), null, 0, 0, "L", "L", "{}", decidedOn, null);
     }
 
     @Test

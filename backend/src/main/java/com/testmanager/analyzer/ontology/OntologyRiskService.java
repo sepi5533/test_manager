@@ -64,8 +64,8 @@ public class OntologyRiskService {
 
     // ------------------------------------------------------------------ CQ-17
 
-    /** The stored risk of a flow. */
-    record Risk(String key, String name, String proposed, String reason, String impact, boolean confirmed, int branches, int gaps, int defects, int changes, String likelihood, String risk, String policies,
+    /** The stored risk of a flow. score: complexity, null when the RUN was assessed before it was counted. */
+    record Risk(String key, String name, String proposed, String reason, String impact, boolean confirmed, FlowRisk.Size size, Double score, int defects, int changes, String likelihood, String risk, String policies,
                 String decidedOn, Long waiting) {
 
         /** A person confirmed the value when the analysis proposed another one than now. */
@@ -81,32 +81,39 @@ public class OntologyRiskService {
     private Map<String, Risk> risks(long be, String system, String flow) {
         Map<String, Risk> m = new LinkedHashMap<>();
         jdbc.query("SELECT f.FLOW_KEY, TRIM(NVL(f.HTTP_METHOD, f.ENTRY_TYPE) || ' ' || f.URL_PATH), r.IMPACT_PROPOSED, r.IMPACT_REASON, r.IMPACT_LEVEL, r.IMPACT_BY, r.BRANCH_CNT, r.GAP_CNT, r.DEFECT_CNT, r.CHANGE_CNT,"
-                + " r.LIKELIHOOD, r.FINAL_RISK, r.POLICY_VERSIONS, d.PROPOSED_VALUE, w.DECISION_ID FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID"
+                + " r.LIKELIHOOD, r.FINAL_RISK, r.POLICY_VERSIONS, d.PROPOSED_VALUE, w.DECISION_ID, r.METHOD_CNT, r.SQL_COMPLEXITY, r.SQL_CNT, r.WRITE_TABLE_CNT, r.COMPLEXITY_SCORE FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID"
                 + " LEFT JOIN ONT_VALUE_DECISION d ON d.KIND = 'FLOW_IMPACT' AND d.STATUS = 'EFFECTIVE' AND d.TARGET_HASH = STANDARD_HASH(" + OntologyMapping.FLOW + ", 'SHA256')"
                 + " LEFT JOIN ONT_VALUE_DECISION w ON w.KIND = 'FLOW_IMPACT' AND w.STATUS = 'REQUESTED' AND w.TARGET_HASH = STANDARD_HASH(" + OntologyMapping.FLOW + ", 'SHA256')"
                 + " WHERE r.RUN_ID = :be AND (:f IS NULL OR f.FLOW_KEY = :f)", new MapSqlParameterSource("be", be).addValue("sys", system).addValue("f", flow, Types.VARCHAR), rs -> {
+            double score = rs.getDouble(20);
+            Double given = rs.wasNull() ? null : score;
+            FlowRisk.Size size = new FlowRisk.Size(rs.getInt(7), rs.getInt(16), rs.getInt(17), rs.getInt(18), rs.getInt(19), rs.getInt(8));
             long w = rs.getLong(15);
-            m.put(rs.getString(1), new Risk(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), "CONFIRMED".equals(rs.getString(6)), rs.getInt(7), rs.getInt(8), rs.getInt(9),
-                    rs.getInt(10), rs.getString(11), rs.getString(12), rs.getString(13), rs.getString(14), rs.wasNull() || w == 0 ? null : w));
+            m.put(rs.getString(1), new Risk(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), "CONFIRMED".equals(rs.getString(6)), size, given, rs.getInt(9),
+                    rs.getInt(10), rs.getString(11), rs.getString(12), rs.getString(13), rs.getString(14), w == 0 ? null : w));
         });
         return m;
     }
 
-    /** Why the likelihood is what it is: only the signs that count. */
+    /** Why the likelihood is what it is: a defect, and the complexity with what gives it points. */
     static List<String> signs(Risk r, FlowRisk.Policy policy) {
         List<String> l = new ArrayList<>();
         if (r.defects() > 0) {
             l.add("종료되지 않은 결함 또는 최근 공식 결과 FAIL " + r.defects() + "건");
         }
-        if (r.changes() > 0) {
-            l.add("흐름에 닿는 소스 변경 " + r.changes() + "건");
+        if (r.score() == null) {
+            l.add("이전 기준으로 산정함 (분기 " + r.size().branches() + ", 판단 불가 호출 " + r.size().gaps() + "). 다시 산정하면 기능 복잡도로 바뀜");
+            return l;
         }
-        if (r.branches() >= policy.branches()) {
-            l.add("분기 " + r.branches() + "개 (기준 " + policy.branches() + "개 이상)");
+        List<String> parts = new ArrayList<>();
+        for (int i = 0; i < policy.items().size(); i++) {
+            FlowRisk.Item item = policy.items().get(i);
+            int n = r.size().values().get(i);
+            if (item.points(n) > 0) {
+                parts.add(item.label() + " " + n);
+            }
         }
-        if (r.gaps() > 0) {
-            l.add("대상을 알 수 없는 호출 등 판단 불가 " + r.gaps() + "곳");
-        }
+        l.add("기능 복잡도 " + r.score() + "점" + (parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")"));
         return l;
     }
 
@@ -166,7 +173,7 @@ public class OntologyRiskService {
 
     private static Map<String, Object> flowRow(Risk r, FlowRisk.Policy policy) {
         return row("key", r.key(), "name", r.name(), "risk", r.risk(), "impact", r.impact(), "impactBy", r.confirmed() ? "CONFIRMED" : "PROPOSED", "impactProposed", r.proposed(), "impactReason", r.reason(),
-                "likelihood", r.likelihood(), "likelihoodReasons", signs(r, policy), "reviewRequired", r.reviewRequired(), "waiting", r.waiting() != null, "version", r.version());
+                "likelihood", r.likelihood(), "complexity", r.score(), "changeCount", r.changes(), "likelihoodReasons", signs(r, policy), "reviewRequired", r.reviewRequired(), "waiting", r.waiting() != null, "version", r.version());
     }
 
     /** One flow: its risk, the changes inside and what was decided on it. */
@@ -431,7 +438,7 @@ public class OntologyRiskService {
 
     // ------------------------------------------------------------------ D1-5: what a change means
 
-    /** Says what changes mean. That the behaviour stays the same waits for a second person: it takes the change out of the likelihood. */
+    /** Says what changes mean. That the behaviour stays the same waits for a second person: the change no longer counts as one inside its flows. */
     public Map<String, Object> decideMeaning(String system, MeaningDecision b, String user) {
         List<String> keys = b.changes() == null ? List.of() : b.changes().stream().distinct().toList();
         List<String> shown = new ArrayList<>(keys.subList(0, Math.min(20, keys.size())));
