@@ -317,7 +317,7 @@
 
   function risk(host) {
     const b = box('흐름의 리스크', host);
-    b.appendChild(el('p', 'ex-hint', '리스크는 장애가 났을 때의 영향도와 장애가 날 가능성(기능 복잡도, 결함)으로 정합니다. 기준값은 리스크 기준표 문서를 따르며, 재실행 순서에도 씁니다.'));
+    b.appendChild(el('p', 'ex-hint', '리스크는 장애가 났을 때의 영향도와 장애가 날 가능성(기능 복잡도, 결함)으로 정합니다. 기준값은 시스템 관리 › 리스크 기준표에서 관리하며, 재실행 순서에도 씁니다.'));
     const doc = el('div');
     b.appendChild(doc);
     sheetState(doc);
@@ -380,7 +380,7 @@
       host.appendChild(p);
       if (a.warnings.length) host.appendChild(el('p', 'on-note', '적용하지 못한 거래: ' + a.warnings.join(' / ')));
     }
-    if (s.state === 'NONE') host.appendChild(el('p', 'ex-hint', '기준표 문서를 아직 읽지 않았습니다.'));
+    if (s.state === 'NONE') host.appendChild(el('p', 'ex-hint', '이 시스템에 적용한 기준표가 없어 공통 기준을 씁니다.'));
     else if (s.state !== 'APPLIED') host.appendChild(el('p', 'on-note', '기준표 문서를 적용하지 못해 마지막으로 적용한 값을 쓰고 있습니다. ' + s.message));
   }
 
@@ -426,7 +426,7 @@
         return;
       }
       if (r.impactBy === 'DOCUMENT') {
-        body.appendChild(el('p', 'ex-hint', '이 흐름의 영향도는 리스크 기준표 문서에서 정합니다. 평가표 시트의 영향도를 고쳐 저장하면 자동으로 반영됩니다.'));
+        body.appendChild(el('p', 'ex-hint', '이 흐름의 영향도는 리스크 기준표 문서에서 정합니다. 시스템 관리 › 리스크 기준표에서 문서를 내보내 고친 뒤 적용하세요.'));
         return;
       }
       body.appendChild(el('p', 'ex-hint', '분석이 제안한 값이나 지금 값보다 낮추면 다른 사람이 승인해야 적용됩니다.'));

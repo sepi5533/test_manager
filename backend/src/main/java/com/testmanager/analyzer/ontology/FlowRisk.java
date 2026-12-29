@@ -65,7 +65,22 @@ final class FlowRisk {
                     20, 60, 30, Map.of("H", "HHM", "M", "HML", "L", "MLL"), Map.of());
         }
 
-        static Policy read(NamedParameterJdbcTemplate jdbc) {
+        /** The policies of the system: those of its workbook when it has other ones (TB_RISK_POLICY), else the common ones. */
+        static Policy read(NamedParameterJdbcTemplate jdbc, String system) {
+            Policy common = common(jdbc);
+            List<Policy> own = jdbc.query("SELECT POLICY_NO, DEFINITION_JSON FROM TB_RISK_POLICY WHERE SYSTEM_CODE = :s AND STATUS = 'ACTIVE'", Map.of("s", system), (rs, i) -> {
+                Map<String, Object> d = JsonUtil.toMap(rs.getString(2));
+                Map<String, String> table = new HashMap<>(common.table());
+                ((Map<?, ?>) d.get("table")).forEach((k, v) -> table.put(String.valueOf(k), String.valueOf(v)));
+                Map<String, String> versions = new java.util.TreeMap<>(common.versions());
+                versions.put("RISK-SHEET", system + " #" + rs.getInt(1));
+                Policy p = of(d, table, versions);
+                return new Policy(p.items(), common.sharedFlows(), p.high(), p.medium(), table, versions);
+            });
+            return own.isEmpty() ? common : own.get(0);
+        }
+
+        private static Policy common(NamedParameterJdbcTemplate jdbc) {
             Policy d = defaults();
             Map<String, Map<String, Object>> def = new HashMap<>();
             Map<String, String> versions = new java.util.TreeMap<>();
@@ -179,7 +194,7 @@ final class FlowRisk {
     /** Finds the risk of every flow of the backend RUN again. The changes of the RUN (ChangeMeaning) are there already. */
     static Map<String, Object> store(NamedParameterJdbcTemplate jdbc, String system, long be) {
         MapSqlParameterSource p = new MapSqlParameterSource("be", be).addValue("sys", system);
-        Policy policy = Policy.read(jdbc);
+        Policy policy = Policy.read(jdbc, system);
         Map<Long, Impact> impacts = impacts(jdbc, system, be);
         Map<Long, Size> sizes = sizes(jdbc, be, policy);
         List<MapSqlParameterSource> rows = new ArrayList<>();

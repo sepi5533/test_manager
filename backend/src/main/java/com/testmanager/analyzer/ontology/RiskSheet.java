@@ -39,7 +39,7 @@ record RiskSheet(List<FlowRisk.Item> items, int high, int medium, Map<String, St
     static final String WEIGHTS = "기능 복잡도 가중치";
     static final String RATINGS = "평가표";
     static final String COMPARED = "비교";
-    private static final Map<String, String> LEVELS = Map.of("높음", "H", "보통", "M", "낮음", "L", "H", "H", "M", "M", "L", "L");
+    static final Map<String, String> LEVELS = Map.of("높음", "H", "보통", "M", "낮음", "L", "H", "H", "M", "M", "L", "L");
     /** Heading of an item in the workbook → what the analyzer counts. */
     private static final Map<String, String> KEYS = Map.of("분기 수", "branches", "메서드 수", "methods", "SQL 복잡도", "sqlComplexity", "SQL 수", "sqls", "변경하는 테이블 수", "writeTables", "판단 불가 호출 수", "gaps");
     private static final long MAX_BYTES = 50_000_000;
@@ -130,18 +130,20 @@ record RiskSheet(List<FlowRisk.Item> items, int high, int medium, Map<String, St
     }
 
     private static List<Rating> ratings(Sheet s, Sheet compared, List<String> warnings) {
-        int[] at = compared.find("번호", "호출 주소");
-        int address = compared.column(at[0], "호출 주소");
+        int[] no = s.find("번호", "영향도");
+        // beside the rating when the sheet has the column, else in the sheet of comparison
+        Sheet from = s.rows().get(no[0]).containsValue("호출 주소") ? s : compared;
+        int[] at = from == s ? no : compared.find("번호", "호출 주소");
+        int address = from.column(at[0], "호출 주소");
         Map<String, String> calls = new HashMap<>();
-        for (int r = at[0] + 1; r <= compared.last(); r++) {
-            if (!compared.text(r, address).isEmpty()) {
-                calls.put(compared.text(r, at[1]), compared.text(r, address));
+        for (int r = at[0] + 1; r <= from.last(); r++) {
+            if (!from.text(r, address).isEmpty()) {
+                calls.put(from.text(r, at[1]), from.text(r, address));
             }
         }
         if (calls.isEmpty() || calls.containsKey("")) {
-            throw new Invalid(compared.name() + " 시트의 번호나 호출 주소를 읽지 못했습니다. Excel에서 열어 저장하면 수식의 값이 채워집니다");
+            throw new Invalid(from.name() + " 시트의 번호나 호출 주소를 읽지 못했습니다. Excel에서 열어 저장하면 수식의 값이 채워집니다");
         }
-        int[] no = s.find("번호", "영향도");
         int level = s.column(no[0], "영향도");
         int why = s.column(no[0], "판단 이유");
         Map<String, Rating> out = new LinkedHashMap<>();
@@ -155,7 +157,7 @@ record RiskSheet(List<FlowRisk.Item> items, int high, int medium, Map<String, St
                 throw new Invalid(s.name() + " " + n + "번의 영향도는 높음, 보통, 낮음 중 하나여야 합니다: " + given);
             }
             if (!calls.containsKey(n)) {
-                warnings.add(s.name() + " " + n + "번: 비교 시트에 호출 주소가 없어 적용하지 못함");
+                warnings.add(s.name() + " " + n + "번: 호출 주소가 없어 적용하지 못함");
                 continue;
             }
             if (out.put(n, new Rating(Integer.parseInt(n), LEVELS.get(given), s.text(r, why), calls.get(n))) != null) {
@@ -163,6 +165,70 @@ record RiskSheet(List<FlowRisk.Item> items, int high, int medium, Map<String, St
             }
         }
         return List.copyOf(out.values());
+    }
+
+    // ------------------------------------------------------------------ what people wrote beside the values, kept in a new workbook
+
+    /**
+     * transactions: one for each numbered row of the ratings, heading (without what follows a space and *) → text, with "호출 주소".
+     * items and scores: name in the sheet of weights → heading → text. history: rows of the change history, without the number.
+     */
+    record Notes(List<Map<String, String>> transactions, Map<String, Map<String, String>> items, List<List<String>> history, String evaluator, String evaluatedOn) {
+        static final Notes NONE = new Notes(List.of(), Map.of(), List.of(), "", "");
+    }
+
+    static Notes notes(byte[] xlsx) throws IOException {
+        Map<String, Sheet> sheets = sheets(xlsx);
+        Sheet s = sheet(sheets, RATINGS);
+        Sheet w = sheet(sheets, WEIGHTS);
+        int[] no = s.find("번호", "영향도");
+        Map<String, String> calls = new HashMap<>();
+        if (!s.rows().get(no[0]).containsValue("호출 주소")) {
+            Sheet c = sheet(sheets, COMPARED);
+            int[] at = c.find("번호", "호출 주소");
+            int address = c.column(at[0], "호출 주소");
+            c.rows().tailMap(at[0], false).forEach((r, cells) -> calls.put(c.text(r, at[1]), c.text(r, address)));
+        }
+        List<Map<String, String>> transactions = new ArrayList<>();
+        s.rows().tailMap(no[0], false).forEach((r, cells) -> {
+            if (s.text(r, no[1]).matches("\\d{1,6}")) {
+                Map<String, String> m = headed(s, no[0], r);
+                m.putIfAbsent("호출 주소", calls.getOrDefault(s.text(r, no[1]), ""));
+                transactions.add(m);
+            }
+        });
+        Map<String, Map<String, String>> items = new HashMap<>();
+        for (int[] at : List.of(w.find("항목", "적용 가중치"), w.find("등급", "적용 점수"))) {
+            for (int r = at[0] + 1; r <= w.last() && !w.text(r, at[1]).isEmpty() && !w.text(r, at[1]).startsWith("합계"); r++) {
+                items.put(w.text(r, at[1]), headed(w, at[0], r));
+            }
+        }
+        List<List<String>> history = new ArrayList<>();
+        w.rows().entrySet().stream().filter(e -> e.getValue().containsValue("결정일")).findFirst().ifPresent(h -> w.rows().tailMap(h.getKey(), false).forEach((r, cells) -> {
+            List<String> l = new ArrayList<>();
+            h.getValue().keySet().forEach(c -> l.add(w.text(r, c)));
+            l.remove(0);
+            if (l.stream().anyMatch(v -> !v.isEmpty())) {
+                l.set(0, date(l.get(0)));
+                history.add(l);
+            }
+        }));
+        return new Notes(transactions, items, history, beside(s, "평가자"), date(beside(s, "평가일")));
+    }
+
+    private static Map<String, String> headed(Sheet s, int header, int row) {
+        Map<String, String> m = new LinkedHashMap<>();
+        s.rows().get(header).forEach((c, h) -> m.putIfAbsent(h.replaceAll("\\s*(\\*|\\(.*)$", ""), s.text(row, c)));
+        return m;
+    }
+
+    private static String beside(Sheet s, String heading) {
+        return s.rows().entrySet().stream().flatMap(r -> r.getValue().entrySet().stream().filter(c -> c.getValue().equals(heading)).map(c -> s.text(r.getKey(), c.getKey() + 1))).findFirst().orElse("");
+    }
+
+    /** Excel stores a day as the number of days since 1899-12-30. */
+    private static String date(String v) {
+        return v.matches("[3-6]\\d{4}") ? java.time.LocalDate.of(1899, 12, 30).plusDays(Long.parseLong(v)).toString() : v;
     }
 
     // ------------------------------------------------------------------ the file: a zip with one XML for each sheet

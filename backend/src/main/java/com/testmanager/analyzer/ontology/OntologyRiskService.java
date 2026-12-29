@@ -83,7 +83,7 @@ public class OntologyRiskService {
         }
     }
 
-    private Map<String, Risk> risks(long be, String system, String flow) {
+    Map<String, Risk> risks(long be, String system, String flow) {
         Map<String, Risk> m = new LinkedHashMap<>();
         jdbc.query("SELECT f.FLOW_KEY, TRIM(NVL(f.HTTP_METHOD, f.ENTRY_TYPE) || ' ' || f.URL_PATH), r.IMPACT_PROPOSED, r.IMPACT_REASON, r.IMPACT_LEVEL, r.IMPACT_BY, r.BRANCH_CNT, r.GAP_CNT, r.DEFECT_CNT, r.CHANGE_CNT,"
                 + " r.LIKELIHOOD, r.FINAL_RISK, r.POLICY_VERSIONS, d.PROPOSED_VALUE, w.DECISION_ID, r.METHOD_CNT, r.SQL_COMPLEXITY, r.SQL_CNT, r.WRITE_TABLE_CNT, r.COMPLEXITY_SCORE, d.DECIDED_BY FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID"
@@ -137,7 +137,7 @@ public class OntologyRiskService {
         OntologyGraph g = queries.graph(s);
         Map<Long, Entity> affected = queries.affectedFlows(s, g);
         Map<String, Risk> risks = risks(s.be(), system, null);
-        FlowRisk.Policy policy = FlowRisk.Policy.read(jdbc);
+        FlowRisk.Policy policy = FlowRisk.Policy.read(jdbc, system);
         Map<String, Map<String, Integer>> meanings = meaningsByFlow(s);
         Map<String, Integer> counts = new TreeMap<>(Map.of("H", 0, "M", 0, "L", 0));
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -189,7 +189,7 @@ public class OntologyRiskService {
             throw new AnalyzerException(ErrorCode.API_004, "리스크를 산정한 흐름이 아닙니다: " + key);
         }
         Map<String, Object> out = OntologyQueryService.answer(s, "CQ-17");
-        out.putAll(flowRow(r, FlowRisk.Policy.read(jdbc)));
+        out.putAll(flowRow(r, FlowRisk.Policy.read(jdbc, system)));
         out.put("changes", changeRows(s, "c.CHG_ID IN (SELECT x.CHG_ID FROM TB_FLOW_CHANGE x JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = x.FLOW_ID WHERE x.RUN_ID = :be AND f.FLOW_KEY = :f)", Map.of("f", key), MAX_ROWS));
         out.put("decisions", decisions("d.TARGET_HASH = STANDARD_HASH('flow:' || :s || ':' || :f, 'SHA256') AND d.KIND = 'FLOW_IMPACT'", new MapSqlParameterSource("s", system).addValue("f", key), 50));
         out.put("decisionsEnabled", actions.decisionsEnabled());
@@ -424,7 +424,7 @@ public class OntologyRiskService {
                 throw new AnalyzerException(ErrorCode.ONT_002, "조회한 뒤에 영향도가 바뀌었거나 version이 없습니다. 다시 조회해 확인하세요");
             }
             if ("DOCUMENT".equals(r.impactBy())) {
-                throw new AnalyzerException(ErrorCode.ONT_002, "이 흐름의 영향도는 리스크 기준표 문서에서 정합니다. 평가표 시트의 영향도를 고쳐 저장하면 자동으로 반영됩니다");
+                throw new AnalyzerException(ErrorCode.ONT_002, "이 흐름의 영향도는 리스크 기준표 문서에서 정합니다. 시스템 관리의 리스크 기준표에서 문서를 고쳐 적용하세요");
             }
             if (r.waiting() != null) {
                 throw new AnalyzerException(ErrorCode.ONT_002, "승인을 기다리는 요청이 있습니다. 먼저 승인하거나 철회하세요");
@@ -523,7 +523,7 @@ public class OntologyRiskService {
 
     /** The risks of this RUN and the later ones follow the decision; earlier ones keep what was known then. */
     private void assessFrom(String system, long be) {
-        FlowRisk.Policy policy = FlowRisk.Policy.read(jdbc);
+        FlowRisk.Policy policy = FlowRisk.Policy.read(jdbc, system);
         jdbc.queryForList("SELECT DISTINCT r.RUN_ID FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_RUN a ON a.RUN_ID = r.RUN_ID WHERE a.PROJECT_CODE = :s AND r.RUN_ID >= :be ORDER BY 1",
                 new MapSqlParameterSource("s", system).addValue("be", be), Long.class).forEach(run -> FlowRisk.assess(jdbc, system, run, policy));
     }

@@ -87,7 +87,7 @@ class OntologyOracleTest {
         assertThat(risks).isNotEmpty().allSatisfy(r -> assertThat(r).matches(".*\\|[HML]\\|[HML]\\|\\d.*"));
         assertThat(jdbc.update("UPDATE TB_FLOW_RISK SET METHOD_CNT = NULL, SQL_COMPLEXITY = NULL, SQL_CNT = NULL, WRITE_TABLE_CNT = NULL, COMPLEXITY_SCORE = NULL, LIKELIHOOD = 'H' WHERE RUN_ID = ?", second)).isEqualTo(risks.size());
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(jdbc);
-        FlowRisk.Policy policy = FlowRisk.Policy.read(named);
+        FlowRisk.Policy policy = FlowRisk.Policy.read(named, sys);
         assertThat(policy.versions()).containsEntry("POL-RSK-02", "2.0.0");
         FlowRisk.assess(named, sys, second, policy);
         assertThat(risks(second)).isEqualTo(risks);
@@ -140,41 +140,83 @@ class OntologyOracleTest {
         String impact = "SELECT r.IMPACT_PROPOSED || r.IMPACT_LEVEL || r.IMPACT_BY FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID WHERE r.RUN_ID = ? AND f.URL_PATH = '/api/vacct/issue'";
         String proposed = jdbc.queryForObject(impact, String.class, be).substring(0, 1);
         String other = "L".equals(proposed) ? "H" : "L";
-        String version = "SELECT VERSION FROM ONT_RULE_VERSION WHERE RULE_ID = 'POL-RSK-02' AND STATUS = 'ACTIVE'";
+        String version = "SELECT NVL(MAX(POLICY_NO), 0) FROM TB_RISK_POLICY WHERE STATUS = 'ACTIVE' AND SYSTEM_CODE = '" + sys + "'";
         RiskSheetTest.Book book = new RiskSheetTest.Book().set("비교", 8, 3, jdbc.queryForObject("SELECT HTTP_METHOD || ' ' || URL_PATH FROM TB_ANALYSIS_FLOW WHERE RUN_ID = ? AND URL_PATH = '/api/vacct/issue'", String.class, be))
                 .set("평가표", 5, 5, other).set("평가표", 7, 5, "");
         props.getOntology().setRiskSheet(file.toString());
         props.getOntology().setRiskSheetSystem(sys);
-        save(file, book, 1);
-        assertThat(sheet.status()).containsEntry("state", "APPLIED").containsEntry("warnings", List.of());
+        save(sys, file, book, 1);
+        assertThat(sheet.status(sys)).containsEntry("state", "APPLIED").containsEntry("warnings", List.of());
         assertThat(jdbc.queryForObject(impact, String.class, be)).isEqualTo(proposed + other + "CONFIRMED");
-        assertThat(jdbc.queryForObject(version, String.class)).isEqualTo("2.0.0"); // the weights are the same
+        assertThat(jdbc.queryForObject(version, String.class)).isEqualTo("0"); // the weights are the common ones
 
-        save(file, book.set(RiskSheet.WEIGHTS, 13, 8, 2).set(RiskSheet.WEIGHTS, 14, 8, 1), 2);
-        assertThat(sheet.status()).containsEntry("state", "APPLIED").containsEntry("changes", List.of("높음 점수 60 → 2", "보통 점수 30 → 1"));
-        assertThat(jdbc.queryForObject(version, String.class)).isEqualTo("2.1.0");
+        save(sys, file, book.set(RiskSheet.WEIGHTS, 13, 8, 2).set(RiskSheet.WEIGHTS, 14, 8, 1), 2);
+        assertThat(sheet.status(sys)).containsEntry("state", "APPLIED").containsEntry("changes", List.of("높음 점수 60 → 2", "보통 점수 30 → 1"));
+        assertThat(jdbc.queryForObject(version, String.class)).isEqualTo("1");
+        assertThat(FlowRisk.Policy.read(new NamedParameterJdbcTemplate(jdbc), "another").high()).isEqualTo(60); // of this system only
         List<String> edited = risks(be);
         assertThat(edited).isNotEqualTo(risks);
 
-        save(file, book.set(RiskSheet.WEIGHTS, 4, 8, 99), 3);
-        assertThat(sheet.status()).containsEntry("state", "INVALID");
+        save(sys, file, book.set(RiskSheet.WEIGHTS, 4, 8, 99), 3);
+        assertThat(sheet.status(sys)).containsEntry("state", "INVALID");
         Files.delete(file);
         sheet.follow();
-        assertThat(sheet.status()).containsEntry("state", "MISSING").containsKey("applied");
+        assertThat(sheet.status(sys)).containsEntry("state", "MISSING").containsKey("applied");
         assertThat(risks(be)).isEqualTo(edited);
 
-        save(file, book.set(RiskSheet.WEIGHTS, 4, 8, 25).set(RiskSheet.WEIGHTS, 13, 8, 60).set(RiskSheet.WEIGHTS, 14, 8, 30).set("평가표", 5, 5, ""), 4);
-        assertThat(sheet.status()).containsEntry("state", "APPLIED");
+        save(sys, file, book.set(RiskSheet.WEIGHTS, 4, 8, 25).set(RiskSheet.WEIGHTS, 13, 8, 60).set(RiskSheet.WEIGHTS, 14, 8, 30).set("평가표", 5, 5, ""), 4);
+        assertThat(sheet.status(sys)).containsEntry("state", "APPLIED");
         assertThat(jdbc.queryForObject(impact, String.class, be)).isEqualTo(proposed + proposed + "PROPOSED");
         assertThat(risks(be)).isEqualTo(risks);
         int actions = jdbc.queryForObject("SELECT COUNT(*) FROM ONT_ACTION_LOG WHERE OPERATION = 'APPLY_SHEET' AND SYSTEM_CODE = ?", Integer.class, sys);
         sheet.follow();
-        save(file, book, 5); // saved without an edit
+        save(sys, file, book, 5); // saved without an edit
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ONT_ACTION_LOG WHERE OPERATION = 'APPLY_SHEET' AND SYSTEM_CODE = ?", Integer.class, sys)).isEqualTo(actions).isEqualTo(3);
+        onTheScreen(sys, be, file, book, risks);
         props.getOntology().setRiskSheet("");
     }
 
-    private void save(Path file, RiskSheetTest.Book book, int minute) throws Exception {
+    /** A new workbook, what putting it in would change, putting it in, and the export. */
+    private void onTheScreen(String sys, long be, Path file, RiskSheetTest.Book book, List<String> risks) throws Exception {
+        props.setWorkspaceDir(file.resolveSibling("workspace").toString());
+        byte[] draft = sheet.draft(sys, 10);
+        RiskSheet.Notes notes = RiskSheet.notes(draft);
+        assertThat(notes.transactions()).isNotEmpty().anySatisfy(t -> assertThat(t.get("호출 주소")).contains("/api/vacct/issue"));
+        Map<String, Object> same = sheet.preview(sys, draft);
+        assertThat(same).containsEntry("policyChanges", List.of()).containsEntry("changedFlows", 0).containsEntry("reasonsChanged", false);
+
+        byte[] edited = book.set(RiskSheet.WEIGHTS, 13, 8, 2).set(RiskSheet.WEIGHTS, 14, 8, 1).bytes();
+        Map<String, Object> p = sheet.preview(sys, edited);
+        assertThat(p).containsEntry("policyChanges", List.of("높음 점수 60 → 2", "보통 점수 30 → 1"));
+        assertThat((Integer) p.get("changedFlows")).isPositive();
+        assertThat(risks(be)).isEqualTo(risks); // only looked at
+
+        props.getOntology().setDecisionsEnabled(false);
+        assertThatThrownBy(() -> sheet.replace(sys, edited, "a.xlsx", "it")).isInstanceOf(AnalyzerException.class);
+        props.getOntology().setDecisionsEnabled(true);
+        assertThatThrownBy(() -> sheet.replace(sys, "x".getBytes(), "a.xlsx", "it")).isInstanceOf(AnalyzerException.class);
+        byte[] old = Files.readAllBytes(file);
+        Map<String, Object> done = sheet.replace(sys, edited, "a.xlsx", "it");
+        assertThat((Map<String, Object>) done.get("status")).containsEntry("state", "APPLIED");
+        assertThat(Files.readAllBytes(Path.of((String) done.get("keptAs")))).isEqualTo(old);
+        assertThat(Files.readAllBytes(sheet.document(sys))).isEqualTo(edited);
+        Map<String, Object> info = sheet.info(sys);
+        assertThat(info).containsEntry("own", true).containsEntry("counts", ((Map<String, Object>) p.get("after")).entrySet().stream().filter(e -> !Integer.valueOf(0).equals(e.getValue()))
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+        assertThat((List<Map<String, Object>>) info.get("history")).first().satisfies(h -> assertThat(h).containsEntry("by", "it"));
+
+        // a system without a configured workbook keeps its own in the workspace; one never analyzed gets no draft
+        String none = sys.replace("ONT", "NON");
+        OracleIt.register(jdbc, none);
+        assertThat(sheet.info(none)).containsEntry("exists", false).containsEntry("own", false).containsEntry("beRunId", null);
+        assertThatThrownBy(() -> sheet.draft(none, 30)).isInstanceOf(AnalyzerException.class).hasMessageContaining("적재");
+        sheet.replace(none, edited, "b.xlsx", "it");
+        assertThat(FlowRisk.Policy.read(new NamedParameterJdbcTemplate(jdbc), none).high()).isEqualTo(2);
+        assertThatThrownBy(() -> sheet.info("no-such")).isInstanceOf(AnalyzerException.class);
+        props.getOntology().setDecisionsEnabled(false);
+    }
+
+    private void save(String sys, Path file, RiskSheetTest.Book book, int minute) throws Exception {
         Files.write(file, book.bytes());
         Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L + minute * 60_000L));
         sheet.follow();

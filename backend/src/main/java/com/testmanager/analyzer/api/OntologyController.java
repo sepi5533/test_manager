@@ -296,7 +296,7 @@ public class OntologyController {
     /** What the risks follow: the workbook, when it was read and what is wrong with it. */
     @GetMapping("/risk-sheet")
     public Map<String, Object> riskSheet(@PathVariable String systemCode) {
-        return sheet.status();
+        return sheet.status(systemCode);
     }
 
     @PostMapping("/risk-assessment")

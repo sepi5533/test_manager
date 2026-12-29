@@ -17,6 +17,7 @@
     { id: 'baseline', title: '기준 RUN', render: renderBaseline },
     { id: 'menu', title: '메뉴 출처', render: renderMenuSource },
     { id: 'rules', title: '분석 규칙', render: renderRules },
+    { id: 'risk', title: '리스크 기준표', render: renderRiskSheet },
     { id: 'probe', title: '자동 탐지', render: renderProbe },
     { id: 'docs', title: '문서·정답', render: renderDocs },
     { id: 'reqdocs', title: '요구사항 정의서', render: renderReqDocs },
@@ -2281,6 +2282,190 @@
   }
 
   // ================================================================== init
+
+  // ================================================================== risk table workbook
+
+  const RISK = { H: '높음', M: '보통', L: '낮음' };
+  let riskSaid = null; // what the drawing after an application tells
+
+  /** A table with a heading row; cells are texts or elements. */
+  function grid(heads, rows, testid) {
+    const t = el('table', 'sy-grid');
+    if (testid) t.dataset.testid = testid;
+    const h = el('tr');
+    heads.forEach((x) => h.appendChild(el('th', null, x)));
+    t.appendChild(h);
+    for (const r of rows) {
+      const tr = el('tr');
+      for (const c of r) {
+        const td = el('td', null, c instanceof Node ? null : String(c === null || c === undefined || c === '' ? '-' : c));
+        if (c instanceof Node) td.appendChild(c);
+        tr.appendChild(td);
+      }
+      t.appendChild(tr);
+    }
+    const wrap = el('div', 'wb-scroll');
+    wrap.appendChild(t);
+    return wrap;
+  }
+
+  /** Saves what the address gives; an error is shown instead of being saved. */
+  async function saveFile(path, name) {
+    const res = await fetch(Api.base + path, { credentials: 'include' });
+    if (!res.ok) {
+      const p = await res.json().catch(() => null);
+      throw new Error((p && (p.detail || p.title)) || 'HTTP ' + res.status);
+    }
+    const a = el('a');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  const countText = (c) => ['H', 'M', 'L'].map((l) => l + ' ' + (c && c[l] || 0)).join(' · ');
+
+  async function renderRiskSheet(body) {
+    const code = current.systemCode;
+    const url = '/api/v1/systems/' + enc(code) + '/risk-sheet';
+    body.appendChild(el('p', 'wb-desc', '이 시스템의 리스크 계산에 쓰는 가중치, 등급 기준, 거래별 영향도를 엑셀 문서로 관리합니다. 값은 엑셀에서 고치고, 적용하면 리스크를 다시 계산합니다. '
+      + '적용한 문서가 없으면 공통 기준과 분석이 제안한 영향도를 씁니다.'));
+    let d;
+    try {
+      d = await Api.get(url);
+    } catch (e) {
+      body.appendChild(el('p', 'tg-err', e.message));
+      return;
+    }
+    if (current.systemCode !== code || tab !== 'risk') return;
+
+    const s = d.status;
+    const a = s.state === 'APPLIED' ? s : s.applied;
+    const state = el('p', 'sy-msg ' + (s.state === 'APPLIED' ? 'ok' : d.exists || s.message ? 'warn' : 'muted'),
+      s.state === 'APPLIED' ? '적용 중: ' + s.document + ' (' + s.modifiedAt + ' 저장) · 영향도 평가 ' + s.ratings + '건'
+        : s.message ? '문서를 적용하지 못해 마지막으로 적용한 값을 쓰고 있습니다' + (a ? ' (' + a.modifiedAt + ' 저장본)' : '') + '. ' + s.message
+          : d.exists ? '문서를 아직 읽지 않았습니다. 30초 안에 읽습니다.' : '적용한 문서가 없어 공통 기준을 쓰고 있습니다. [기초 문서 생성]으로 시작하세요.');
+    state.dataset.testid = 'sy-risk-state';
+    body.appendChild(state);
+    if (d.exists) body.appendChild(el('p', 'muted path', '서버의 문서: ' + d.path));
+    if (s.warnings && s.warnings.length) body.appendChild(el('p', 'sy-msg warn', '적용하지 못한 거래: ' + s.warnings.join(' / ')));
+
+    const out = el('p', 'sy-msg');
+    out.setAttribute('aria-live', 'polite');
+    if (riskSaid === code) msg(out, 'ok', '새 기준표를 저장했습니다. 적용 결과는 위 상태와 아래 적용 이력에 나옵니다.');
+    riskSaid = null;
+    const attempt = async (text, fn) => {
+      msg(out, 'muted', text);
+      try {
+        msg(out, 'ok', await fn() || '');
+      } catch (e) {
+        msg(out, 'err', e.message);
+      }
+    };
+
+    body.appendChild(el('h3', null, '기초 문서 생성'));
+    body.appendChild(el('p', 'muted', d.beRunId ? '최근 분석(RUN ' + d.beRunId + ')에서 평가할 거래를 골라 엑셀로 내려받습니다. 지금까지 적은 평가와 가중치는 그대로 담기고, 적용 중인 문서는 바뀌지 않습니다.'
+      : '리스크를 산정한 분석이 없습니다. 분석 결과를 온톨로지에 적재하면 만들 수 있습니다 (온톨로지 조회 › 적재 이력).'));
+    const size = input('number', 30, { min: 5, max: 200 });
+    size.dataset.testid = 'sy-risk-size';
+    const make = button('기초 문서 생성', null, () => attempt('만드는 중…', async () => {
+      await saveFile(url + '/draft.xlsx?size=' + enc(size.value), '리스크기준표_' + code + '_기초문서.xlsx');
+      return '내려받았습니다. 노란 칸을 채운 뒤 [엑셀 적용]으로 올리세요.';
+    }), 'sy-risk-draft');
+    make.disabled = !d.beRunId;
+    const bar = el('div', 'wb-actions');
+    bar.append(field('거래 수 (이미 평가한 거래 포함)', size), make);
+    body.appendChild(bar);
+
+    body.appendChild(el('h3', null, '엑셀 적용 · 내보내기'));
+    if (!d.decisionsEnabled) body.appendChild(el('p', 'sy-msg warn', '이 서버는 확정·승인 기능이 꺼져 있어 적용할 수 없습니다 (ONTOLOGY_DECISIONS_ENABLED).'));
+    const file = input('file', null, { accept: '.xlsx' });
+    file.dataset.testid = 'sy-risk-file';
+    const put = button('엑셀 적용', null, () => attempt('바뀔 내용을 확인하는 중…', async () => {
+      const f = file.files[0];
+      if (!f) throw new Error('엑셀 문서를 고르세요');
+      if (!Tg.needUser()) return '';
+      const form = () => {
+        const fd = new FormData();
+        fd.append('file', f);
+        return fd;
+      };
+      const p = await Api.upload(url + '/preview', form());
+      if (!await Tg.dialog('기준표 적용', riskPreview(p, d.exists), [['취소', false], ['적용', true, 'sy-risk-apply']], null, true)) return '적용하지 않았습니다.';
+      msg(out, 'muted', '적용하고 리스크를 다시 계산하는 중…');
+      const r = await Api.upload(url, form());
+      if (current.systemCode === code && tab === 'risk') {
+        riskSaid = code;
+        render();
+      }
+      if (r.status.state !== 'APPLIED') Tg.info('문서는 바꿨지만 아직 적용되지 않았습니다', r.status.message || '잠시 뒤 다시 확인하세요');
+      return '적용했습니다.';
+    }), 'sy-risk-put');
+    put.disabled = !d.decisionsEnabled;
+    const get = button('엑셀 내보내기', 'btn-sec', () => attempt('내려받는 중…', async () => {
+      await saveFile(url + '/document.xlsx', d.path.split(/[\\/]/).pop());
+      return '적용 중인 문서를 내려받았습니다.';
+    }), 'sy-risk-export');
+    get.disabled = !d.exists;
+    const bar2 = el('div', 'wb-actions');
+    bar2.append(field('기준표 엑셀 (.xlsx)', file), put, get);
+    body.append(bar2, out);
+
+    body.appendChild(el('h3', null, '지금 쓰는 기준' + (d.own ? ' (이 시스템 전용)' : d.exists ? ' (공통 기준과 같음)' : ' (공통 기준)')));
+    const p = d.policy;
+    body.appendChild(grid(['기능 복잡도 항목', '1점 (이상)', '2점 (이상)', '3점 (이상)', '가중치'], p.items.map((i) => [i.label, ...i.from, i.weight]), 'sy-risk-items'));
+    body.appendChild(el('p', 'muted', '복잡도 점수 ' + p.high + '점 이상은 높음, ' + p.medium + '점 이상은 보통, 그 아래는 낮음입니다.'));
+    body.appendChild(grid(['영향도 \\ 발생 가능성', '높음', '보통', '낮음'], ['H', 'M', 'L'].map((l) => [RISK[l], ...p.table[l]]), 'sy-risk-table'));
+    if (d.beRunId) body.appendChild(el('p', 'muted', '최근 분석(RUN ' + d.beRunId + ')의 최종 리스크: ' + countText(d.counts)));
+
+    body.appendChild(el('h3', null, '거래별 영향도 평가 ' + d.ratings.length + '건'));
+    if (d.ratings.length) {
+      body.appendChild(grid(['번호', '거래', '영향도', '시스템 제안', '판단 이유', '발생 가능성', '최종 리스크'], d.ratings.map((r) => {
+        const n = el('div');
+        const c = el('div', 'muted path', r.call);
+        c.style.cssText = 'white-space:normal;overflow-wrap:anywhere';
+        n.append(el('b', null, r.name || '-'), c);
+        const why = el('div', null, r.reason || '-');
+        c.style.minWidth = '12em';
+        why.style.minWidth = '9em';
+        return [r.no, n, RISK[r.level], r.proposed ? RISK[r.proposed] : '흐름 없음', why, r.likelihood ? RISK[r.likelihood] : '-', r.risk];
+      }), 'sy-risk-ratings'));
+    } else body.appendChild(el('p', 'muted', '평가한 거래가 없습니다.'));
+
+    body.appendChild(el('h3', null, '적용 이력'));
+    if (d.history.length) {
+      body.appendChild(grid(['일시', '적용한 사람', '바뀐 내용', '최종 리스크 (이전 → 이후)'], d.history.map((h) => {
+        const c = h.changes || [];
+        const x = el('details');
+        x.append(el('summary', null, c.length + '건'), ...c.map((t) => el('div', null, t)));
+        return [h.at, h.by, x, countText(h.before) + ' → ' + countText(h.after)];
+      }), 'sy-risk-history'));
+    } else body.appendChild(el('p', 'muted', '아직 없습니다.'));
+  }
+
+  /** What the chosen workbook would change, before it is put in force. */
+  function riskPreview(p, replaces) {
+    const b = el('div');
+    b.dataset.testid = 'sy-risk-preview';
+    if (!p.policyChanges.length && !p.reasonsChanged) b.appendChild(el('p', null, '지금 적용 중인 값과 같습니다. 문서만 바뀌고 리스크는 그대로입니다.'));
+    b.appendChild(el('p', null, '영향도 평가 ' + p.ratings + '건' + (p.beRunId ? ' · 최종 리스크 ' + countText(p.before) + ' → ' + countText(p.after) : ' · 리스크를 산정한 분석이 없어 적재한 뒤에 적용됩니다')));
+    b.appendChild(el('h4', null, '기준 변경'));
+    b.appendChild(el('p', null, p.policyChanges.join(', ') || '없음'));
+    if (p.warnings.length) {
+      b.appendChild(el('h4', null, '적용하지 못하는 거래'));
+      p.warnings.forEach((w) => b.appendChild(el('p', 'sy-msg warn', w)));
+    }
+    b.appendChild(el('h4', null, '영향도나 리스크가 바뀌는 흐름 ' + p.changedFlows + '개'));
+    if (p.flows.length) {
+      const to = (x, y) => (x === y ? x : x + ' → ' + y);
+      b.appendChild(grid(['흐름', '영향도', '최종 리스크'], p.flows.map((f) => [f.name, to(f.impactFrom, f.impactTo), to(f.riskFrom, f.riskTo)])));
+      if (p.changedFlows > p.flows.length) b.appendChild(el('p', 'muted', '앞의 ' + p.flows.length + '개만 보입니다.'));
+    }
+    if (replaces) b.appendChild(el('p', 'muted', '지금 문서는 서버에 백업한 뒤 바꿉니다.'));
+    return b;
+  }
 
   function init() {
     $('sy-user').textContent = Api.user() ? '사용자: ' + Api.user() : '사용자 ID 미설정 (변경 작업 시 입력)';
