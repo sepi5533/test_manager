@@ -50,6 +50,10 @@ class OntologyOracleTest {
     OntologyQueryService queries;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    RiskSheetService sheet;
+    @Autowired
+    com.testmanager.analyzer.config.AnalyzerProperties props;
 
     @Test
     void theStoreFollowsTheSource(@TempDir Path dir) throws Exception {
@@ -87,6 +91,7 @@ class OntologyOracleTest {
         assertThat(policy.versions()).containsEntry("POL-RSK-02", "2.0.0");
         FlowRisk.assess(named, sys, second, policy);
         assertThat(risks(second)).isEqualTo(risks);
+        theRisksFollowTheWorkbook(sys, second, dir.resolve("risk.xlsx"), risks);
 
         // the same impact by two ways of calculating
         Map<String, Object> eq = queries.equivalence(sys, null);
@@ -128,6 +133,51 @@ class OntologyOracleTest {
 
         // an older analysis is not loaded over the present
         assertThatThrownBy(() -> loads.load(sys, first, null, "it")).isInstanceOf(AnalyzerException.class).hasMessageContaining("더 최근");
+    }
+
+    /** Saved, edited, wrong and put back: the risks are those of the last good workbook. */
+    private void theRisksFollowTheWorkbook(String sys, long be, Path file, List<String> risks) throws Exception {
+        String impact = "SELECT r.IMPACT_PROPOSED || r.IMPACT_LEVEL || r.IMPACT_BY FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID WHERE r.RUN_ID = ? AND f.URL_PATH = '/api/vacct/issue'";
+        String proposed = jdbc.queryForObject(impact, String.class, be).substring(0, 1);
+        String other = "L".equals(proposed) ? "H" : "L";
+        String version = "SELECT VERSION FROM ONT_RULE_VERSION WHERE RULE_ID = 'POL-RSK-02' AND STATUS = 'ACTIVE'";
+        RiskSheetTest.Book book = new RiskSheetTest.Book().set("비교", 8, 3, jdbc.queryForObject("SELECT HTTP_METHOD || ' ' || URL_PATH FROM TB_ANALYSIS_FLOW WHERE RUN_ID = ? AND URL_PATH = '/api/vacct/issue'", String.class, be))
+                .set("평가표", 5, 5, other).set("평가표", 7, 5, "");
+        props.getOntology().setRiskSheet(file.toString());
+        props.getOntology().setRiskSheetSystem(sys);
+        save(file, book, 1);
+        assertThat(sheet.status()).containsEntry("state", "APPLIED").containsEntry("warnings", List.of());
+        assertThat(jdbc.queryForObject(impact, String.class, be)).isEqualTo(proposed + other + "CONFIRMED");
+        assertThat(jdbc.queryForObject(version, String.class)).isEqualTo("2.0.0"); // the weights are the same
+
+        save(file, book.set(RiskSheet.WEIGHTS, 13, 8, 2).set(RiskSheet.WEIGHTS, 14, 8, 1), 2);
+        assertThat(sheet.status()).containsEntry("state", "APPLIED").containsEntry("changes", List.of("높음 점수 60 → 2", "보통 점수 30 → 1"));
+        assertThat(jdbc.queryForObject(version, String.class)).isEqualTo("2.1.0");
+        List<String> edited = risks(be);
+        assertThat(edited).isNotEqualTo(risks);
+
+        save(file, book.set(RiskSheet.WEIGHTS, 4, 8, 99), 3);
+        assertThat(sheet.status()).containsEntry("state", "INVALID");
+        Files.delete(file);
+        sheet.follow();
+        assertThat(sheet.status()).containsEntry("state", "MISSING").containsKey("applied");
+        assertThat(risks(be)).isEqualTo(edited);
+
+        save(file, book.set(RiskSheet.WEIGHTS, 4, 8, 25).set(RiskSheet.WEIGHTS, 13, 8, 60).set(RiskSheet.WEIGHTS, 14, 8, 30).set("평가표", 5, 5, ""), 4);
+        assertThat(sheet.status()).containsEntry("state", "APPLIED");
+        assertThat(jdbc.queryForObject(impact, String.class, be)).isEqualTo(proposed + proposed + "PROPOSED");
+        assertThat(risks(be)).isEqualTo(risks);
+        int actions = jdbc.queryForObject("SELECT COUNT(*) FROM ONT_ACTION_LOG WHERE OPERATION = 'APPLY_SHEET' AND SYSTEM_CODE = ?", Integer.class, sys);
+        sheet.follow();
+        save(file, book, 5); // saved without an edit
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ONT_ACTION_LOG WHERE OPERATION = 'APPLY_SHEET' AND SYSTEM_CODE = ?", Integer.class, sys)).isEqualTo(actions).isEqualTo(3);
+        props.getOntology().setRiskSheet("");
+    }
+
+    private void save(Path file, RiskSheetTest.Book book, int minute) throws Exception {
+        Files.write(file, book.bytes());
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L + minute * 60_000L));
+        sheet.follow();
     }
 
     @Test

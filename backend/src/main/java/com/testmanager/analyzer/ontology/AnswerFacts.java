@@ -177,7 +177,7 @@ record AnswerFacts(String conclusion, boolean negative, List<Fact> facts, List<M
             case CQ_07 -> {
                 List<Map<String, Object>> l = list(r, "testCases");
                 b.total("다시 실행할 TC " + l.size() + "건" + (l.isEmpty() ? "" : ". 순서 기준: " + r.get("orderBy")));
-                l.stream().limit(ITEMS).forEach(x -> b.add(x.get("order") + "순위 TC " + x.get("key") + " (이름: " + x.get("name") + "), 흐름 " + x.get("flow") + ", 위험도 " + x.get("risk")
+                l.stream().limit(ITEMS).forEach(x -> b.add(x.get("order") + "순위 TC " + x.get("key") + " (이름: " + x.get("name") + "), 흐름 " + x.get("flow") + ", 리스크 " + x.get("risk")
                         + (x.get("lastResult") == null ? "" : ", 최근 공식 결과 " + x.get("lastResult")) + ("DRAFT".equals(x.get("status")) ? ", 확정 전 초안" : ""), x.get("key"), x));
                 answer = l.isEmpty() ? "재실행 대상 없음" : "재실행 대상 있음";
                 b.actions.add("ACT-01");

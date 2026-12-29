@@ -66,7 +66,12 @@ public class OntologyRiskService {
 
     /** The stored risk of a flow. score: complexity, null when the RUN was assessed before it was counted. */
     record Risk(String key, String name, String proposed, String reason, String impact, boolean confirmed, FlowRisk.Size size, Double score, int defects, int changes, String likelihood, String risk, String policies,
-                String decidedOn, Long waiting) {
+                String decidedOn, Long waiting, String decidedBy) {
+
+        /** CONFIRMED by a person, DOCUMENT by the risk table workbook. */
+        String impactBy() {
+            return !confirmed ? "PROPOSED" : RiskSheetService.DOCUMENT.equals(decidedBy) ? "DOCUMENT" : "CONFIRMED";
+        }
 
         /** A person confirmed the value when the analysis proposed another one than now. */
         boolean reviewRequired() {
@@ -81,7 +86,7 @@ public class OntologyRiskService {
     private Map<String, Risk> risks(long be, String system, String flow) {
         Map<String, Risk> m = new LinkedHashMap<>();
         jdbc.query("SELECT f.FLOW_KEY, TRIM(NVL(f.HTTP_METHOD, f.ENTRY_TYPE) || ' ' || f.URL_PATH), r.IMPACT_PROPOSED, r.IMPACT_REASON, r.IMPACT_LEVEL, r.IMPACT_BY, r.BRANCH_CNT, r.GAP_CNT, r.DEFECT_CNT, r.CHANGE_CNT,"
-                + " r.LIKELIHOOD, r.FINAL_RISK, r.POLICY_VERSIONS, d.PROPOSED_VALUE, w.DECISION_ID, r.METHOD_CNT, r.SQL_COMPLEXITY, r.SQL_CNT, r.WRITE_TABLE_CNT, r.COMPLEXITY_SCORE FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID"
+                + " r.LIKELIHOOD, r.FINAL_RISK, r.POLICY_VERSIONS, d.PROPOSED_VALUE, w.DECISION_ID, r.METHOD_CNT, r.SQL_COMPLEXITY, r.SQL_CNT, r.WRITE_TABLE_CNT, r.COMPLEXITY_SCORE, d.DECIDED_BY FROM TB_FLOW_RISK r JOIN TB_ANALYSIS_FLOW f ON f.FLOW_ID = r.FLOW_ID"
                 + " LEFT JOIN ONT_VALUE_DECISION d ON d.KIND = 'FLOW_IMPACT' AND d.STATUS = 'EFFECTIVE' AND d.TARGET_HASH = STANDARD_HASH(" + OntologyMapping.FLOW + ", 'SHA256')"
                 + " LEFT JOIN ONT_VALUE_DECISION w ON w.KIND = 'FLOW_IMPACT' AND w.STATUS = 'REQUESTED' AND w.TARGET_HASH = STANDARD_HASH(" + OntologyMapping.FLOW + ", 'SHA256')"
                 + " WHERE r.RUN_ID = :be AND (:f IS NULL OR f.FLOW_KEY = :f)", new MapSqlParameterSource("be", be).addValue("sys", system).addValue("f", flow, Types.VARCHAR), rs -> {
@@ -90,7 +95,7 @@ public class OntologyRiskService {
             FlowRisk.Size size = new FlowRisk.Size(rs.getInt(7), rs.getInt(16), rs.getInt(17), rs.getInt(18), rs.getInt(19), rs.getInt(8));
             long w = rs.getLong(15);
             m.put(rs.getString(1), new Risk(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), "CONFIRMED".equals(rs.getString(6)), size, given, rs.getInt(9),
-                    rs.getInt(10), rs.getString(11), rs.getString(12), rs.getString(13), rs.getString(14), w == 0 ? null : w));
+                    rs.getInt(10), rs.getString(11), rs.getString(12), rs.getString(13), rs.getString(14), w == 0 ? null : w, rs.getString(21)));
         });
         return m;
     }
@@ -172,7 +177,7 @@ public class OntologyRiskService {
     }
 
     private static Map<String, Object> flowRow(Risk r, FlowRisk.Policy policy) {
-        return row("key", r.key(), "name", r.name(), "risk", r.risk(), "impact", r.impact(), "impactBy", r.confirmed() ? "CONFIRMED" : "PROPOSED", "impactProposed", r.proposed(), "impactReason", r.reason(),
+        return row("key", r.key(), "name", r.name(), "risk", r.risk(), "impact", r.impact(), "impactBy", r.impactBy(), "impactProposed", r.proposed(), "impactReason", r.reason(),
                 "likelihood", r.likelihood(), "complexity", r.score(), "changeCount", r.changes(), "likelihoodReasons", signs(r, policy), "reviewRequired", r.reviewRequired(), "waiting", r.waiting() != null, "version", r.version());
     }
 
@@ -418,6 +423,9 @@ public class OntologyRiskService {
             if (!r.version().equals(b.version())) {
                 throw new AnalyzerException(ErrorCode.ONT_002, "조회한 뒤에 영향도가 바뀌었거나 version이 없습니다. 다시 조회해 확인하세요");
             }
+            if ("DOCUMENT".equals(r.impactBy())) {
+                throw new AnalyzerException(ErrorCode.ONT_002, "이 흐름의 영향도는 리스크 기준표 문서에서 정합니다. 평가표 시트의 영향도를 고쳐 저장하면 자동으로 반영됩니다");
+            }
             if (r.waiting() != null) {
                 throw new AnalyzerException(ErrorCode.ONT_002, "승인을 기다리는 요청이 있습니다. 먼저 승인하거나 철회하세요");
             }
@@ -496,7 +504,7 @@ public class OntologyRiskService {
 
     // ------------------------------------------------------------------ both kinds
 
-    private long insert(String system, String kind, String key, String value, String proposed, boolean approval, String reason, long snapshot, String user) {
+    long insert(String system, String kind, String key, String value, String proposed, boolean approval, String reason, long snapshot, String user) {
         MapSqlParameterSource p = new MapSqlParameterSource("sys", system).addValue("kind", kind).addValue("key", key).addValue("v", value, Types.VARCHAR).addValue("prop", proposed)
                 .addValue("st", approval ? "REQUESTED" : "EFFECTIVE").addValue("why", reason).addValue("snap", snapshot).addValue("u", user.strip());
         if (!approval) {
@@ -508,7 +516,7 @@ public class OntologyRiskService {
         return id;
     }
 
-    private void supersede(String kind, String key) {
+    void supersede(String kind, String key) {
         jdbc.update("UPDATE ONT_VALUE_DECISION SET STATUS = 'SUPERSEDED' WHERE KIND = :kind AND STATUS = 'EFFECTIVE' AND TARGET_HASH = STANDARD_HASH(CAST(:key AS VARCHAR2(4000)), 'SHA256')",
                 Map.of("kind", kind, "key", key));
     }

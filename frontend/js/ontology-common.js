@@ -334,7 +334,7 @@ const Ont = (() => {
       const rows = onlyExcluded ? r.items.filter((x) => !x.included) : r.items;
       const KIND = { IMPACT: '영향받음', ADDED: '사람이 추가', FULL: '전체 회귀' };
       host.textContent = '';
-      host.appendChild(table(['순서', '등급', '위험도', 'TC', '구분', '실행'], rows.map((x) => [x.order, x.level ? badge(LEVEL, x.level) : '-', x.risk || '-', named(x.name, x.tcId), KIND[x.source] || x.source,
+      host.appendChild(table(['순서', '등급', '리스크', 'TC', '구분', '실행'], rows.map((x) => [x.order, x.level ? badge(LEVEL, x.level) : '-', x.risk || '-', named(x.name, x.tcId), KIND[x.source] || x.source,
         x.included ? '실행' : named('뺌', x.excludeReason || '사유 없음')]), { testid: 'on-plan-items' }));
     } catch (e) {
       failed(host, e);

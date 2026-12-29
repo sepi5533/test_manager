@@ -56,7 +56,7 @@ class FlowRiskTest {
 
     @Test
     void theReasonNamesWhatGivesPoints() {
-        Risk r = new Risk("k", "n", "H", "why", "H", false, new Size(4, 7, 129, 3, 1, 0), 26.7, 0, 3, "L", "M", "{}", null, null);
+        Risk r = new Risk("k", "n", "H", "why", "H", false, new Size(4, 7, 129, 3, 1, 0), 26.7, 0, 3, "L", "M", "{}", null, null, null);
         assertThat(OntologyRiskService.signs(r, policy)).containsExactly("기능 복잡도 26.7점 (SQL 복잡도 129, SQL 3, 변경하는 테이블 1)");
         assertThat(OntologyRiskService.signs(risk("H", "L", true, "H"), policy).get(0)).startsWith("이전 기준으로 산정함");
     }
@@ -93,7 +93,7 @@ class FlowRiskTest {
     }
 
     private static Risk risk(String proposed, String impact, boolean confirmed, String decidedOn) {
-        return new Risk("k", "n", proposed, "why", impact, confirmed, new Size(0, 0, 0, 0, 0, 0), null, 0, 0, "L", "L", "{}", decidedOn, null);
+        return new Risk("k", "n", proposed, "why", impact, confirmed, new Size(0, 0, 0, 0, 0, 0), null, 0, 0, "L", "L", "{}", decidedOn, null, null);
     }
 
     @Test

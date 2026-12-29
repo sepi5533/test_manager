@@ -317,7 +317,10 @@
 
   function risk(host) {
     const b = box('흐름의 리스크', host);
-    b.appendChild(el('p', 'ex-hint', '리스크는 장애가 났을 때의 영향도와 장애가 날 가능성으로 정합니다. 가능성 기준은 임시 값입니다. 재실행 순서에는 아직 쓰지 않습니다.'));
+    b.appendChild(el('p', 'ex-hint', '리스크는 장애가 났을 때의 영향도와 장애가 날 가능성(기능 복잡도, 결함)으로 정합니다. 기준값은 리스크 기준표 문서를 따르며, 재실행 순서에도 씁니다.'));
+    const doc = el('div');
+    b.appendChild(doc);
+    sheetState(doc);
     const scope = select([['AFFECTED', '이번 변경에 영향받은 흐름만'], ['ALL', '전체 흐름']], state.scope || 'AFFECTED');
     scope.dataset.testid = 'on-risk-scope';
     const level = select([['', '전체'], ['H', 'H'], ['M', 'M'], ['L', 'L']], state.level || '');
@@ -350,7 +353,7 @@
         f.append(x.name);
         if (x.candidate) f.append(' ', candidate(x));
         const i = el('div', 'on-named');
-        i.append(badge(RISK, x.impact), ' ', el('span', null, x.impactBy === 'CONFIRMED' ? '확정' : '제안'));
+        i.append(badge(RISK, x.impact), ' ', el('span', null, { CONFIRMED: '확정', DOCUMENT: '기준표' }[x.impactBy] || '제안'));
         if (x.reviewRequired) i.append(' ', el('span', 'badge b-wait', '재확인'));
         if (x.waiting) i.append(' ', badge(Ont.DECISION, 'REQUESTED'));
         i.appendChild(el('small', null, x.impactReason || ''));
@@ -359,6 +362,26 @@
         return [badge(RISK, x.risk), f, i, l, Object.entries(x.meanings).map(([m, n]) => meaningText(m) + ' ' + n).join(', ') || '-', x.testCases || '없음', link('근거·결정', () => showRisk(x, r.snapshotId), 'on-risk-open')];
       }), { testid: 'on-risk' }));
     });
+  }
+
+  /** Which workbook the risks follow and whether its last save is in force. */
+  async function sheetState(host) {
+    let s;
+    try {
+      s = await Api.get(base(system()) + '/risk-sheet');
+    } catch (e) {
+      failed(host, e);
+      return;
+    }
+    const a = s.state === 'APPLIED' ? s : s.applied;
+    if (a) {
+      const p = el('p', 'ex-hint', '기준표: ' + a.document + ' · ' + a.modifiedAt + ' 저장본 적용 · 영향도 평가 ' + a.ratings + '건');
+      p.dataset.testid = 'on-risk-sheet';
+      host.appendChild(p);
+      if (a.warnings.length) host.appendChild(el('p', 'on-note', '적용하지 못한 거래: ' + a.warnings.join(' / ')));
+    }
+    if (s.state === 'NONE') host.appendChild(el('p', 'ex-hint', '기준표 문서를 아직 읽지 않았습니다.'));
+    else if (s.state !== 'APPLIED') host.appendChild(el('p', 'on-note', '기준표 문서를 적용하지 못해 마지막으로 적용한 값을 쓰고 있습니다. ' + s.message));
   }
 
   async function showRisk(x, snapshotId) {
@@ -400,6 +423,10 @@
       if (wait) {
         Ont.approval(body, { requestedBy: wait.decidedBy, what: '영향도 ' + (wait.value || '되돌리기') + ' 결정', reason: wait.reason, enabled: r.decisionsEnabled },
           (approve, reason, requestId) => Api.post(base(system()) + '/value-decisions/approval', { decisionIds: [wait.decisionId], approve, reason, requestId }), done);
+        return;
+      }
+      if (r.impactBy === 'DOCUMENT') {
+        body.appendChild(el('p', 'ex-hint', '이 흐름의 영향도는 리스크 기준표 문서에서 정합니다. 평가표 시트의 영향도를 고쳐 저장하면 자동으로 반영됩니다.'));
         return;
       }
       body.appendChild(el('p', 'ex-hint', '분석이 제안한 값이나 지금 값보다 낮추면 다른 사람이 승인해야 적용됩니다.'));
@@ -658,11 +685,11 @@
     if (!tcs.length) {
       noChange(b, r, '에는 다시 실행할 TC가 없습니다.');
     } else {
-      b.appendChild(el('p', 'ex-hint', '순서 기준: ' + r.orderBy + ' (' + r.ruleId + ' ' + (r.ruleVersion || '') + '). 리스크는 참고로 보여주며 순서에는 쓰지 않습니다.'));
-      b.appendChild(table(['실행', '순서', '등급', 'TC', '상태', '흐름', '위험도', '리스크', '최근 결과', '미종료 결함', '신뢰도', '이유'], picks.map(({ x, use, why }) => {
+      b.appendChild(el('p', 'ex-hint', '순서 기준: ' + r.orderBy + ' (' + r.ruleId + ' ' + (r.ruleVersion || '') + ').'));
+      b.appendChild(table(['실행', '순서', '등급', 'TC', '상태', '흐름', '리스크', '시나리오 위험도', '최근 결과', '미종료 결함', '신뢰도', '이유'], picks.map(({ x, use, why }) => {
         const first = el('div', 'on-pick-cell');
         first.append(use, why);
-        return [first, x.order, badge(LEVEL, x.level), named(x.name, x.scenario + ' · ' + x.key), x.status ? badge(Tg.STATUS, x.status) : '없음', x.flow, x.risk || '-', x.finalRisk ? badge(RISK, x.finalRisk) : '-', x.lastResult || '-', x.openDefects, conf(x),
+        return [first, x.order, badge(LEVEL, x.level), named(x.name, x.scenario + ' · ' + x.key), x.status ? badge(Tg.STATUS, x.status) : '없음', x.flow, x.risk ? badge(RISK, x.risk) : '-', x.scenarioRisk || '-', x.lastResult || '-', x.openDefects, conf(x),
           link('보기', () => showWhy(x.flow, x.flowKey))];
       }), { testid: 'on-retest' }));
     }
@@ -734,7 +761,7 @@
       const out = scope === 'FULL' ? [] : left();
       const miss = out.find((p) => p.x.mustExplain && !p.why.value.trim());
       if (miss) {
-        Tg.info('빼는 사유 필요', '위험도 H이고 영향 등급이 ' + miss.x.level + '인 TC를 빼려면 사유가 필요합니다: ' + miss.x.name);
+        Tg.info('빼는 사유 필요', '리스크 H이고 영향 등급이 ' + miss.x.level + '인 TC를 빼려면 사유가 필요합니다: ' + miss.x.name);
         return;
       }
       Ont.send(acts, why, (reason, requestId) => Api.post(base(system()) + '/retest-plans', {

@@ -386,8 +386,12 @@ public class OntologyQueryService {
             }
         }
         Set<String> unsure = new java.util.TreeSet<>();
+        Map<String, String> finalRisk = FlowRisk.levels(jdbc, s.be());
         for (Entity sc : g.of("TestScenario")) {
-            for (Link v : "H".equals(sc.text("riskLevel")) ? g.out("verifiesFlow", sc.id()) : List.<Link>of()) {
+            for (Link v : g.out("verifiesFlow", sc.id())) {
+                if (!"H".equals(finalRisk.getOrDefault(g.entities.get(v.other()).natural(), sc.text("riskLevel")))) {
+                    continue;
+                }
                 Entity found = flows.get(v.other());
                 boolean unknown = found != null ? "LOW".equals(found.text("confidence")) : g.out("includesMethod", v.other()).stream().anyMatch(l -> hidden.contains(l.other()));
                 if (unknown) {
@@ -399,7 +403,7 @@ public class OntologyQueryService {
         List<Map<String, Object>> conditions = List.of(
                 row("name", "대량 변경", "met", mass, "detail", "바뀐 메서드 " + changed + "개 / 전체 " + methods + "개, 기준 " + Math.round(o.massChangeRatio() * 100) + "% 초과"),
                 row("name", "호출하는 곳이 많은 메서드 변경", "met", !hubs.isEmpty(), "detail", hubs.isEmpty() ? "없음 (기준: 호출하는 곳 " + o.hubCallers() + "곳 초과)" : some(hubs)),
-                row("name", "위험도 H 흐름의 판단 불가", "met", !unsure.isEmpty(), "detail", unsure.isEmpty() ? "없음" : some(new ArrayList<>(unsure))));
+                row("name", "리스크 H 흐름의 판단 불가", "met", !unsure.isEmpty(), "detail", unsure.isEmpty() ? "없음" : some(new ArrayList<>(unsure))));
         return row("ruleId", "POL-REG-02", "ruleVersion", rules.versions().get("POL-REG-02"), "recommended", conditions.stream().anyMatch(c -> Boolean.TRUE.equals(c.get("met"))), "conditions", conditions, "gaps", gaps);
     }
 
@@ -413,15 +417,14 @@ public class OntologyQueryService {
         OntologyGraph g = graph(s);
         String since = java.time.LocalDate.now().minusDays(90).toString();
         List<Map<String, Object>> tcs = new ArrayList<>();
-        // shown only: the order goes on with the risk of the scenario until the switch is decided (docs/ontology 07, D7-5)
-        Map<String, String> finalRisk = FlowRisk.levels(jdbc, s.be());
+        Map<String, String> finalRisk = FlowRisk.levels(jdbc, s.be()); // D7-5; of the scenario when the RUN was not assessed
         affectedFlows(s, g).forEach((flow, found) -> {
             for (Link v : g.in("verifiesFlow", flow)) {
                 Entity sc = g.entities.get(v.other());
                 for (Link t : g.out("hasTestCase", sc.id())) {
                     Entity tc = g.entities.get(t.other());
-                    Map<String, Object> m = row("key", tc.natural(), "name", tc.name(), "scenario", sc.name(), "flow", g.entities.get(flow).name(), "flowKey", g.entities.get(flow).natural(), "level", found.text("level"), "risk", sc.text("riskLevel"),
-                            "finalRisk", finalRisk.get(g.entities.get(flow).natural()));
+                    Map<String, Object> m = row("key", tc.natural(), "name", tc.name(), "scenario", sc.name(), "flow", g.entities.get(flow).name(), "flowKey", g.entities.get(flow).natural(), "level", found.text("level"),
+                            "risk", finalRisk.getOrDefault(g.entities.get(flow).natural(), sc.text("riskLevel")), "scenarioRisk", sc.text("riskLevel"));
                     m.putAll(record(g, tc, since));
                     m.putAll(row("confidence", found.text("confidence"), "candidate", "LOW".equals(found.text("confidence")), "priority", tc.text("priority"), "status", tc.text("status"), "path", found.text("path")));
                     tcs.add(m);
@@ -435,7 +438,7 @@ public class OntologyQueryService {
         Map<String, Object> out = answer(s, "CQ-07");
         out.put("ruleId", "POL-REG-01");
         out.put("ruleVersion", policy.active().versions().get("POL-REG-01"));
-        out.put("orderBy", "영향 등급 → 시나리오 위험도 → 미종료 결함 또는 최근 공식 결과 FAIL → 신뢰도 → TC 우선순위 → 최근 90일 실패 수 → TC ID");
+        out.put("orderBy", "영향 등급 → 최종 리스크 → 미종료 결함 또는 최근 공식 결과 FAIL → 신뢰도 → TC 우선순위 → 최근 90일 실패 수 → TC ID");
         out.put("testCases", tcs);
         return out;
     }

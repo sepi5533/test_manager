@@ -87,6 +87,9 @@ analyzer:
   # 온톨로지 관계의 확정·기각과 규칙 승인. 로그인이 없어 X-User를 확인할 수 없으므로 기본은 꺼짐 (조회, 후보 등록, 규칙 제안은 항상 가능)
   ontology:
     decisions-enabled: ${ONTOLOGY_DECISIONS_ENABLED:false}
+    # 리스크 기준표 문서. 저장하면 30초 안에 가중치, 등급 기준, 등급표, 거래별 영향도를 다시 읽어 적용한다. 실행 폴더 또는 그 위 폴더 기준 경로 (비우면 읽지 않음)
+    risk-sheet: ${ONTOLOGY_RISK_SHEET:docs/ontology/리스크기준표_검증거래목록.xlsx}
+    risk-sheet-system: ${ONTOLOGY_RISK_SHEET_SYSTEM:newcpms}
   # 화면 구분 (시스템별 분석 규칙 screen-group.* 가 우선)
   screen-group:
     prefixes: {MENU: SCR, COMMON: COM}

@@ -75,7 +75,7 @@ public class OntologyRetestService {
         Map<String, Object> out = queries.retest(system, snapshotId);
         long snapshot = ((Number) out.get("snapshotId")).longValue();
         List<Map<String, Object>> tcs = testCases(out);
-        Map<String, Map<String, Object>> now = present(system);
+        Map<String, Map<String, Object>> now = present(system, snapshot);
         tcs.forEach(t -> {
             Map<String, Object> c = now.get((String) t.get("key"));
             t.put("status", c == null ? null : c.get("status")); // that of today, not of the snapshot
@@ -115,11 +115,13 @@ public class OntologyRetestService {
         return (List<Map<String, Object>>) retest.get("testCases");
     }
 
-    /** Test cases of the system as they are today, in the order of their scenarios. */
-    private Map<String, Map<String, Object>> present(String system) {
+    /** Test cases of the system as they are today, those with the highest risk first: the one of the flow in the snapshot, else of the scenario. */
+    private Map<String, Map<String, Object>> present(String system, long snapshot) {
         Map<String, Map<String, Object>> m = new LinkedHashMap<>();
-        jdbc.query("SELECT c.TC_ID, c.TC_NAME, c.STATUS, JSON_VALUE(s.HEADER_JSON, '$.riskLevel') FROM TEST_CASE_SPEC c JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = c.SCENARIO_ID WHERE s.PROJECT_CODE = :s"
-                + " ORDER BY DECODE(JSON_VALUE(s.HEADER_JSON, '$.riskLevel'), 'H', 0, 'M', 1, 2), c.SCENARIO_ID, c.TC_NO, c.TC_ID", Map.of("s", system), rs -> {
+        jdbc.query("SELECT TC_ID, TC_NAME, STATUS, RISK FROM (SELECT c.TC_ID, c.TC_NAME, c.STATUS, c.SCENARIO_ID, c.TC_NO, NVL(r.FINAL_RISK, JSON_VALUE(s.HEADER_JSON, '$.riskLevel')) AS RISK"
+                + " FROM TEST_CASE_SPEC c JOIN TEST_SCENARIO_MASTER s ON s.SCENARIO_ID = c.SCENARIO_ID LEFT JOIN ONT_SNAPSHOT n ON n.SNAPSHOT_ID = :snap"
+                + " LEFT JOIN TB_ANALYSIS_FLOW f ON f.RUN_ID = n.BE_RUN_ID AND f.FLOW_KEY_HASH = s.FLOW_KEY_HASH LEFT JOIN TB_FLOW_RISK r ON r.FLOW_ID = f.FLOW_ID WHERE s.PROJECT_CODE = :s)"
+                + " ORDER BY DECODE(RISK, 'H', 0, 'M', 1, 2), SCENARIO_ID, TC_NO, TC_ID", Map.of("s", system, "snap", snapshot), rs -> {
             m.put(rs.getString(1), row("name", rs.getString(2), "status", rs.getString(3), "risk", rs.getString(4)));
         });
         return m;
@@ -150,7 +152,7 @@ public class OntologyRetestService {
             Map<String, Object> retest = queries.retest(system, snapshot);
             Map<String, Object> regression = queries.regression(system, snapshot);
             List<Map<String, Object>> tcs = testCases(retest);
-            Map<String, Map<String, Object>> now = present(system);
+            Map<String, Map<String, Object>> now = present(system, snapshot);
             tcs.forEach(t -> t.put("status", now.containsKey(t.get("key")) ? now.get(t.get("key")).get("status") : null));
             String version = version(tcs, String.valueOf(retest.get("ruleVersion")));
             requireCurrent(system, snapshot);
@@ -220,7 +222,7 @@ public class OntologyRetestService {
             boolean gone = !available(t.get("status"));
             boolean left = out.containsKey(id);
             if (left && out.get(id) == null && mustExplain(t.get("level"), t.get("risk"))) {
-                throw new AnalyzerException(ErrorCode.ONT_002, "위험도 H이고 영향 등급이 " + t.get("level") + "인 TC를 빼려면 사유가 필요합니다: " + id);
+                throw new AnalyzerException(ErrorCode.ONT_002, "리스크 H이고 영향 등급이 " + t.get("level") + "인 TC를 빼려면 사유가 필요합니다: " + id);
             }
             items.add(new Item(id, (String) t.get("name"), "IMPACT", !gone && !left, (String) t.get("level"), (String) t.get("risk"), (String) t.get("confidence"),
                     left ? out.get(id) : gone ? "폐기되었거나 없는 TC" : null));
@@ -283,7 +285,7 @@ public class OntologyRetestService {
             return true;
         }
         Map<String, Object> retest = queries.retest(system, p.snapshotId());
-        Map<String, Map<String, Object>> now = present(system);
+        Map<String, Map<String, Object>> now = present(system, p.snapshotId());
         List<Map<String, Object>> tcs = testCases(retest);
         tcs.forEach(t -> t.put("status", now.containsKey(t.get("key")) ? now.get(t.get("key")).get("status") : null));
         return !version(tcs, String.valueOf(retest.get("ruleVersion"))).equals(p.version());

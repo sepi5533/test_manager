@@ -162,6 +162,9 @@ public class OntologyRuleService {
             actions.requireDecisions();
             Map<String, Object> cur = one(rules(ruleId), "ACTIVE");
             String to = (String) cur.get("baseVersion");
+            if (definition(cur).get("document") != null) {
+                throw new AnalyzerException(ErrorCode.ONT_002, "리스크 기준표 문서에서 온 값입니다. 문서를 고쳐 저장하면 자동으로 반영됩니다: " + definition(cur).get("document"));
+            }
             if (to == null) {
                 throw new AnalyzerException(ErrorCode.ONT_002, "처음 버전이라 되돌릴 버전이 없습니다: " + ruleId);
             }

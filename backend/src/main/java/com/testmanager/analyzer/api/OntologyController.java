@@ -19,6 +19,7 @@ import com.testmanager.analyzer.ontology.OntologyLoadService;
 import com.testmanager.analyzer.ontology.OntologyQueryService;
 import com.testmanager.analyzer.ontology.OntologyRetestService;
 import com.testmanager.analyzer.ontology.OntologyRiskService;
+import com.testmanager.analyzer.ontology.RiskSheetService;
 import com.testmanager.analyzer.ontology.OntologyTraceService;
 import com.testmanager.analyzer.ontology.ScenarioReviewService;
 
@@ -51,9 +52,11 @@ public class OntologyController {
     private final OntologyTraceService traces;
     private final OntologyRiskService risks;
     private final OntologyAskService asks;
+    private final RiskSheetService sheet;
 
     public OntologyController(OntologyLoadService loader, OntologyQueryService queries, OntologyDecisionService decisions, OntologyRetestService retests, ImpactReviewService reviews,
-                              ScenarioReviewService scenarios, OntologyTraceService traces, OntologyRiskService risks, OntologyAskService asks) {
+                              ScenarioReviewService scenarios, OntologyTraceService traces, OntologyRiskService risks, OntologyAskService asks, RiskSheetService sheet) {
+        this.sheet = sheet;
         this.asks = asks;
         this.traces = traces;
         this.risks = risks;
@@ -289,6 +292,12 @@ public class OntologyController {
     }
 
     // ------------------------------------------------------------------ ACT-12, ACT-13: values only a person can settle
+
+    /** What the risks follow: the workbook, when it was read and what is wrong with it. */
+    @GetMapping("/risk-sheet")
+    public Map<String, Object> riskSheet(@PathVariable String systemCode) {
+        return sheet.status();
+    }
 
     @PostMapping("/risk-assessment")
     public Map<String, Object> assess(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId, @RequestBody Reason b, @RequestHeader(value = "X-User", required = false) String user) {

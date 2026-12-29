@@ -47,6 +47,10 @@ public class AnalyzerProperties {
     public static class Ontology {
         /** Confirming, rejecting and approving. Off until there is a login: X-User is whatever the caller sends (09, 8.1). */
         private boolean decisionsEnabled = false;
+        /** The risk table workbook the risks follow; from the folder the server runs in or the one above. Blank: not followed. */
+        private String riskSheet = "";
+        /** The system whose transactions the workbook rates. */
+        private String riskSheetSystem = "newcpms";
     }
 
     /** Business screen grouping of a frontend RUN (system_info_manager 부록 A, SCREEN_GROUP). */
