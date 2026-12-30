@@ -25,7 +25,7 @@ final class MenuColumns {
         alias("MID_MENU_NAME", "mid_menu_name", "midmenuname", "중메뉴");
         alias("MENU_NAME", "menu_name", "menuname", "menu_nm", "menunm", "메뉴명", "화면메뉴", "메뉴");
         alias("MID_AND_MENU", "중메뉴>화면메뉴");
-        alias("ENTRY_URL", "entry_url", "entryurl", "menu_url", "menuurl", "url", "진입url", "메뉴url");
+        alias("ENTRY_URL", "entry_url", "entryurl", "menu_url", "menuurl", "url", "rsc_pttrn", "url_pttrn", "url_pattern", "진입url", "메뉴url");
         alias("SORT_ORDER", "sort_order", "sortorder", "sort_ordr", "sortordr", "sort_sn", "sortsn", "ordr", "no", "순서", "정렬순서");
         alias("USE_YN", "use_yn", "useyn", "use_at", "useat", "사용여부");
         alias("COMMON_FEATURES", "common_features", "commonfeatures", "공통", "공통기능");

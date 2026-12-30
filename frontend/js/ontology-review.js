@@ -3,11 +3,14 @@
  * a second person, relations the analyzer missed, and the records of decisions and actions.
  */
 (() => {
-  const { $, el, button, field, select, badge } = Tg;
+  const { $, el, button, field, input, select, badge } = Tg;
   const { base, enc, table, named, box, loading, failed } = Ont;
   const TABS = [['review', '검토 대상'], ['waiting', '승인 대기'], ['propose', '후보 등록'], ['scenarios', '시나리오 재검토'], ['decisions', '결정 이력'], ['actions', '작업 이력']];
   let tab = 'review';
   let relation = '';
+  let word = '';
+  let busy = false; // relations are being decided one after another
+  let last = null; // what the last decision on several relations did: { system, action, ids, failed }
   let sel = null;
   let turn = 0;
 
@@ -65,7 +68,7 @@
         show(id);
       } });
     };
-    const draw = () => load(list, '/relations/review?limit=200' + (relation ? '&relation=' + enc(relation) : ''), (r) => {
+    const draw = () => load(list, '/relations/review?limit=500' + (relation ? '&relation=' + enc(relation) : ''), (r) => {
       if (!r.decisionsEnabled) list.appendChild(el('p', 'on-note', '확정·기각 기능이 꺼져 있어 보기만 할 수 있습니다. 서버 설정 ONTOLOGY_DECISIONS_ENABLED=true로 켠 뒤 다시 시작해야 합니다.'));
       const total = new Map();
       r.counts.forEach((c) => total.set(c.relation, (total.get(c.relation) || 0) + c.count));
@@ -76,9 +79,17 @@
         relation = f.value;
         draw();
       });
+      const q = input('search', word, { placeholder: '시작, 끝, 파일로 찾기' });
+      q.dataset.testid = 'on-review-q';
       const bar = el('div', 'ex-filters');
-      bar.appendChild(field('관계', f));
+      bar.append(field('관계', f), field('찾기', q));
       list.appendChild(bar);
+      const refresh = () => { // unless another tab was opened meanwhile
+        if (!list.isConnected) return;
+        draw();
+        if (sel) show(sel);
+      };
+      if (last && last.system === system()) list.appendChild(outcome(refresh));
       const rows = r.relations;
       if (!rows.length) {
         list.appendChild(el('p', 'ex-empty', '확인할 관계가 없습니다.'));
@@ -86,18 +97,167 @@
       }
       const n = relation ? total.get(relation) || 0 : all;
       list.appendChild(el('p', 'ex-hint', '먼저 볼 순서: 변경이 닿는 관계 → 위험도 H 시나리오가 있는 흐름 → 지나는 흐름이 많은 관계' + (n > rows.length ? ' · 앞의 ' + rows.length + '건만 표시' : '')));
-      list.appendChild(table(['관계', '시작', '끝', '상태', '흐름'], rows.map((x) => {
-        const st = el('span');
-        st.append(badge(Ont.STATUS, x.status));
-        if (x.waiting) st.append(' ', badge(Ont.DECISION, 'REQUESTED'));
-        if (x.conflict) st.append(' ', el('span', 'badge b-block', '분석과 다름'));
-        if (x.onChangePath) st.append(' ', el('span', 'badge b-new', '변경 경로'));
-        return [Ont.rel(x.relation), named(x.sourceName, Ont.natural(x.source)), named(x.targetName, Ont.natural(x.target)), st, x.flows + (x.highRiskFlows ? ' (위험 H ' + x.highRiskFlows + ')' : '')];
-      }), { testid: 'on-review', onClick: (i) => show(rows[i].relationId), selected: (i) => rows[i].relationId === sel }));
+      const picked = new Set();
+      const tools = el('div', 'on-bulk');
+      const body = el('div');
+      list.append(tools, body);
+      const free = (x) => !x.waiting && (x.status === 'CANDIDATE' || x.status === 'REVIEW_REQUIRED');
+      let shown = [];
+      const all1 = input('checkbox');
+      all1.dataset.testid = 'on-pick-all';
+      const allLabel = el('label');
+      const count = el('span', 'muted');
+      count.setAttribute('aria-live', 'polite');
+      const act = (action, cl) => {
+        return button('일괄 ' + Ont.ACTION[action], cl, () => many(rows.filter((x) => picked.has(x.relationId)), action, count, tools, refresh), 'on-bulk-' + action.toLowerCase());
+      };
+      const acts = [act('CONFIRM', null), act('REJECT', 'btn-sec')];
+      const marks = () => {
+        const can = shown.filter(free);
+        const on = can.filter((x) => picked.has(x.relationId)).length;
+        all1.checked = !!on && on === can.length;
+        all1.indeterminate = on > 0 && on < can.length;
+        all1.disabled = !can.length || !r.decisionsEnabled;
+        count.textContent = picked.size + '건 선택';
+        acts.forEach((b) => { b.disabled = !picked.size || busy; });
+      };
+      all1.addEventListener('change', () => {
+        shown.filter(free).forEach((x) => (all1.checked ? picked.add(x.relationId) : picked.delete(x.relationId)));
+        body.querySelectorAll('input[data-id]').forEach((c) => { c.checked = picked.has(Number(c.dataset.id)); });
+        marks();
+      });
+      allLabel.append(all1, ' 보이는 관계 모두 선택');
+      tools.append(allLabel, count, ...acts);
+      const pick = (x) => {
+        const c = input('checkbox', null, { checked: picked.has(x.relationId), disabled: !free(x) || !r.decisionsEnabled });
+        c.dataset.id = x.relationId;
+        c.setAttribute('aria-label', x.sourceName + ' → ' + x.targetName + ' 선택');
+        c.addEventListener('click', (e) => e.stopPropagation()); // the row opens the relation
+        c.addEventListener('change', () => {
+          if (c.checked) picked.add(x.relationId);
+          else picked.delete(x.relationId);
+          marks();
+        });
+        return c;
+      };
+      const fill = () => {
+        const w = word.trim().toLowerCase();
+        shown = rows.filter((x) => !w || [x.sourceName, x.source, x.targetName, x.target, x.file].some((v) => String(v || '').toLowerCase().includes(w)));
+        picked.clear(); // only what is in view is decided
+        body.textContent = '';
+        marks();
+        if (!shown.length) {
+          body.appendChild(el('p', 'ex-empty', '찾는 관계가 없습니다.'));
+          return;
+        }
+        body.appendChild(table(['선택', '관계', '시작', '끝', '상태', '흐름'], shown.map((x) => {
+          const st = el('span');
+          st.append(badge(Ont.STATUS, x.status));
+          if (x.waiting) st.append(' ', badge(Ont.DECISION, 'REQUESTED'));
+          if (x.conflict) st.append(' ', el('span', 'badge b-block', '분석과 다름'));
+          if (x.onChangePath) st.append(' ', el('span', 'badge b-new', '변경 경로'));
+          return [pick(x), Ont.rel(x.relation), named(x.sourceName, Ont.natural(x.source)), named(x.targetName, Ont.natural(x.target)), st, x.flows + (x.highRiskFlows ? ' (위험 H ' + x.highRiskFlows + ')' : '')];
+        }), { testid: 'on-review', onClick: (i) => show(shown[i].relationId), selected: (i) => shown[i].relationId === sel }));
+      };
+      q.addEventListener('input', () => {
+        word = q.value;
+        fill();
+      });
+      fill();
     });
     if (sel) show(sel);
     else right.appendChild(el('p', 'ex-empty', '왼쪽에서 관계를 고르면 근거를 보고 확정하거나 기각할 수 있습니다.'));
     draw();
+  }
+
+  /** One decision with the same reason on each relation, as if each were decided by itself: its checks, approval and records stay. */
+  async function many(rows, action, count, tools, draw) {
+    if (busy || !rows.length || !Tg.needUser()) return;
+    const sys = system();
+    const name = Ont.ACTION[action];
+    const body = el('div', 'on-panel');
+    const kinds = new Map();
+    rows.forEach((x) => kinds.set(x.relation, (kinds.get(x.relation) || 0) + 1));
+    body.appendChild(el('p', null, '고른 관계 ' + rows.length + '건을 모두 ' + name + '합니다. (' + [...kinds].map(([k, n]) => Ont.rel(k) + ' ' + n).join(', ') + ')'));
+    // the candidates of one call: as a rule one of them is right
+    const calls = new Map();
+    rows.filter((x) => x.relation === 'callsMethod').forEach((x) => {
+      const k = [x.source, x.line, x.target.split('(')[0]].join('|');
+      calls.set(k, (calls.get(k) || 0) + 1);
+    });
+    const doubled = [...calls.values()].filter((n) => n > 1).length;
+    if (action === 'CONFIRM' && doubled) {
+      body.appendChild(el('p', 'on-note', '같은 줄에서 이름이 같은 메서드를 부르는 후보를 둘 이상 함께 고른 곳이 ' + doubled + '곳 있습니다. 보통 하나만 맞으니 근거를 확인하세요.'));
+    }
+    const reached = rows.filter((x) => x.onChangePath).length;
+    if (action === 'REJECT' && reached) body.appendChild(el('p', 'on-note', '변경이 닿는 관계 ' + reached + '건은 다른 사람이 승인해야 기각됩니다.'));
+    const why = input('textarea', '', { placeholder: '판단한 이유 (필수). 고른 관계 모두에 같은 이유로 남습니다', maxLength: 1000, rows: 3 });
+    why.dataset.testid = 'on-bulk-reason';
+    body.appendChild(field('사유', why));
+    const ok = await Tg.dialog('일괄 ' + name, body, [['취소', false], [rows.length + '건 ' + name, true, 'on-bulk-ok']], () => {
+      if (why.value.trim()) return true;
+      why.focus();
+      why.placeholder = '사유를 입력하세요';
+      return false;
+    }, true);
+    if (!ok) return;
+    const reason = why.value.trim();
+    await each(sys, rows.map((x) => ({ id: x.relationId, name: x.sourceName + ' → ' + x.targetName, version: x.version })), action, reason, count, tools);
+    draw();
+  }
+
+  async function each(sys, items, action, reason, count, tools) {
+    busy = true;
+    tools.querySelectorAll('button, input').forEach((b) => { b.disabled = true; });
+    const done = { system: sys, action, ids: [], waiting: 0, failed: [], left: 0 };
+    try {
+      for (let i = 0; i < items.length; i++) {
+        const x = items[i];
+        count.textContent = '처리하는 중… ' + (i + 1) + ' / ' + items.length;
+        try {
+          const version = x.version || (await Api.get(base(sys) + '/relations/' + x.id + '/evidence')).options.version;
+          const r = await Api.post(base(sys) + '/relations/' + x.id + '/decision', { action, reason, version, requestId: Ont.requestId() });
+          if (r.decisionStatus === 'REQUESTED') done.waiting++;
+          else done.ids.push(x.id);
+        } catch (e) {
+          done.failed.push(x.name + ': ' + e.message);
+          if (!(e.status >= 400 && e.status < 500)) { // the server is gone or broken: the others would fail too
+            done.left = items.length - i - 1;
+            break;
+          }
+        }
+      }
+    } finally {
+      busy = false;
+      last = done;
+    }
+  }
+
+  /** What the last decision on several relations did, and undoing it. */
+  function outcome(draw) {
+    const done = last;
+    const b = el('div', done.failed.length ? 'on-note' : 'on-done');
+    b.dataset.testid = 'on-bulk-result';
+    b.setAttribute('role', 'status');
+    const p = el('p', null, '일괄 ' + Ont.ACTION[done.action] + ': ' + done.ids.length + '건 처리' + (done.waiting ? ', ' + done.waiting + '건은 승인 대기' : '')
+      + (done.failed.length ? ', ' + done.failed.length + '건 실패' : '') + (done.left ? ', ' + done.left + '건은 처리하지 않음' : ''));
+    b.appendChild(p);
+    if (done.failed.length) {
+      const d = el('details');
+      const ul = el('ul');
+      done.failed.forEach((t) => ul.appendChild(el('li', null, t)));
+      d.append(el('summary', null, '실패한 관계 보기'), ul);
+      b.appendChild(d);
+    }
+    if (done.ids.length && done.action !== 'CANCEL') {
+      b.appendChild(button('방금 처리한 ' + done.ids.length + '건 되돌리기', 'btn-sec', async () => {
+        if (busy || !Tg.needUser()) return;
+        if (!await Tg.dialog('되돌리기', el('p', null, '방금 ' + Ont.ACTION[done.action] + '한 ' + done.ids.length + '건의 결정을 취소하고 분석기가 준 상태로 되돌립니다. 결정 이력은 남습니다.'), [['닫기', false], ['되돌리기', true, 'on-bulk-undo-ok']])) return;
+        await each(done.system, done.ids.map((id) => ({ id, name: '관계 ' + id })), 'CANCEL', '일괄 ' + Ont.ACTION[done.action] + ' 되돌리기', p, b);
+        draw();
+      }, 'on-bulk-undo'));
+    }
+    return b;
   }
 
   // ================================================================== waiting for approval

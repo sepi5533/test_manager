@@ -21,7 +21,7 @@ button.on-link:hover { background: none; color: var(--primary); }
 #on-main td, .on-panel td, #on-main p { overflow-wrap: anywhere; }
 #on-main .badge, .on-panel .badge { white-space: nowrap; }
 #on-main table.ex-table th, .on-panel table.ex-table th { white-space: nowrap; }
-table[data-testid="on-review"] td:first-child, table[data-testid="on-review"] td:last-child, .on-picker td:last-child { white-space: nowrap; overflow-wrap: normal; }
+table[data-testid="on-review"] td:nth-child(2), table[data-testid="on-review"] td:last-child, .on-picker td:last-child { white-space: nowrap; overflow-wrap: normal; }
 .on-panel .tg-dl { grid-template-columns: 56px 1fr; }
 #on-main > div > .ex-box + div > .ex-box { margin-top: 0.8rem; }
 .on-row-acts { display: flex; gap: 0.3rem; flex-wrap: wrap; }
@@ -49,3 +49,8 @@ table[data-testid="on-risk"] td:nth-child(6) { white-space: nowrap; }
 .on-rate input { flex: 1; min-width: 160px; max-width: 360px; }
 table[data-testid="on-ask-facts"] tr.sel td { background: #fef9c3; }
 table[data-testid="on-ask-choices"] td:first-child, table[data-testid="on-ask-choices"] td:last-child, table[data-testid="on-ask-unknowns"] td:first-child { white-space: nowrap; overflow-wrap: normal; }
+.on-bulk { display: flex; gap: 0.4rem 0.9rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
+.on-bulk label { display: inline-flex; align-items: center; gap: 0.35rem; }
+.on-bulk input[type="checkbox"], table[data-testid="on-review"] input[type="checkbox"] { width: auto; height: auto; min-width: 0; margin: 0; }
+table[data-testid="on-review"] td:first-child { text-align: center; width: 44px; }
+.on-done { background: #dcfce7; border: 1px solid #86efac; border-radius: 6px; padding: 0.5rem 0.8rem; margin: 0.5rem 0; font-size: 0.86rem; }

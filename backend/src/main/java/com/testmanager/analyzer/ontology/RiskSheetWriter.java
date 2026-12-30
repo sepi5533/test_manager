@@ -76,8 +76,9 @@ final class RiskSheetWriter {
         }
     }
 
-    static byte[] write(String system, long run, List<Row> rows, FlowRisk.Policy p, RiskSheet.Notes notes) {
-        List<Sheet> sheets = List.of(guide(system, rows.size()), ratings(rows, p, notes), weights(run, rows, p, notes), compared(rows, p), method(system, run, p));
+    /** leftOut: how many flows cannot be rated here when rows are all the others; null when rows are a choice. */
+    static byte[] write(String system, long run, List<Row> rows, FlowRisk.Policy p, RiskSheet.Notes notes, Integer leftOut) {
+        List<Sheet> sheets = List.of(guide(system, rows.size(), leftOut != null), ratings(rows, p, notes), weights(run, rows, p, notes), compared(rows, p), method(system, run, p, rows.size(), leftOut));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipOutputStream z = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
             StringBuilder types = new StringBuilder();
@@ -107,11 +108,11 @@ final class RiskSheetWriter {
 
     // ------------------------------------------------------------------ the sheets
 
-    private static Sheet guide(String system, int n) {
+    private static Sheet guide(String system, int n, boolean all) {
         Sheet s = new Sheet("안내", 20, 110);
         s.row(1, 1, TITLE, "리스크 기준표 (" + system + ")");
         String[][] l = {{"목적", "거래마다 문제가 났을 때 업무 피해가 얼마나 큰지 업무 담당이 평가합니다. 이 문서의 내용이 테스트 매니저의 리스크 계산에 그대로 쓰입니다."},
-                {"하실 일", "\"평가표\" 시트에서 노란 칸을 채워 주세요. " + n + "건이며, 필수는 영향도와 판단 이유 두 칸입니다."},
+                {"하실 일", "\"평가표\" 시트에서 노란 칸을 채워 주세요. " + (all ? "분석한 거래 " + n + "건이 모두 있습니다. 전부 채우지 않아도 되니 중요한 거래부터 평가해 주세요. 필수는" : n + "건이며, 필수는") + " 영향도와 판단 이유 두 칸입니다."},
                 {"적용 방법", "저장한 뒤 테스트 매니저의 시스템 관리 > 리스크 기준표 탭에서 [엑셀 적용]으로 올립니다. 바뀔 내용을 먼저 확인한 뒤 적용합니다."},
                 {"순서", "\"비교\" 시트에는 시스템이 매긴 등급이 있습니다. 먼저 보면 평가가 끌려갈 수 있으니 평가를 마친 뒤에 여세요."},
                 {"모르는 거래", "영향도를 비워 두세요. 비워 둔 거래에는 시스템이 제안한 영향도를 씁니다."},
@@ -232,13 +233,14 @@ final class RiskSheetWriter {
         return s;
     }
 
-    private static Sheet method(String system, long run, FlowRisk.Policy p) {
+    private static Sheet method(String system, long run, FlowRisk.Policy p, int n, Integer leftOut) {
         Sheet s = new Sheet("산정 방법", 22, 110);
         s.set(1, 1, TITLE, "산정 방법과 한계", null);
         String[][] l = {{"대상", system + " 백엔드 분석 RUN " + run + "의 거래 흐름. 테스트 매니저가 " + java.time.LocalDate.now() + "에 만들었습니다."},
                 {"최종 리스크", "영향도와 발생 가능성을 \"비교\" 시트의 리스크 매트릭스로 합칩니다. 종료되지 않은 결함이나 최근 공식 결과 FAIL이 있는 거래는 복잡도와 관계없이 발생 가능성을 높음으로 봅니다. 그런 거래는 이 문서의 값보다 높게 나올 수 있습니다."},
                 {"시스템 등급", "높음: 핵심 테이블 삭제, 금액 컬럼 변경, 대외 연계 중 하나. 보통: 핵심 테이블 등록·수정. 낮음: 나머지."},
-                {"표본 선정", "시스템 등급별로 고르게, 화면에서 부르는 거래를 먼저, 메뉴가 섞이도록 뽑습니다. 무작위 표본이 아니므로 일치율을 전체 정확도로 해석하면 안 됩니다."},
+                leftOut != null ? new String[] {"담은 거래", "분석한 거래 " + (n + leftOut) + "건 중 " + n + "건을 메뉴 순서로 담았습니다." + (leftOut == 0 ? "" : " 나머지 " + leftOut + "건은 호출 주소로 구분할 수 없어 뺐습니다(화면이 부르지 않는 배치 등이거나, 여러 거래의 주소가 같음).")}
+                        : new String[] {"표본 선정", "시스템 등급별로 고르게, 화면에서 부르는 거래를 먼저, 메뉴가 섞이도록 뽑습니다. 무작위 표본이 아니므로 일치율을 전체 정확도로 해석하면 안 됩니다."},
                 {"기능 복잡도 점수", "항목마다 0~3점을 주고 가중치를 곱해 100점으로 환산합니다. " + p.sharedFlows() + "개가 넘는 거래가 함께 쓰는 공통 메서드와 공통 SQL은 세지 않습니다."},
                 {"한계", "소스의 양과 구조만 봅니다. 거래 이름과 하는 일은 메뉴, 화면, SQL로 만든 초안이며 화면을 실행해 확인한 것이 아닙니다."}};
         for (int i = 0; i < l.length; i++) {

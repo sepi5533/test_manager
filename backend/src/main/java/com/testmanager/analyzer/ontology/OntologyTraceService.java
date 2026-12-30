@@ -199,12 +199,12 @@ public class OntologyTraceService {
             throw new AnalyzerException(ErrorCode.API_004, "스냅샷 " + s.id() + "에 없는 API: " + entry);
         }
         Map<Long, List<Map<String, Object>>> buttons = new HashMap<>(); // screen → its elements
-        jdbc.query("SELECT h.SOURCE_ID, u.NAME, u.ENTITY_KEY, JSON_VALUE(u.PROPS_JSON, '$.type'), r.CONFIDENCE, r.ASSERTION_STATUS, JSON_VALUE(r.PROPS_JSON, '$.line') FROM ONT_RELATION r JOIN ONT_ENTITY u ON u.ENTITY_ID = r.SOURCE_ID"
+        jdbc.query("SELECT h.SOURCE_ID, u.NAME, u.ENTITY_KEY, JSON_VALUE(u.PROPS_JSON, '$.type'), r.CONFIDENCE, r.ASSERTION_STATUS, JSON_VALUE(r.PROPS_JSON, '$.line'), JSON_VALUE(r.PROPS_JSON, '$.filePath') FROM ONT_RELATION r JOIN ONT_ENTITY u ON u.ENTITY_ID = r.SOURCE_ID"
                 + " JOIN ONT_RELATION h ON h.TARGET_ID = u.ENTITY_ID AND h.REL_NAME = 'hasElement' WHERE r.TARGET_ID = :e AND r.REL_NAME = 'triggersApi' AND r.ASSERTION_STATUS <> 'REJECTED' AND "
                 + OntologyGraph.validAt("r", "RELATION", "RELATION_ID") + " ORDER BY u.ENTITY_KEY", new MapSqlParameterSource("e", e.id()).addValue("snap", s.id()), rs -> {
             String key = rs.getString(3);
             buttons.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(row("name", rs.getString(2) == null ? key.substring(key.indexOf('|') + 1) : rs.getString(2), "type", rs.getString(4),
-                    "confidence", OntologyGraph.strength(rs.getString(5), rs.getString(6)), "candidate", "CANDIDATE".equals(rs.getString(6)), "line", rs.getObject(7)));
+                    "confidence", OntologyGraph.strength(rs.getString(5), rs.getString(6)), "candidate", "CANDIDATE".equals(rs.getString(6)), "file", rs.getString(8), "line", rs.getObject(7)));
         });
         Map<String, Object> out = answer(s, "CQ-04");
         out.put("assumed", true);
@@ -229,7 +229,7 @@ public class OntologyTraceService {
         for (Entity gap : g.of("KnowledgeGap")) {
             if ("API_UNMATCHED".equals(gap.text("gapType")) && mayCall(gap.name(), entry)) {
                 g.out("limitsAnalysisOf", gap.id()).forEach(l -> gaps.add(row("type", "API_UNMATCHED", "on", g.entities.get(l.other()).name(), "reason", "이 API를 부를 수 있지만 확인하지 못한 화면 호출 " + gap.name(),
-                        "line", gap.number("line"))));
+                        "file", gap.text("filePath"), "line", OntologyQueryService.gapLine(gap))));
             }
         }
         Map<String, Object> out = new LinkedHashMap<>();

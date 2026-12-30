@@ -107,7 +107,7 @@ public class OntologyDecisionService {
             long request = rs.getLong(18);
             Map<String, Object> waiting = rs.wasNull() ? null : row("decisionId", request, "action", rs.getString(19), "requestedBy", rs.getString(20));
             rows.add(row("relationId", r.id(), "relation", r.name(), "qualifier", r.qualifier(), "status", r.status(), "analyzedStatus", r.analyzed(), "confidence", r.confidence(),
-                    "sourceType", r.sourceType(), "source", r.sourceKey(), "sourceName", from.name(), "target", r.targetKey(), "targetName", rs.getString(13), "file", from.text("filePath"),
+                    "sourceType", r.sourceType(), "source", r.sourceKey(), "sourceName", from.name(), "target", r.targetKey(), "targetName", rs.getString(13), "file", how.text("filePath") == null ? from.text("filePath") : how.text("filePath"),
                     "line", how.number("line"), "onChangePath", r.reached(), "flows", rs.getInt(14), "highRiskFlows", rs.getInt(15), "conflict", "REJECTED".equals(r.status()),
                     "waiting", waiting, "version", r.version()));
         });

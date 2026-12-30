@@ -179,6 +179,7 @@ class OntologyOracleTest {
     /** A new workbook, what putting it in would change, putting it in, and the export. */
     private void onTheScreen(String sys, long be, Path file, RiskSheetTest.Book book, List<String> risks) throws Exception {
         props.setWorkspaceDir(file.resolveSibling("workspace").toString());
+        assertThat(RiskSheet.notes(sheet.draft(sys, null)).transactions()).hasSizeGreaterThanOrEqualTo(RiskSheet.notes(sheet.draft(sys, 5)).transactions().size());
         byte[] draft = sheet.draft(sys, 10);
         RiskSheet.Notes notes = RiskSheet.notes(draft);
         assertThat(notes.transactions()).isNotEmpty().anySatisfy(t -> assertThat(t.get("호출 주소")).contains("/api/vacct/issue"));

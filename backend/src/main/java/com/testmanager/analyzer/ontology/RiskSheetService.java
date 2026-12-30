@@ -242,10 +242,10 @@ public class RiskSheetService {
         return file;
     }
 
-    /** A new workbook to fill in: values in force, the transactions rated so far and others up to the size. Changes nothing. */
-    public byte[] draft(String system, int size) {
+    /** A new workbook to fill in: values in force, the transactions rated so far and all others, or others up to the size. Changes nothing. */
+    public byte[] draft(String system, Integer size) {
         known(system);
-        if (size < 5 || size > MAX_ROWS) {
+        if (size != null && (size < 5 || size > MAX_ROWS)) {
             throw new AnalyzerException(ErrorCode.API_001, "평가할 거래 수는 5건부터 " + MAX_ROWS + "건까지입니다");
         }
         Long be = latest(system);
@@ -261,8 +261,9 @@ public class RiskSheetService {
                 throw new AnalyzerException(ErrorCode.API_001, "지금 기준표의 평가를 읽지 못해 새 문서를 만들지 않았습니다: " + e.getMessage());
             }
         }
-        List<RiskSheetWriter.Row> rows = RiskSheetDraft.rows(jdbc, system, be, risks.risks(be, system, null), notes, size);
-        return RiskSheetWriter.write(system, be, rows, FlowRisk.Policy.read(jdbc, system), notes);
+        Map<String, OntologyRiskService.Risk> all = risks.risks(be, system, null);
+        List<RiskSheetWriter.Row> rows = RiskSheetDraft.rows(jdbc, system, be, all, notes, size == null ? Integer.MAX_VALUE : size);
+        return RiskSheetWriter.write(system, be, rows, FlowRisk.Policy.read(jdbc, system), notes, size == null ? all.size() - rows.size() : null);
     }
 
     /** What putting the workbook in would change. Reads only. */

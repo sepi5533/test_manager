@@ -185,7 +185,32 @@ public final class MenuRows {
         return b.toString();
     }
 
-    /** Tree check of a menu list: counts, parents not found, menus in a cycle, menu types. */
+    /** Column of {@link #exportCsv} that marks the menus to fill in; no alias of a menu column, so reading back ignores it. */
+    static final String TODO_COLUMN = "URL_확인";
+
+    /** The canonical CSV for a person to fill in with Excel (BOM), leaf menus without an entry URL marked in a last column. */
+    public static String exportCsv(List<MenuFact> menus) {
+        Set<String> todo = new HashSet<>();
+        leaves(menus).stream().filter(m -> m.getEntryUrl() == null).forEach(m -> todo.add(m.getMenuId()));
+        String[] lines = csv(menus).split("\r\n");
+        StringBuilder b = new StringBuilder("\uFEFF").append(lines[0]).append(',').append(TODO_COLUMN).append("\r\n");
+        for (int i = 0; i < menus.size(); i++) {
+            b.append(lines[i + 1]).append(',').append(todo.contains(menus.get(i).getMenuId()) ? "ENTRY_URL 입력 필요" : "").append("\r\n");
+        }
+        return b.toString();
+    }
+
+    /** Used menus without sub menus: these open a screen. */
+    private static List<MenuFact> leaves(List<MenuFact> menus) {
+        Set<String> parents = new HashSet<>();
+        menus.stream().map(MenuFact::getParentMenuId).filter(java.util.Objects::nonNull).forEach(parents::add);
+        return menus.stream().filter(m -> m.isUse() && !parents.contains(m.getMenuId())).toList();
+    }
+
+    /**
+     * Tree check of a menu list: counts, parents not found, menus in a cycle, menu types, and the leaf menus without an
+     * entry URL. A menu with sub menus may have no screen of its own, so only the leaves count as missing one.
+     */
     public static Map<String, Object> check(List<MenuFact> menus) {
         Map<String, MenuFact> byId = new LinkedHashMap<>();
         menus.forEach(m -> byId.putIfAbsent(m.getMenuId(), m));
@@ -209,8 +234,13 @@ public final class MenuRows {
                 c[1]++;
             }
         }
+        List<MenuFact> leaves = leaves(menus);
+        List<MenuFact> noUrl = leaves.stream().filter(m -> m.getEntryUrl() == null).toList();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("total", menus.size());
+        out.put("leaves", leaves.size());
+        out.put("leavesWithoutUrl", noUrl.size());
+        out.put("leavesWithoutUrlExamples", noUrl.stream().limit(10).map(m -> m.getMenuName() + " (" + m.getMenuId() + ")").toList());
         out.put("withEntryUrl", menus.stream().filter(m -> m.getEntryUrl() != null).count());
         out.put("unused", menus.stream().filter(m -> !m.isUse()).count());
         out.put("roots", menus.stream().filter(m -> m.getParentMenuId() == null).count());

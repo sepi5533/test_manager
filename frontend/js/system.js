@@ -621,18 +621,28 @@
     if (!r.modules.length) return msg(out, 'warn', r.path + ' 아래에 하위 폴더가 없습니다.');
     const box = el('div');
     box.appendChild(el('p', 'muted', r.path + ' 아래 폴더 ' + r.modules.length + '개를 찾았습니다 (패키지 ' + (r.packageRoot || '(알 수 없음)') + '). '
-      + '추가할 모듈을 고르세요. URL 접두어는 각 폴더 Controller의 매핑에서, 화면 폴더는 FRONTEND 소스 단위에서 같은 이름의 폴더를 찾아 채웠습니다.'));
+      + '추가할 모듈을 고르세요. URL 접두어는 각 폴더 Controller의 매핑에서 다른 모듈과 구분될 때만 채우고(/api/처럼 공통이면 비움), 화면 폴더는 FRONTEND 소스 단위에서 같은 이름의 폴더를 찾아 채웠습니다.'));
     const t = el('table', 'sy-grid');
     const h = el('tr');
     const all = input('checkbox');
     const th = el('th');
     th.appendChild(all);
     h.appendChild(th);
-    ['코드', 'URL 접두어', '패키지', '화면 폴더', '업무코드', 'Java 파일', '매핑'].forEach((x) => h.appendChild(el('th', null, x)));
+    ['코드', 'URL 접두어', '패키지', '화면 폴더', '업무코드', 'Java 파일', '매핑', '시작점 파일'].forEach((x) => h.appendChild(el('th', null, x)));
     t.appendChild(h);
     const have = new Set(rows.map((m) => (m.moduleCode || '').toLowerCase()));
     const checks = [];
-    for (const m of r.modules) {
+    const outside = r.outside || [];
+    for (const m of r.modules.concat(outside)) {
+      if (m === outside[0]) {
+        const note = el('td', null, '추천 공통 모듈 ' + outside.length + '개 — 고른 폴더 밖에 있지만 Controller·배치·리스너가 있어 흐름이 시작되는 폴더입니다. '
+          + '등록하지 않으면 그 흐름은 "어느 모듈에도 속하지 않음"이 됩니다.');
+        note.colSpan = 9;
+        note.dataset.testid = 'sy-mod-scan-outside';
+        const nr = el('tr');
+        nr.appendChild(note);
+        t.appendChild(nr);
+      }
       const tr = el('tr');
       const c = input('checkbox');
       const exists = m.exists || have.has(m.moduleCode.toLowerCase());
@@ -643,7 +653,7 @@
       td.appendChild(c);
       tr.appendChild(td);
       [m.moduleCode + (exists ? ' (등록됨)' : !m.validCode ? ' (코드 불가)' : ''), m.urlPrefix || '', m.packagePrefix || '', m.viewFolder || '',
-        m.bizCode || '', String(m.javaFiles), String(m.mappings)].forEach((v) => tr.appendChild(el('td', null, v)));
+        m.bizCode || '', String(m.javaFiles), String(m.mappings), String(m.entryFiles)].forEach((v) => tr.appendChild(el('td', null, v)));
       t.appendChild(tr);
     }
     all.checked = checks.every(([c]) => c.disabled || c.checked);
@@ -1764,9 +1774,54 @@
           return Api.upload('/api/v1/systems/' + enc(code) + '/menu-source/load', fd);
         });
         if (r) drawMenuResult(result, r, false);
-      }, 'sy-menu-load'));
+      }, 'sy-menu-load'),
+      button('CSV 내보내기', 'btn-sec', async () => {
+        try {
+          const res = await fetch(Api.base + '/api/v1/systems/' + enc(code) + '/menu-source/csv');
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'HTTP ' + res.status);
+          const saved = await saveBlob(await res.blob(), 'menu_' + code + '.csv');
+          if (!saved) return msg(out, 'muted', 'CSV 내보내기를 취소했습니다.');
+          msg(out, 'ok', saved + ' "URL_확인" 열에 표시된 메뉴의 ENTRY_URL을 채워 CSV UTF-8로 저장한 뒤, 메뉴 출처를 CSV 파일로 바꿔 [저장]하고 [불러오기]하세요.');
+        } catch (e) {
+          msg(out, 'err', 'CSV 내보내기 실패: ' + e.message);
+        }
+      }, 'sy-menu-export'));
     body.append(acts, out, result);
-    body.appendChild(el('p', 'muted', '[불러오기]는 저장된 설정으로 읽습니다 (먼저 [저장]). CSV는 고른 파일, 없으면 저장된 메뉴 파일을 씁니다.'));
+    body.appendChild(el('p', 'muted', '[불러오기]는 저장된 설정으로 읽습니다 (먼저 [저장]). CSV는 고른 파일, 없으면 저장된 메뉴 파일을 씁니다. [CSV 내보내기]는 마지막으로 불러온 메뉴를 받습니다. DB 조회로 다시 불러오면 CSV로 채운 URL은 DB 값으로 바뀝니다.'));
+  }
+
+  /** Saves where the person chooses (Chrome, Edge), else into the browser's download folder. Returns what happened, null when cancelled. */
+  async function saveBlob(blob, name) {
+    const xlsx = name.endsWith('.xlsx');
+    if (window.showSaveFilePicker) {
+      let handle;
+      try {
+        handle = await window.showSaveFilePicker({ id: xlsx ? 'tm-xlsx' : 'tm-csv', startIn: 'downloads', suggestedName: name,
+          types: [xlsx ? { description: 'Excel 통합 문서', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }
+            : { description: 'CSV 파일', accept: { 'text/csv': ['.csv'] } }] });
+      } catch (e) {
+        if (e.name === 'AbortError') return null;
+        if (e.name !== 'SecurityError' && e.name !== 'NotAllowedError') throw e;
+      }
+      if (handle) {
+        try {
+          const w = await handle.createWritable();
+          await w.write(blob);
+          await w.close();
+        } catch (e) {
+          throw new Error('"' + handle.name + '" 파일에 쓰지 못했습니다. 엑셀에서 열려 있으면 닫고 다시 하세요. (' + e.message + ')');
+        }
+        return '선택한 폴더에 "' + handle.name + '" 파일로 저장했습니다.';
+      }
+    }
+    const a = el('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    return '브라우저의 다운로드 폴더에 "' + name + '" 파일로 내보냈습니다 (Ctrl+J로 확인).';
   }
 
   function drawMenuResult(box, r, preview) {
@@ -1774,6 +1829,14 @@
     const facts = [['원본 행', r.rawRows], ['메뉴', r.total], ['진입 URL 있음', r.withEntryUrl], ['사용 안 함', r.unused], ['최상위', r.roots],
       ['상위 없음', r.orphans], ['순환', r.cycles]].filter(([, v]) => v != null).map(([k, v]) => k + ' ' + v);
     box.appendChild(el('p', (r.orphans || r.cycles) ? 'sy-msg warn' : 'sy-msg ok', (preview ? '미리보기: ' : '불러오기: ') + facts.join(' · ')));
+    if (r.leavesWithoutUrl) {
+      const all = r.leavesWithoutUrl === r.leaves;
+      const w = el('p', 'sy-msg warn', '⚠ 말단 메뉴 ' + r.leaves + '개 중 ' + r.leavesWithoutUrl + '개에 진입 URL이 없습니다. 이 메뉴는 화면·업무 흐름과 연결되지 않습니다. '
+        + (all ? 'URL 열을 알아보지 못했을 수 있습니다. 열 매핑에 {"ENTRY_URL": "URL이 있는 열 이름"}을 넣고 다시 확인하세요.'
+          : '예: ' + (r.leavesWithoutUrlExamples || []).slice(0, 5).join(', ')));
+      w.dataset.testid = 'sy-menu-nourl';
+      box.appendChild(w);
+    }
     const extra = [];
     if (r.dbTarget) extra.push('DB ' + r.dbTarget);
     if (r.menuTable) extra.push('메뉴 테이블 ' + r.menuTable);
@@ -2309,20 +2372,14 @@
     return wrap;
   }
 
-  /** Saves what the address gives; an error is shown instead of being saved. */
+  /** Saves what the address gives (see saveBlob); an error is shown instead of being saved. */
   async function saveFile(path, name) {
     const res = await fetch(Api.base + path, { credentials: 'include' });
     if (!res.ok) {
       const p = await res.json().catch(() => null);
       throw new Error((p && (p.detail || p.title)) || 'HTTP ' + res.status);
     }
-    const a = el('a');
-    a.href = URL.createObjectURL(await res.blob());
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    return saveBlob(await res.blob(), name);
   }
 
   const countText = (c) => ['H', 'M', 'L'].map((l) => l + ' ' + (c && c[l] || 0)).join(' · ');
@@ -2366,17 +2423,23 @@
     };
 
     body.appendChild(el('h3', null, '기초 문서 생성'));
-    body.appendChild(el('p', 'muted', d.beRunId ? '최근 분석(RUN ' + d.beRunId + ')에서 평가할 거래를 골라 엑셀로 내려받습니다. 지금까지 적은 평가와 가중치는 그대로 담기고, 적용 중인 문서는 바뀌지 않습니다.'
+    body.appendChild(el('p', 'muted', d.beRunId ? '최근 분석(RUN ' + d.beRunId + ')의 거래를 평가할 수 있게 엑셀로 내려받습니다. 전부 채우지 않아도 되며, 비워 둔 거래에는 분석이 제안한 영향도를 씁니다. 지금까지 적은 평가와 가중치는 그대로 담기고, 적용 중인 문서는 바뀌지 않습니다.'
       : '리스크를 산정한 분석이 없습니다. 분석 결과를 온톨로지에 적재하면 만들 수 있습니다 (온톨로지 조회 › 적재 이력).'));
+    const scope = select([['ALL', '전체 거래'], ['SOME', '일부만 고르기']], 'ALL');
+    scope.dataset.testid = 'sy-risk-scope';
     const size = input('number', 30, { min: 5, max: 200 });
     size.dataset.testid = 'sy-risk-size';
+    const sizeField = field('거래 수 (이미 평가한 거래 포함)', size);
+    const sized = () => { sizeField.style.display = scope.value === 'ALL' ? 'none' : ''; };
+    scope.addEventListener('change', sized);
+    sized();
     const make = button('기초 문서 생성', null, () => attempt('만드는 중…', async () => {
-      await saveFile(url + '/draft.xlsx?size=' + enc(size.value), '리스크기준표_' + code + '_기초문서.xlsx');
-      return '내려받았습니다. 노란 칸을 채운 뒤 [엑셀 적용]으로 올리세요.';
+      const saved = await saveFile(url + '/draft.xlsx' + (scope.value === 'ALL' ? '' : '?size=' + enc(size.value)), '리스크기준표_' + code + '_기초문서.xlsx');
+      return saved ? saved + ' 노란 칸을 채운 뒤 [엑셀 적용]으로 올리세요.' : '저장을 취소했습니다.';
     }), 'sy-risk-draft');
     make.disabled = !d.beRunId;
     const bar = el('div', 'wb-actions');
-    bar.append(field('거래 수 (이미 평가한 거래 포함)', size), make);
+    bar.append(field('담을 거래', scope), sizeField, make);
     body.appendChild(bar);
 
     body.appendChild(el('h3', null, '엑셀 적용 · 내보내기'));
@@ -2405,8 +2468,7 @@
     }), 'sy-risk-put');
     put.disabled = !d.decisionsEnabled;
     const get = button('엑셀 내보내기', 'btn-sec', () => attempt('내려받는 중…', async () => {
-      await saveFile(url + '/document.xlsx', d.path.split(/[\\/]/).pop());
-      return '적용 중인 문서를 내려받았습니다.';
+      return await saveFile(url + '/document.xlsx', d.path.split(/[\\/]/).pop()) || '저장을 취소했습니다.';
     }), 'sy-risk-export');
     get.disabled = !d.exists;
     const bar2 = el('div', 'wb-actions');

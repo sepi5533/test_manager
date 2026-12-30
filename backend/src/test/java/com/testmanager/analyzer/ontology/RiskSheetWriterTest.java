@@ -29,7 +29,7 @@ class RiskSheetWriterTest {
         items.set(5, new FlowRisk.Item("gaps", "판단 불가 호출", List.of(1, 2, 3), 5));
         FlowRisk.Policy p = new FlowRisk.Policy(items, 20, 55, 25, Map.of("H", "HHH", "M", "HML", "L", "MLL"), Map.of());
         RiskSheet.Notes notes = new RiskSheet.Notes(List.of(), Map.of("분기 수", Map.of("결정 근거", "근거", "제안 이유", "이유")), List.of(List.of("2026-12-29", "분기 가중치", "25", "30", "담당", "사유")), "평가한 사람", "2026-12-29");
-        byte[] x = RiskSheetWriter.write("sys", 7, List.of(row("H", "금액이 틀림", "POST /a/save,/a/{id}/save"), row("", "", "GET /b")), p, notes);
+        byte[] x = RiskSheetWriter.write("sys", 7, List.of(row("H", "금액이 틀림", "POST /a/save,/a/{id}/save"), row("", "", "GET /b")), p, notes, null);
         String out = System.getProperty("risk.sheet.out");
         if (out != null) {
             Files.write(Path.of(out), x);
@@ -73,6 +73,7 @@ class RiskSheetWriterTest {
         assertThat(c.stream().filter(x -> "L".equals(x.proposed())).map(Candidate::menu).distinct()).hasSize(7).doesNotContain("");
         assertThat(RiskSheetDraft.choose(l.subList(0, 3), 30)).hasSize(3);
         assertThat(RiskSheetDraft.choose(l, 0)).isEmpty();
+        assertThat(RiskSheetDraft.choose(l, Integer.MAX_VALUE)).containsExactlyInAnyOrderElementsOf(l);
     }
 
     @Test

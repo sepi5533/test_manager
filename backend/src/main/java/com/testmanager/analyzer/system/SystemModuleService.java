@@ -46,8 +46,10 @@ public class SystemModuleService {
     /**
      * Module candidates from the sub folders of one source folder (module tab "폴더에서 가져오기"): each sub folder is a
      * module, its package is the folder's path under src/main/java (or the nearest java / src folder), its URL prefix
-     * the most used first segment of the @XxxMapping values in its .java files, and its view folder a folder of the same
-     * name in the system's FRONTEND / FULL source units.
+     * the most used first URL segment of its controllers when that tells it from the other modules
+     * ({@link #keepDistinctPrefixes}), and its view folder a folder of the same
+     * name in the system's FRONTEND / FULL source units. "outside" lists the folders beside the chosen one that hold
+     * controllers, batch jobs or listeners, as recommended shared modules.
      */
     public Map<String, Object> scan(String code, String path) {
         requireSystem(code);
@@ -61,7 +63,13 @@ public class SystemModuleService {
             viewDirs.addAll(dirNames(java.nio.file.Path.of(root), 6));
         }
         Set<String> existing = new HashSet<>();
-        list(code).forEach(m -> existing.add(String.valueOf(m.get("moduleCode")).toLowerCase(Locale.ROOT)));
+        List<Map<String, Object>> saved = list(code);
+        for (Map<String, Object> m : saved) {
+            existing.add(lower(m.get("moduleCode")));
+            if (m.get("packagePrefix") != null) {
+                existing.add(lower(m.get("packagePrefix")));
+            }
+        }
         Map<String, String> bizRules = bizRules(code);
         String pkgRoot = packageOf(dir);
         List<Map<String, Object>> out = new ArrayList<>();
@@ -72,57 +80,170 @@ public class SystemModuleService {
             throw bad("폴더를 읽을 수 없습니다: " + e.getMessage());
         }
         for (java.nio.file.Path sub : subs) {
-            String name = sub.getFileName().toString();
-            int[] javaFiles = {0};
-            Map<String, Integer> segs = new HashMap<>();
-            try (var w = java.nio.file.Files.walk(sub)) {
-                w.filter(p -> p.toString().endsWith(".java") && java.nio.file.Files.isRegularFile(p)).forEach(p -> {
-                    javaFiles[0]++;
-                    String text;
-                    try {
-                        text = new String(java.nio.file.Files.readAllBytes(p), java.nio.charset.StandardCharsets.ISO_8859_1);
-                    } catch (java.io.IOException e) {
-                        return;
-                    }
-                    var m = MAPPING.matcher(text);
-                    while (m.find()) {
-                        String seg = firstSegment(m.group(1));
-                        if (seg != null) {
-                            segs.merge(seg, 1, Integer::sum);
-                        }
-                    }
-                });
-            } catch (java.io.IOException | java.io.UncheckedIOException e) {
-                // unreadable sub folder: listed with what was counted
-            }
-            Map<String, Object> m = new LinkedHashMap<>();
-            boolean validCode = MODULE_CODE.matcher(name).matches();
-            m.put("moduleCode", name);
-            m.put("moduleName", name);
-            m.put("urlPrefix", urlPrefix(name, segs));
-            m.put("packagePrefix", pkgRoot.isEmpty() ? name : pkgRoot + "." + name);
-            m.put("viewFolder", viewDirs.contains(name.toLowerCase(Locale.ROOT)) ? name + "/" : null);
-            m.put("bizCode", bizFor(name, bizRules));
-            m.put("javaFiles", javaFiles[0]);
-            m.put("mappings", segs.values().stream().mapToInt(Integer::intValue).sum());
-            m.put("exists", existing.contains(name.toLowerCase(Locale.ROOT)));
-            m.put("validCode", validCode);
-            out.add(m);
+            out.add(folderModule(sub, pkgRoot, viewDirs, bizRules, existing));
         }
+        // folders beside the chosen one whose code starts flows too (common, login ...): recommended as shared modules
+        List<Map<String, Object>> outside = new ArrayList<>();
+        Set<String> codes = new HashSet<>();
+        out.forEach(m -> codes.add(lower(m.get("moduleCode"))));
+        for (java.nio.file.Path p : outsideFolders(dir)) {
+            try {
+                sources.checkLocalPath(p.toString());
+            } catch (com.testmanager.analyzer.common.AnalyzerException e) {
+                continue; // outside the allowed source roots
+            }
+            Map<String, Object> m = folderModule(p, packageOf(p.getParent()), viewDirs, bizRules, existing);
+            if ((Integer) m.get("entryFiles") == 0) {
+                continue; // only called from the business flows, no module of its own needed
+            }
+            if (!codes.add(lower(m.get("moduleCode")))) {
+                String longer = p.getParent().getFileName() + "_" + p.getFileName();
+                m.put("moduleCode", longer);
+                m.put("validCode", MODULE_CODE.matcher(longer).matches() && codes.add(lower(longer)));
+            }
+            outside.add(m);
+        }
+        List<Map<String, Object>> all = new ArrayList<>(out);
+        all.addAll(outside);
+        keepDistinctPrefixes(all, saved);
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("path", dir.toString());
         r.put("packageRoot", pkgRoot);
         r.put("modules", out);
+        r.put("outside", outside);
         return r;
     }
 
+    /** One folder as a module candidate; parentPkg is the package of its parent folder. */
+    private static Map<String, Object> folderModule(java.nio.file.Path sub, String parentPkg, Set<String> viewDirs,
+                                                    Map<String, String> bizRules, Set<String> existing) {
+        String name = sub.getFileName().toString();
+        int[] javaFiles = {0};
+        int[] mappings = {0};
+        int[] entryFiles = {0};
+        Map<String, Integer> segs = new HashMap<>();
+        try (var w = java.nio.file.Files.walk(sub)) {
+            w.filter(p -> p.toString().endsWith(".java") && java.nio.file.Files.isRegularFile(p)).forEach(p -> {
+                javaFiles[0]++;
+                String text;
+                try {
+                    text = new String(java.nio.file.Files.readAllBytes(p), java.nio.charset.StandardCharsets.ISO_8859_1);
+                } catch (java.io.IOException e) {
+                    return;
+                }
+                entryFiles[0] += ENTRY_FILE.matcher(text).find() ? 1 : 0;
+                mappings[0] += (int) MAPPING.matcher(text).results().count();
+                urlSegments(text).forEach(seg -> segs.merge(seg, 1, Integer::sum));
+            });
+        } catch (java.io.IOException | java.io.UncheckedIOException e) {
+            // unreadable sub folder: listed with what was counted
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        boolean validCode = MODULE_CODE.matcher(name).matches();
+        m.put("moduleCode", name);
+        m.put("moduleName", name);
+        m.put("urlPrefix", urlPrefix(name, segs));
+        m.put("packagePrefix", parentPkg.isEmpty() ? name : parentPkg + "." + name);
+        m.put("viewFolder", viewDirs.contains(name.toLowerCase(Locale.ROOT)) ? name + "/" : null);
+        m.put("bizCode", bizFor(name, bizRules));
+        m.put("javaFiles", javaFiles[0]);
+        m.put("mappings", mappings[0]);
+        m.put("entryFiles", entryFiles[0]);
+        m.put("exists", existing.contains(name.toLowerCase(Locale.ROOT)) || existing.contains(lower(m.get("packagePrefix"))));
+        m.put("validCode", validCode);
+        return m;
+    }
+
+    /**
+     * Package folders outside dir: the siblings of dir and of each package folder above it, up to the java / src root.
+     * Empty when dir is not under such a root.
+     */
+    static List<java.nio.file.Path> outsideFolders(java.nio.file.Path dir) {
+        String pkg = packageOf(dir);
+        List<java.nio.file.Path> out = new ArrayList<>();
+        java.nio.file.Path at = dir;
+        for (int i = pkg.isEmpty() ? 0 : pkg.split("\\.").length; i > 0; i--) {
+            java.nio.file.Path self = at;
+            at = at.getParent();
+            try (var s = java.nio.file.Files.list(at)) {
+                s.filter(java.nio.file.Files::isDirectory).filter(p -> !p.equals(self) && !skipDir(p.getFileName().toString()))
+                        .sorted().forEach(out::add);
+            } catch (java.io.IOException e) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /** A Java file whose code starts flows, by the standard signs EntryPointDetector uses. */
+    static final Pattern ENTRY_FILE = Pattern.compile("(?m)^\\s*@(?:RestController|Controller|Scheduled|KafkaListener|RabbitListener|JmsListener)\\b"
+            + "|\\bextends\\s+QuartzJobBean\\b|\\bimplements\\s[^{;]*\\bJob\\b");
+
     private static final Pattern MAPPING = Pattern.compile(
             "@(?:Request|Get|Post|Put|Delete|Patch)Mapping\\s*\\(\\s*(?:value\\s*=\\s*|path\\s*=\\s*)?\\{?\\s*\"([^\"]*)\"");
+    /** @RequestMapping of a class: its arguments, then other annotations, comments and modifiers up to the class keyword. */
+    private static final Pattern CLASS_MAPPING = Pattern.compile("@RequestMapping\\s*\\((?:[^()\"]|\"[^\"]*\")*+\\)\\s*"
+            + "(?:@[\\w.]++\\s*(?:\\((?:[^()\"]|\"[^\"]*\")*+\\)\\s*)?|(?:public|final|abstract)\\s+"
+            + "|/\\*(?:[^*]|\\*(?!/))*+\\*/\\s*|//[^\n]*+\\s*)*+class\\b");
+    /** First segments every module of an API server shares. */
+    private static final Pattern GENERIC_SEGMENT = Pattern.compile("(?i)api|rest|v\\d+");
     private static final Set<String> SKIP_DIRS = Set.of("node_modules", "target", "build", "bin", "out", "dist", "work", "logs",
             "tmp", "temp", "localenv", "deploy", "backup", "bak", "old", "copy", "meta-inf");
 
     static boolean skipDir(String name) {
         return name.startsWith(".") || SKIP_DIRS.contains(name.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * First URL segments of a Java file. With a class-level mapping only that one counts: the method values are
+     * relative to it ("/search" under "/api/v1/x" is no first segment). A class mapping given as a constant gives none.
+     */
+    static List<String> urlSegments(String source) {
+        var c = CLASS_MAPPING.matcher(source);
+        List<String> out = new ArrayList<>();
+        boolean onClass = false;
+        while (c.find()) {
+            onClass = true;
+            var m = MAPPING.matcher(c.group());
+            if (m.find()) {
+                out.add(firstSegment(m.group(1)));
+            }
+        }
+        if (!onClass) {
+            MAPPING.matcher(source).results().forEach(m -> out.add(firstSegment(m.group(1))));
+        }
+        out.removeIf(java.util.Objects::isNull);
+        return out;
+    }
+
+    /**
+     * Clears the URL prefix of the candidates it does not tell apart: a generic one (/api/, /v1/) or one another
+     * candidate or saved module has too. Otherwise the entry points without a matching package would all fall into the
+     * first module with that prefix ({@link ModuleScopeService#moduleOf}). The module named like the prefix keeps it.
+     */
+    static void keepDistinctPrefixes(List<Map<String, Object>> candidates, List<Map<String, Object>> saved) {
+        Map<String, Set<String>> owners = new HashMap<>();
+        for (List<Map<String, Object>> l : List.of(candidates, saved)) {
+            for (Map<String, Object> m : l) {
+                if (m.get("urlPrefix") != null) {
+                    owners.computeIfAbsent(lower(m.get("urlPrefix")), k -> new HashSet<>()).add(lower(m.get("moduleCode")));
+                }
+            }
+        }
+        for (Map<String, Object> m : candidates) {
+            if (m.get("urlPrefix") == null) {
+                continue;
+            }
+            String prefix = lower(m.get("urlPrefix"));
+            boolean ownName = prefix.equals("/" + lower(m.get("moduleCode")) + "/");
+            if (!ownName && (owners.get(prefix).size() > 1 || GENERIC_SEGMENT.matcher(prefix.replace("/", "")).matches())) {
+                m.put("urlPrefix", null);
+            }
+        }
+    }
+
+    private static String lower(Object o) {
+        return String.valueOf(o).toLowerCase(Locale.ROOT);
     }
 
     /** URL prefix of a scanned module: its own name when used at least as often as any other first segment. */
@@ -280,8 +401,10 @@ public class SystemModuleService {
             bizRules.putIfAbsent(String.valueOf(r.get("MATCH_VALUE")).toLowerCase(Locale.ROOT), str(r, "BIZ_CODE"));
         }
         Set<String> existing = new HashSet<>();
-        list(code).forEach(m -> existing.add((String) m.get("moduleCode")));
+        List<Map<String, Object>> saved = list(code);
+        saved.forEach(m -> existing.add((String) m.get("moduleCode")));
         List<Map<String, Object>> candidates = suggestModules(entries, folders);
+        keepDistinctPrefixes(candidates, saved);
         for (Map<String, Object> m : candidates) {
             m.put("exists", existing.contains(m.get("moduleCode")));
             String mod = (String) m.get("moduleCode");

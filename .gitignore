@@ -51,3 +51,7 @@ WebContent/
 *.PDF
 *.docx
 *.DOCX
+
+# --- Database backups (local only: contain analysis data and settings) ---
+database_backup/
+*.dmp

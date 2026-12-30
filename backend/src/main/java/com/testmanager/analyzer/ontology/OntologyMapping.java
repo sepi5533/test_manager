@@ -86,9 +86,14 @@ final class OntologyMapping {
     private static final String CHANGES = "(SELECT * FROM TB_CHG_ITEM WHERE RUN_ID IN (:be, :fe) AND CHANGE_ORIGIN = 'SOURCE')";
     private static final String FINDINGS = "(SELECT * FROM TB_IMPACT_ITEM WHERE RUN_ID IN (:be, :fe) AND BASE_RUN_ID IS NOT NULL)";
 
+    /** Where a screen call (a, its event v) starts: a call through a shared wrapper sits on the wrapper's line, so it is the handler on the screen. */
+    private static final String CALL_FILE = "CASE WHEN a.CALL_TYPE = 'WRAPPER' AND v.HANDLER_FILE IS NOT NULL THEN v.HANDLER_FILE ELSE a.FILE_PATH END";
+    private static final String CALL_LINE = "CASE WHEN a.CALL_TYPE = 'WRAPPER' AND v.HANDLER_FILE IS NOT NULL THEN v.HANDLER_LINE ELSE a.LINE_NO END";
+
     /**
      * What the analyzer could not tell (docs/ontology 06, 7장): GAP_TYPE, TK target key, DISC, N, P. An unresolved call counts only when a
-     * method of the project has its name and number of arguments; any other one cannot hide a call to the project.
+     * method of the project has its name and number of arguments; any other one cannot hide a call to the project. The reason
+     * of a screen call tells an address the analyzer could not read (URL_UNREAD, or URL_PARTIAL when no backend address begins like it) from one the backend lacks (URL_MISSING).
      */
     private static final String GAPS = """
             (SELECT 'CALL_UNRESOLVED' AS GAP_TYPE, %s AS TK, c.CALLEE_NAME || '/' || c.ARG_COUNT AS DISC, c.CALLEE_NAME || '/' || c.ARG_COUNT AS N,
@@ -111,11 +116,23 @@ final class OntologyMapping {
                                    GROUP BY SQL_STMT_ID) u ON u.SQL_STMT_ID = s.SQL_STMT_ID
                       WHERE s.RUN_ID = :be AND (u.SQL_STMT_ID IS NOT NULL OR t.SQL_STMT_ID IS NULL AND s.HAS_DOLLAR_YN = 'Y')) g
              UNION ALL
-             SELECT 'API_UNMATCHED', %s, NVL(a.HTTP_METHOD, 'ANY') || ' ' || a.URL_NORM, NVL(a.HTTP_METHOD, 'ANY') || ' ' || a.URL_NORM,
-                    JSON_OBJECT('gapType' VALUE 'API_UNMATCHED', 'reason' VALUE MIN(a.MATCH_STATUS), 'line' VALUE MIN(a.LINE_NO), 'count' VALUE COUNT(*) ABSENT ON NULL)
-               FROM TB_FE_API_CALL a JOIN TB_FE_SCREEN s ON s.SCREEN_ID = a.SCREEN_ID
-              WHERE a.RUN_ID = :fe AND a.MATCH_STATUS IN ('UNRESOLVED', 'NO_HANDLER')
-              GROUP BY s.SCREEN_KEY, a.HTTP_METHOD, a.URL_NORM
+             SELECT 'API_UNMATCHED', %s, NVL(s.HTTP_METHOD, 'ANY') || ' ' || s.URL_NORM, NVL(s.HTTP_METHOD, 'ANY') || ' ' || s.URL_NORM,
+                    JSON_OBJECT('gapType' VALUE 'API_UNMATCHED', 'reason' VALUE MIN(s.REASON), 'filePath' VALUE MIN(s.F) KEEP (DENSE_RANK FIRST ORDER BY s.NO),
+                                'line' VALUE MIN(s.L) KEEP (DENSE_RANK FIRST ORDER BY s.NO), 'count' VALUE COUNT(*),
+                                'places' VALUE CASE WHEN MAX(s.NO) > 1 THEN SUBSTR(LISTAGG(DISTINCT CASE WHEN s.NO <= 5 THEN s.F || ':' || s.L END, ' ' ON OVERFLOW TRUNCATE '...')
+                                                                                   WITHIN GROUP (ORDER BY CASE WHEN s.NO <= 5 THEN s.F || ':' || s.L END), 1, 1000) END ABSENT ON NULL)
+               FROM (SELECT c.*, DENSE_RANK() OVER (PARTITION BY c.SCREEN_KEY, c.HTTP_METHOD, c.URL_NORM ORDER BY c.F, c.L) AS NO
+                       FROM (SELECT n.SCREEN_KEY, a.HTTP_METHOD, a.URL_NORM,
+                                    CASE WHEN a.URL_NORM IS NULL THEN 'URL_UNREAD'
+                                         WHEN a.MATCH_STATUS = 'UNRESOLVED' OR REGEXP_LIKE(a.URL_NORM, '[^/]\\{\\*\\}/') OR u.SEG IS NULL THEN 'URL_PARTIAL'
+                                         ELSE 'URL_MISSING' END AS REASON,
+                                    %s AS F,
+                                    %s AS L
+                               FROM TB_FE_API_CALL a JOIN TB_FE_SCREEN n ON n.SCREEN_ID = a.SCREEN_ID
+                               LEFT JOIN TB_FE_EVENT v ON v.EVENT_ID = a.EVENT_ID
+                               LEFT JOIN (SELECT DISTINCT REGEXP_SUBSTR(URL_PATH, '^/[^/]+') AS SEG FROM TB_ANALYSIS_FLOW WHERE RUN_ID = :be) u ON u.SEG = REGEXP_SUBSTR(a.URL_NORM, '^/[^/]+')
+                              WHERE a.RUN_ID = :fe AND a.MATCH_STATUS IN ('UNRESOLVED', 'NO_HANDLER')) c) s
+              GROUP BY s.SCREEN_KEY, s.HTTP_METHOD, s.URL_NORM
              UNION ALL
              SELECT 'FLOW_TRUNCATED', %s, '-', NVL(f.HTTP_METHOD, f.ENTRY_TYPE) || ' ' || f.URL_PATH,
                     JSON_OBJECT('gapType' VALUE 'FLOW_TRUNCATED', 'reason' VALUE '흐름이 단계 제한에서 잘림 (' || f.STEP_COUNT || '단계)' ABSENT ON NULL)
@@ -126,7 +143,7 @@ final class OntologyMapping {
              UNION ALL
              SELECT 'DB_META_MISSING', t.TABLE_KEY, '-', t.TABLE_NAME,
                     JSON_OBJECT('gapType' VALUE 'DB_META_MISSING', 'reason' VALUE '대상 DB 딕셔너리에 없는 테이블')
-               FROM %s t WHERE t.IN_DICT = 'N')""".formatted(METHOD, SQL, SCREEN, FLOW, FLOW, TABLES);
+               FROM %s t WHERE t.IN_DICT = 'N')""".formatted(METHOD, SQL, SCREEN, CALL_FILE, CALL_LINE, FLOW, FLOW, TABLES);
 
     private static final String GAP = key("gap", "g.GAP_TYPE || '|' || g.TK || '|' || g.DISC");
 
@@ -233,7 +250,7 @@ final class OntologyMapping {
                 "FROM ONT_STG_ENTITY e JOIN TB_FE_SCREEN s ON s.RUN_ID = :fe AND e.ENTITY_KEY LIKE 'element:' || :sys || ':%' AND SUBSTR(e.ENTITY_KEY, 1, INSTR(e.ENTITY_KEY, '|') - 1)"
                         + " = 'element:' || :sys || ':' || s.SCREEN_KEY WHERE e.CLASS_NAME = 'UiElement'"));
         l.add(new RelationMap("callsApi", "AST", "TB_FE_API_CALL", apiCalls(SCREEN, "")));
-        l.add(new RelationMap("triggersApi", "AST", "TB_FE_API_CALL", apiCalls(ELEMENT, "JOIN TB_FE_EVENT v ON v.EVENT_ID = a.EVENT_ID JOIN TB_FE_ELEMENT e ON e.ELEMENT_ID = v.ELEMENT_ID ")));
+        l.add(new RelationMap("triggersApi", "AST", "TB_FE_API_CALL", apiCalls(ELEMENT, "JOIN TB_FE_ELEMENT e ON e.ELEMENT_ID = v.ELEMENT_ID ")));
         l.add(rel("invokesHandler", "AST", "TB_SRC_METHOD", "m.ENTRY_KEY", METHOD, "FROM " + ENTRIES + " m"));
         l.add(new RelationMap("callsMethod", "AST", "TB_METHOD_CALL", select(key("method", "r.METHOD_KEY"), key("method", "x.CALLEE"), "'-'", "x.C", "x.ST",
                 "JSON_OBJECT('count' VALUE COUNT(*) OVER (PARTITION BY x.CALLER, x.CALLEE), 'line' VALUE x.LINE_NO ABSENT ON NULL)") + """
@@ -385,11 +402,11 @@ final class OntologyMapping {
      * candidate of an ambiguous call as a candidate relation.
      */
     private static String apiCalls(String from, String join) {
-        return select("x.SK", "x.ENTRY_KEY", "'-'", "x.C", "x.ST", "JSON_OBJECT('line' VALUE x.LINE_NO, 'rule' VALUE x.MATCH_RULE ABSENT ON NULL)")
-                + "FROM (SELECT " + from + " AS SK, m.ENTRY_KEY, a.LINE_NO, a.MATCH_RULE, t.C, t.ST,"
+        return select("x.SK", "x.ENTRY_KEY", "'-'", "x.C", "x.ST", "JSON_OBJECT('filePath' VALUE x.F, 'line' VALUE x.L, 'rule' VALUE x.MATCH_RULE ABSENT ON NULL)")
+                + "FROM (SELECT " + from + " AS SK, m.ENTRY_KEY, " + CALL_FILE + " AS F, " + CALL_LINE + " AS L, a.MATCH_RULE, t.C, t.ST,"
                 + " CASE WHEN REGEXP_REPLACE(m.URL, '\\{[^}]*\\}', '{*}') = REGEXP_REPLACE(a.URL_NORM, '\\{[^}]*\\}', '{*}') THEN 1 ELSE 0 END AS FITS,"
                 + " MAX(CASE WHEN REGEXP_REPLACE(m.URL, '\\{[^}]*\\}', '{*}') = REGEXP_REPLACE(a.URL_NORM, '\\{[^}]*\\}', '{*}') THEN 1 ELSE 0 END) OVER (PARTITION BY a.CALL_ID, m.METHOD_ID) AS ANY_FIT"
-                + " FROM TB_FE_API_CALL a JOIN TB_FE_SCREEN s ON s.SCREEN_ID = a.SCREEN_ID " + join
+                + " FROM TB_FE_API_CALL a JOIN TB_FE_SCREEN s ON s.SCREEN_ID = a.SCREEN_ID LEFT JOIN TB_FE_EVENT v ON v.EVENT_ID = a.EVENT_ID " + join
                 + "JOIN (SELECT CALL_ID, TARGET_METHOD_ID AS METHOD_ID, NVL(CONFIDENCE, 'MEDIUM') AS C, 'ASSERTED' AS ST FROM TB_FE_API_CALL WHERE RUN_ID = :fe AND MATCH_STATUS = 'MATCHED' AND TARGET_METHOD_ID IS NOT NULL"
                 + " UNION ALL SELECT c.CALL_ID, j.ID, 'LOW', 'CANDIDATE' FROM TB_FE_API_CALL c CROSS APPLY JSON_TABLE(c.CANDIDATES_JSON, '$[*]' COLUMNS (ID NUMBER PATH '$.methodId')) j"
                 + " WHERE c.RUN_ID = :fe AND c.MATCH_STATUS = 'AMBIGUOUS') t ON t.CALL_ID = a.CALL_ID JOIN " + ENTRIES + " m ON m.METHOD_ID = t.METHOD_ID WHERE a.RUN_ID = :fe) x"

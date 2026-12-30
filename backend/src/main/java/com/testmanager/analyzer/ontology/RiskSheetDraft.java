@@ -19,8 +19,8 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import com.testmanager.analyzer.common.Texts;
 
 /**
- * The transactions of a new risk table workbook: those of the workbook in use with all people wrote, then a choice of others, evenly over
- * the proposed impact and the menus. Their names and what they do are put together from menus, buttons, addresses and tables: a draft.
+ * The transactions of a new risk table workbook: those of the workbook in use with all people wrote, then every other one, or a choice
+ * evenly over the proposed impact and the menus. Their names and what they do are put together from menus, buttons, addresses and tables: a draft.
  */
 final class RiskSheetDraft {
 
@@ -219,8 +219,9 @@ final class RiskSheetDraft {
             common.addAll(jdbc.queryForList("SELECT u.TABLE_NAME FROM (SELECT DISTINCT FLOW_ID, SQL_STMT_ID, RUN_ID FROM RAW_METHOD_MATRIX WHERE RUN_ID = :be AND SQL_STMT_ID IS NOT NULL) x"
                     + " JOIN TB_SQL_TABLE_USE u ON u.SQL_STMT_ID = x.SQL_STMT_ID AND u.RUN_ID = x.RUN_ID WHERE u.ACCESS_TYPE = 'READ' GROUP BY u.TABLE_NAME"
                     + " HAVING COUNT(DISTINCT x.FLOW_ID) > 0.2 * (SELECT COUNT(*) FROM TB_ANALYSIS_FLOW WHERE RUN_ID = :be)", Map.of("be", be), String.class));
+            boolean few = flows.size() <= 1000; // as many as Oracle takes in a list
             jdbc.query("SELECT DISTINCT x.FLOW_ID, u.TABLE_NAME, u.ACCESS_TYPE, s.STMT_TYPE FROM RAW_METHOD_MATRIX x JOIN TB_SQL_STMT s ON s.SQL_STMT_ID = x.SQL_STMT_ID JOIN TB_SQL_TABLE_USE u ON u.SQL_STMT_ID = x.SQL_STMT_ID AND u.RUN_ID = x.RUN_ID"
-                    + " WHERE x.RUN_ID = :be AND x.FLOW_ID IN (:f)", new MapSqlParameterSource("be", be).addValue("f", flows.stream().map(Candidate::flowId).toList()), rs -> {
+                    + " WHERE x.RUN_ID = :be" + (few ? " AND x.FLOW_ID IN (:f)" : ""), new MapSqlParameterSource("be", be).addValue("f", few ? flows.stream().map(Candidate::flowId).toList() : null), rs -> {
                 boolean w = !"READ".equals(rs.getString(3));
                 String how = Map.of("INSERT", "등록", "UPDATE", "수정", "DELETE", "삭제", "MERGE", "등록·수정").getOrDefault(rs.getString(4), "변경");
                 (w ? written : read).computeIfAbsent(rs.getLong(1), k -> new TreeSet<>()).add(rs.getString(2) + (w ? "(" + how + ")" : ""));

@@ -326,8 +326,7 @@ public class OntologyQueryService {
             if (hit) {
                 n[1]++;
                 Entity e = on.isEmpty() ? null : g.entities.get(on.get(0).other());
-                onImpact.add(row("type", gap.text("gapType"), "name", gap.name(), "reason", gap.text("reason"), "on", e == null ? null : e.name(), "file", e == null ? null : e.text("filePath"),
-                        "line", gap.number("line")));
+                onImpact.add(row("type", gap.text("gapType"), "name", gap.name(), "reason", gap.text("reason"), "on", e == null ? null : e.name(), "file", gapFile(gap, e), "line", gapLine(gap)));
             }
         }
         Map<String, Object> out = answer(s, "CQ-06");
@@ -336,6 +335,42 @@ public class OntologyQueryService {
         out.put("byType", types);
         out.put("gaps", onImpact);
         return out;
+    }
+
+    /** Every gap of one type, those within reach of the change first. */
+    public Map<String, Object> gapList(String system, Long snapshotId, String type) {
+        Snapshot s = snapshot(system, snapshotId);
+        OntologyGraph g = graph(s);
+        Set<Long> affected = affected(s);
+        Set<String> zone = zone(g, affected);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Entity gap : g.of("KnowledgeGap")) {
+            if (!type.equals(gap.text("gapType"))) {
+                continue;
+            }
+            List<Link> on = g.out("limitsAnalysisOf", gap.id());
+            Entity e = on.isEmpty() ? null : g.entities.get(on.get(0).other());
+            rows.add(row("name", gap.name(), "reason", gap.text("reason"), "columns", gap.text("columns"), "count", gap.number("count"), "onImpact", onImpact(gap, on, affected, zone),
+                    "on", e == null ? null : e.name(), "onKey", e == null ? null : e.natural(), "onType", e == null ? null : e.cls(), "onId", e == null ? null : e.id(),
+                    "file", gapFile(gap, e), "line", gapLine(gap), "places", gap.text("places")));
+        }
+        rows.sort(Comparator.comparing((Map<String, Object> r) -> !(Boolean) r.get("onImpact")).thenComparing(r -> String.valueOf(r.get("onKey"))).thenComparing(r -> String.valueOf(r.get("name"))));
+        Map<String, Object> out = answer(s, "CQ-06");
+        out.put("type", type);
+        out.put("total", rows.size());
+        out.put("gaps", rows);
+        return out;
+    }
+
+    /** The gap's own place, or the file of what it limits. */
+    static String gapFile(Entity gap, Entity on) {
+        String own = gap.text("filePath");
+        return own != null ? own : on == null ? null : on.text("filePath");
+    }
+
+    /** Screen calls loaded before they had a file of their own carry the line of a shared wrapper, which is not in the screen's file. */
+    static Number gapLine(Entity gap) {
+        return "API_UNMATCHED".equals(gap.text("gapType")) && gap.text("filePath") == null ? null : gap.number("line");
     }
 
     /** Names of the affected methods as an unresolved call shows them. */

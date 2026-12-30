@@ -100,6 +100,12 @@ public class OntologyController {
         return queries.gaps(systemCode, snapshotId);
     }
 
+    /** All gaps of one type (CALL_UNRESOLVED, DB_META_MISSING ...). */
+    @GetMapping("/gaps/{type}")
+    public Map<String, Object> gapList(@PathVariable String systemCode, @PathVariable String type, @RequestParam(required = false) Long snapshotId) {
+        return queries.gapList(systemCode, snapshotId, type);
+    }
+
     @GetMapping("/retest")
     public Map<String, Object> retest(@PathVariable String systemCode, @RequestParam(required = false) Long snapshotId) {
         return queries.retest(systemCode, snapshotId);

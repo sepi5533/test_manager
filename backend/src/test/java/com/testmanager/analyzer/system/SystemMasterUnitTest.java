@@ -241,6 +241,39 @@ class SystemMasterUnitTest {
         assertEquals("CB", SystemModuleService.bizFor("cobz", Map.of("com.tyli.cpms.cobz", "CB")));
     }
 
+    /** newcpms: every API is under /api/v1, so the prefix must stay empty; cpms /cobz/ stays. */
+    @Test
+    void modulePrefixOnlyWhenItTellsModulesApart() {
+        assertEquals(List.of("api"), SystemModuleService.urlSegments("@RestController\n@RequestMapping(\"/api/v1/x\")\n"
+                + "@PreAuthorize(\"hasRole('A')\")\npublic class A {\n @GetMapping(\"/search\") void a() {}\n @PostMapping(\"/save\") void b() {}\n}"));
+        assertEquals(List.of(), SystemModuleService.urlSegments("@RequestMapping(Paths.X)\n/**\n * (doc) <p>x</p>\n */\n// note\nclass A {\n @GetMapping(\"/search\") void a() {}\n}"));
+        assertEquals(List.of("cobz", "cobz"), SystemModuleService.urlSegments("@Controller\npublic class A {\n"
+                + " @RequestMapping(\"/cobz/a.do\") void a() {}\n @RequestMapping(value = \"/cobz/b.do\") void b() {}\n}"));
+
+        List<Map<String, Object>> c = List.of(body("moduleCode", "adv", "urlPrefix", "/api/"), body("moduleCode", "cobz", "urlPrefix", "/cobz/"),
+                body("moduleCode", "cobz2", "urlPrefix", "/cobz/"), body("moduleCode", "cpcm", "urlPrefix", "/cpm/"),
+                body("moduleCode", "x", "urlPrefix", "/shared/"), body("moduleCode", "none", "urlPrefix", null));
+        SystemModuleService.keepDistinctPrefixes(c, List.of(body("moduleCode", "old", "urlPrefix", "/shared/"),
+                body("moduleCode", "cpcm", "urlPrefix", "/cpm/")));
+        assertEquals(java.util.Arrays.asList(null, "/cobz/", null, "/cpm/", null, null), c.stream().map(m -> m.get("urlPrefix")).toList());
+    }
+
+    /** Shared folders beside the business folder: siblings on every package level, entry files told from plain services. */
+    @Test
+    void moduleScanFindsFoldersOutside(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
+        java.nio.file.Path cms = tmp.resolve("src/main/java/com/x/cms");
+        for (String d : List.of("modules/adv", "common", "identity", "../ext", "../../../../resources/zz")) {
+            java.nio.file.Files.createDirectories(cms.resolve(d).normalize());
+        }
+        assertEquals(List.of("common", "identity", "ext"), SystemModuleService.outsideFolders(cms.resolve("modules")).stream()
+                .map(p -> p.getFileName().toString()).toList());
+        assertTrue(SystemModuleService.outsideFolders(tmp).isEmpty());
+        assertTrue(SystemModuleService.ENTRY_FILE.matcher("import a;\n@RestController\nclass A {}").find());
+        assertTrue(SystemModuleService.ENTRY_FILE.matcher("class A {\n    @Scheduled(cron = \"0\")\n void a() {}}").find());
+        assertTrue(SystemModuleService.ENTRY_FILE.matcher("class A implements Serializable, Job {}").find());
+        assertTrue(!SystemModuleService.ENTRY_FILE.matcher("/** used by @Controller */\n@ControllerAdvice\nclass A implements JobX {}").find());
+    }
+
     @Test
     void moduleScopeMatching() {
         var mods = List.of(

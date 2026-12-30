@@ -183,12 +183,12 @@
     if (r.answer === '영향 있음' && r.incomplete) b.appendChild(el('p', 'on-note', '확인하지 못한 화면 호출이 있어 아래 목록보다 더 있을 수 있습니다.'));
     group(b, '호출하는 화면', r.screens, ['화면', '메뉴', '버튼·이벤트', '신뢰도'], (x) => {
       const ui = el('div');
-      x.buttons.forEach((u) => ui.appendChild(named(u.name, [u.type, u.line ? u.line + '행' : ''].filter(Boolean).join(' · '))));
+      x.buttons.forEach((u) => ui.appendChild(named(u.name, [u.type, u.file ? Ont.place(u.file, u.line) : ''].filter(Boolean).join(' · '))));
       const c = el('span');
       c.append(conf(x), ' ', candidate(x));
       return [named(x.name, x.file), x.menus.join(', ') || '-', x.buttons.length ? ui : '화면을 열 때 등', c];
     }, true);
-    group(b, '분석 공백', r.gaps, ['종류', '화면', '이유'], (x) => [GAP[x.type] || x.type, x.on || '-', x.reason + (x.line ? ' (' + x.line + '행)' : '')]);
+    group(b, '분석 공백', r.gaps, ['종류', '화면', '이유'], (x) => [GAP[x.type] || x.type, x.on || '-', x.reason + (x.file ? ' (' + Ont.place(x.file, x.line) + ')' : '')]);
   }
 
   // ================================================================== CQ-04: calls the changes broke
@@ -893,13 +893,59 @@
     const out = el('div');
     b.appendChild(out);
     load(out, query('/gaps'), (r) => {
-      out.appendChild(table(['종류', '전체', '이번 변경의 영향 범위 안'], r.byType.map((x) => [GAP[x.type] || x.type, x.total, x.onImpact]), { testid: 'on-gaps' }));
+      out.appendChild(el('p', 'ex-hint', '종류를 누르면 전체 목록이 나옵니다.'));
+      const all = el('div');
+      out.appendChild(table(['종류', '전체', '이번 변경의 영향 범위 안'], r.byType.map((x) => [GAP[x.type] || x.type, x.total, x.onImpact]),
+        { testid: 'on-gaps', onClick: (i) => gapList(all, r.byType[i].type) }));
+      out.appendChild(all);
       out.appendChild(el('h4', null, '이번 변경의 영향 범위 안에 있는 공백'));
       if (!r.gaps.length) {
         empty(out, '없습니다.');
         return;
       }
-      out.appendChild(table(['종류', '이름', '대상', '이유', '위치'], r.gaps.map((x) => [GAP[x.type] || x.type, x.name, x.on || '-', x.reason || '-', Ont.place(x.file, x.line)])));
+      out.appendChild(table(['종류', '이름', '대상', '이유', '위치'], r.gaps.map((x) => [GAP[x.type] || x.type, x.name, x.on || '-', GAP_REASON[x.reason] || x.reason || '-', Ont.place(x.file, x.line)])));
+    });
+  }
+
+  // UNRESOLVED and NO_HANDLER: snapshots loaded before the reason was split
+  const GAP_REASON = { URL_UNREAD: '주소를 읽지 못함', URL_PARTIAL: '주소를 읽지 못함 (일부만 읽음)', URL_MISSING: '백엔드에 없는 주소',
+    UNRESOLVED: '맞는 API를 찾지 못함', NO_HANDLER: '주소는 있으나 처리하는 메서드가 없음' };
+
+  /** Every gap of one type, with a text filter. */
+  function gapList(host, type) {
+    load(host, query('/gaps/' + enc(type)), (r) => {
+      const title = GAP[type] || type;
+      const h = el('h4', null, title + ' 전체 ' + r.total + '건');
+      const q = input('search', '', { placeholder: '이름, 대상, 이유, 파일로 찾기' });
+      q.dataset.testid = 'on-gap-q';
+      const rows = el('div');
+      const reason = (x) => (GAP_REASON[x.reason] || x.reason || '-') + (x.columns ? ': ' + x.columns : '') + (x.count > 1 ? ' (' + x.count + '곳)' : '');
+      const target = (x) => {
+        if (!x.on) return '-';
+        // entity pages show the latest snapshot only
+        const name = latest() ? link(x.on, () => go({ tab: 'browse', type: x.onType, entity: x.onId })) : x.on;
+        if (!x.onKey || x.onKey === x.on) return name;
+        const n = el('div', 'on-named');
+        n.append(name, el('small', null, x.onKey));
+        return n;
+      };
+      const where = (x) => {
+        if (!x.places) return Ont.place(x.file, x.line);
+        const n = el('div');
+        x.places.split(' ').forEach((p) => n.appendChild(el('div', null, p)));
+        return n;
+      };
+      const draw = () => {
+        const w = q.value.trim().toLowerCase();
+        const hit = r.gaps.filter((x) => !w || [x.name, x.on, x.onKey, reason(x), x.file, x.places].some((v) => String(v || '').toLowerCase().includes(w)));
+        h.textContent = title + ' 전체 ' + r.total + '건' + (w ? ' 중 ' + hit.length + '건' : '');
+        rows.textContent = '';
+        if (!hit.length) return empty(rows, '없습니다.');
+        rows.appendChild(table(['이름', '대상', '이유', '위치', '이번 변경의 영향 범위'], hit.map((x) => [x.name, target(x), reason(x), where(x), x.onImpact ? '안' : '']), { testid: 'on-gap-list' }));
+      };
+      q.addEventListener('input', draw);
+      host.append(h, q, rows);
+      draw();
     });
   }
 

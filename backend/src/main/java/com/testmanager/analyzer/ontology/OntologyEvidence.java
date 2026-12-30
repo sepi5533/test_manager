@@ -5,7 +5,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 /**
  * Evidence of the relations (docs/ontology 06, 6장): where in the sources a relation was seen, the hash of what was read, and the rule version
- * when a rule made it. One row when first observed and one each time it changes; a line that only moved is not a change.
+ * when a rule made it. One row when first observed and one each time it changes; a line that only moved is not a change, unless the relation has a place of its own (a screen call).
  */
 final class OntologyEvidence {
 
@@ -29,8 +29,8 @@ final class OntologyEvidence {
                             WHERE e.SYSTEM_CODE = :sys),
                      y AS (SELECT /*+ MATERIALIZE */ x.ENTITY_ID, x.CLASS_NAME, NVL(x.FILE_PATH, s.FILE_PATH) AS FILE_PATH, x.LINE_NO, NVL(x.HASH, s.HASH) AS HASH, x.RULE_ID, x.RULE_VERSION, x.GAP_TYPE, x.RUN_ID
                              FROM x LEFT JOIN x s ON s.KEY_HASH = x.SCREEN_HASH),
-                     n AS (SELECT r.RELATION_ID, l.SOURCE_TYPE, l.EVIDENCE AS SOURCE_NAME, NVL(a.FILE_PATH, b.FILE_PATH) AS FILE_PATH, NVL2(a.FILE_PATH, a.HASH, b.HASH) AS HASH,
-                                  NVL(JSON_VALUE(l.PROPS_JSON, '$.line' RETURNING NUMBER), NVL2(a.FILE_PATH, a.LINE_NO, b.LINE_NO)) AS LINE_NO,
+                     n AS (SELECT r.RELATION_ID, l.SOURCE_TYPE, l.EVIDENCE AS SOURCE_NAME, COALESCE(JSON_VALUE(l.PROPS_JSON, '$.filePath' RETURNING VARCHAR2(1000 CHAR)), a.FILE_PATH, b.FILE_PATH) AS FILE_PATH, NVL2(a.FILE_PATH, a.HASH, b.HASH) AS HASH,
+                                  NVL(JSON_VALUE(l.PROPS_JSON, '$.line' RETURNING NUMBER), NVL2(a.FILE_PATH, a.LINE_NO, b.LINE_NO)) AS LINE_NO, NVL2(JSON_VALUE(l.PROPS_JSON, '$.filePath'), 1, 0) AS PLACED,
                                   CASE WHEN l.SOURCE_TYPE = 'TEST_ASSET' OR l.REL_NAME = 'hasModule' THEN NULL WHEN a.RUN_ID IS NOT NULL THEN a.RUN_ID
                                        WHEN a.CLASS_NAME IN ('Menu', 'Screen', 'UiElement') OR a.GAP_TYPE = 'API_UNMATCHED' THEN :fe ELSE :be END AS RUN_ID,
                                   CASE WHEN l.EVIDENCE LIKE 'INF-%' THEN l.EVIDENCE ELSE NVL(a.RULE_ID, b.RULE_ID) END AS RULE_ID,
@@ -40,7 +40,7 @@ final class OntologyEvidence {
                      o AS (SELECT * FROM (SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.RELATION_ID ORDER BY e.SNAPSHOT_ID DESC) AS NO FROM ONT_EVIDENCE e) WHERE NO = 1)
                 SELECT n.RELATION_ID, :snap, n.RUN_ID, n.SOURCE_TYPE, n.SOURCE_NAME, n.FILE_PATH, n.LINE_NO, n.HASH, n.RULE_ID, n.RULE_VERSION
                   FROM n LEFT JOIN o ON o.RELATION_ID = n.RELATION_ID
-                 WHERE o.RELATION_ID IS NULL OR o.SOURCE_TYPE <> n.SOURCE_TYPE OR o.SOURCE_NAME <> n.SOURCE_NAME OR DECODE(o.FILE_PATH, n.FILE_PATH, 0, 1) = 1 OR DECODE(o.CONTENT_HASH, n.HASH, 0, 1) = 1
+                 WHERE o.RELATION_ID IS NULL OR o.SOURCE_TYPE <> n.SOURCE_TYPE OR o.SOURCE_NAME <> n.SOURCE_NAME OR DECODE(o.FILE_PATH, n.FILE_PATH, 0, 1) = 1 OR DECODE(o.CONTENT_HASH, n.HASH, 0, 1) = 1 OR n.PLACED = 1 AND DECODE(o.LINE_NO, n.LINE_NO, 0, 1) = 1
                     OR DECODE(o.RULE_ID, n.RULE_ID, 0, 1) = 1 OR DECODE(o.RULE_VERSION, n.RULE_VERSION, 0, 1) = 1""", p);
     }
 }

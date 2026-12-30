@@ -122,6 +122,32 @@ class SystemSettingsUnitTest {
         assertThat(MenuRows.check(menus)).containsEntry("total", 2).containsEntry("withEntryUrl", 1L);
     }
 
+    /** RSC_PTTRN is read as the entry URL; a parent menu without a screen is not reported, a leaf without a URL is. */
+    @Test
+    void onlyLeafMenusAreMissingAnEntryUrl() {
+        List<Map<String, String>> rows = new java.util.ArrayList<>();
+        for (String[] r : new String[][] {{"P", null, null}, {"A", "P", "/a/list.do"}, {"B", "P", null}}) {
+            Map<String, String> m = new java.util.LinkedHashMap<>();
+            m.put("MENU_ID", r[0]);
+            m.put("MENU_NM", "menu " + r[0]);
+            m.put("UPPER_MENU_ID", r[1]);
+            m.put("RSC_PTTRN", r[2]);
+            rows.add(m);
+        }
+        Map<String, Object> c = MenuRows.check(MenuRows.toMenus(rows, null, Map.of(), "DB_QUERY", null));
+        assertThat(c).containsEntry("withEntryUrl", 1L).containsEntry("leaves", 2).containsEntry("leavesWithoutUrl", 1);
+        assertThat(c.get("leavesWithoutUrlExamples")).isEqualTo(List.of("menu B (B)"));
+
+        // exported, filled in and read back: only the leaf is marked, the mark itself is ignored
+        String csv = MenuRows.exportCsv(MenuRows.toMenus(rows, null, Map.of(), "DB_QUERY", null));
+        assertThat(csv.lines().filter(l -> l.endsWith("ENTRY_URL 입력 필요")).toList()).hasSize(1).allMatch(l -> l.startsWith("B,"));
+        List<MenuFact> back = MenuRows.toMenus(MenuRows.csvRows(csv.replace("menu B,,", "menu B,/b/list.do,")), null, Map.of(), "FILE_CSV", null);
+        assertThat(back).extracting(MenuFact::getMenuId).containsExactly("P", "A", "B");
+        assertThat(back.get(0).getEntryUrl()).isNull();
+        assertThat(back.get(2).getEntryUrl()).isEqualTo("/b/list.do");
+        assertThat(MenuRows.check(back)).containsEntry("leavesWithoutUrl", 0);
+    }
+
     @Test
     void everyCatalogRuleHasHelp() {
         for (var r : com.testmanager.analyzer.system.rule.RuleCatalog.all()) {

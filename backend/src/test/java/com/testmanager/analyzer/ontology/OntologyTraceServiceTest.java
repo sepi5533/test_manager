@@ -120,6 +120,17 @@ class OntologyTraceServiceTest {
     }
 
     @Test
+    void aScreenCallIsPlacedWhereItStarts() {
+        Entity screen = new Entity(1, "Screen", "screen:s:Items", "Items", Map.of("filePath", "src/Items.tsx"));
+        Entity old = new Entity(2, "KnowledgeGap", "gap:s:1", "GET ", Map.of("gapType", "API_UNMATCHED", "line", 56));
+        Entity now = new Entity(3, "KnowledgeGap", "gap:s:2", "GET ", Map.of("gapType", "API_UNMATCHED", "filePath", "src/Files.tsx", "line", 33));
+        assertThat(OntologyQueryService.gapFile(old, screen)).isEqualTo("src/Items.tsx");
+        assertThat(OntologyQueryService.gapLine(old)).isNull(); // the line is in the shared wrapper, not in Items.tsx
+        assertThat(OntologyQueryService.gapFile(now, screen)).isEqualTo("src/Files.tsx");
+        assertThat(OntologyQueryService.gapLine(now)).isEqualTo(33);
+    }
+
+    @Test
     void anUnmatchedCallFitsByItsSegments() {
         Entity api = api();
         assertThat(OntologyTraceService.mayCall("{*} /api/v1/items/{*}", api)).isTrue();

@@ -38,9 +38,9 @@ public class RiskSheetController {
         return sheets.info(code);
     }
 
-    /** A workbook to fill in; nothing is stored. */
+    /** A workbook to fill in, with every transaction or as many as size; nothing is stored. */
     @GetMapping("/draft.xlsx")
-    public ResponseEntity<byte[]> draft(@PathVariable String code, @RequestParam(defaultValue = "30") int size) {
+    public ResponseEntity<byte[]> draft(@PathVariable String code, @RequestParam(required = false) Integer size) {
         return xlsx("리스크기준표_" + code + "_기초문서.xlsx", sheets.draft(code, size));
     }
 

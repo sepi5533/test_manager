@@ -1,6 +1,7 @@
 package com.testmanager.analyzer.system;
 
 import static com.testmanager.analyzer.system.SysValues.bad;
+import static com.testmanager.analyzer.system.SysValues.notFound;
 import static com.testmanager.analyzer.system.SysValues.num;
 import static com.testmanager.analyzer.system.SysValues.str;
 
@@ -443,6 +444,20 @@ public class SystemMenuSourceService {
     }
 
     /** Added / removed / changed menus against the stored menu file (shown before a reload). */
+    /** The loaded menus as a CSV to fill in the missing entry URLs and load again as FILE_CSV. */
+    public String exportCsv(String code) {
+        requireSystem(code);
+        Path f = storeFile(code);
+        if (!Files.isRegularFile(f)) {
+            throw notFound("불러온 메뉴가 없습니다. 먼저 [저장]하고 [불러오기]하세요");
+        }
+        try {
+            return MenuRows.exportCsv(treeOrder(FileMenuSource.parse(decode(Files.readAllBytes(f), code), f.getFileName().toString())));
+        } catch (IOException e) {
+            throw bad("메뉴 파일을 읽지 못했습니다: " + e.getMessage());
+        }
+    }
+
     private Map<String, Object> storedDiff(String code, List<MenuFact> menus) {
         Path f = storeFile(code);
         if (!Files.isRegularFile(f)) {

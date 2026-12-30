@@ -75,6 +75,15 @@ public class SystemSettingsController {
         return menus.testConnection(code, body == null ? Map.of() : body, user);
     }
 
+    /** The loaded menus as an Excel-readable CSV; leaf menus without an entry URL are marked. */
+    @GetMapping("/api/v1/systems/{code}/menu-source/csv")
+    public org.springframework.http.ResponseEntity<String> menuCsv(@PathVariable String code) {
+        String body = menus.exportCsv(code);
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"menu_" + code.replaceAll("[^A-Za-z0-9_.-]", "_") + ".csv\"")
+                .contentType(new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8)).body(body);
+    }
+
     /** Reads the menus with the saved settings (FILE_CSV: the uploaded file) and stores them for the next RUN. */
     @PostMapping("/api/v1/systems/{code}/menu-source/load")
     public Map<String, Object> loadMenus(@PathVariable String code, @RequestPart(value = "file", required = false) MultipartFile file,
