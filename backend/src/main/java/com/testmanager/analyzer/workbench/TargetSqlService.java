@@ -240,12 +240,12 @@ public class TargetSqlService {
               FROM ALL_TAB_COLUMNS c
               LEFT JOIN ALL_COL_COMMENTS m ON m.OWNER = c.OWNER AND m.TABLE_NAME = c.TABLE_NAME AND m.COLUMN_NAME = c.COLUMN_NAME
              WHERE c.TABLE_NAME IN (%s)
-             ORDER BY CASE WHEN c.OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 0 ELSE 1 END, c.OWNER, c.TABLE_NAME, c.COLUMN_ID
+             ORDER BY CASE WHEN c.OWNER = ? THEN 0 WHEN c.OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') THEN 1 ELSE 2 END, c.OWNER, c.TABLE_NAME, c.COLUMN_ID
             """;
 
     /**
      * Column dictionary of tables in a system's target DB (Oracle ALL_TAB_COLUMNS, read only): one owner per table,
-     * the connected schema first. Rows carry the TB_DB_COLUMN_META keys (ownerName, tableName, columnName, columnId,
+     * the default schema of the system's environment first, then the connected one. Rows carry the TB_DB_COLUMN_META keys (ownerName, tableName, columnName, columnId,
      * dataType, dataLength [char length / precision], nullable Y/N, pkPosition, comments). Throws when the DB is not set.
      */
     public List<Map<String, Object>> columnMeta(String systemCode, java.util.Collection<String> tables) {
@@ -256,6 +256,7 @@ public class TargetSqlService {
             return out;
         }
         Map<String, String> ownerOf = new java.util.HashMap<>();
+        String schema = defaultSchema(systemCode);
         try (Connection con = connect(target(systemCode, null))) {
             for (int from = 0; from < names.size(); from += 900) {
                 List<String> chunk = names.subList(from, Math.min(names.size(), from + 900));
@@ -265,6 +266,7 @@ public class TargetSqlService {
                     for (int i = 0; i < chunk.size(); i++) {
                         ps.setString(i + 1, chunk.get(i));
                     }
+                    ps.setString(chunk.size() + 1, schema);
                     try (ResultSet rs = ps.executeQuery()) {
                         while (rs.next()) {
                             String owner = rs.getString(1);
@@ -294,6 +296,20 @@ public class TargetSqlService {
                     + (e.getSQLState() != null ? "[" + e.getSQLState() + "] " : "") + firstLine(e.getMessage()));
         }
         return out;
+    }
+
+    /**
+     * DEFAULT_SCHEMA of the system's default environment, also when that uses the global target DB; without a default environment
+     * the one schema its environments in use agree on. Null when there is none.
+     */
+    private String defaultSchema(String systemCode) {
+        if (jdbc == null || systemCode == null || systemCode.isBlank()) {
+            return null;
+        }
+        String sql = "SELECT DISTINCT UPPER(TRIM(e.DEFAULT_SCHEMA)) FROM TB_TEST_ENV e JOIN TB_SYS_SYSTEM s ON s.SYSTEM_CODE = e.PROJECT_CODE"
+                + " WHERE s.SYSTEM_CODE = :c AND TRIM(e.DEFAULT_SCHEMA) IS NOT NULL AND (e.ENV_ID = s.DEFAULT_ENV_ID OR s.DEFAULT_ENV_ID IS NULL AND e.USE_YN = 'Y')";
+        List<String> found = jdbc.queryForList(sql, Map.of("c", systemCode.strip()), String.class);
+        return found.size() == 1 ? found.get(0) : null;
     }
 
     /** Named binds (:name) → JDBC ?, outside string literals, quoted identifiers and comments. */
