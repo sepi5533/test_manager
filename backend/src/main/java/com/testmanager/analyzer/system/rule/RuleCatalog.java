@@ -80,6 +80,17 @@ public final class RuleCatalog {
         add("target.batch-name-method", "TARGET", Type.TEXT, REPLACE, "배치 등록 이름을 돌려주는 메서드", "NONE", null, "\"executableName\"");
         add("target.batch-registry-sql", "TARGET", Type.TEXT, REPLACE, "배치 등록 목록 조회 SQL (업무 DB, 조회만)", "NONE", null,
                 "\"SELECT BATCH_ID, BATCH_NM, JOB_EXECUT, USE_AT FROM TB_COSY_BATCH\"");
+        add("target.batch-request", "TARGET", Type.TEXT, REPLACE, "배치 실행 요청 (메서드 주소)", "NONE", null,
+                "\"POST /api/batches/execute?id={registryId}&jobDate={jobDate}\"");
+        add("target.batch-success", "TARGET", Type.TEXT, REPLACE, "배치 성공 판단 (응답 경로=값)", "NONE", null, "\"data.success=true\"");
+        add("target.batch-message", "TARGET", Type.TEXT, REPLACE, "배치 결과 메시지의 응답 경로", "NONE", null, "\"data.message\"");
+        add("target.batch-side-tables", "TARGET", Type.LIST, REPLACE, "배치 실행 기록 테이블", "NONE", null, "[\"TB_BATCH_RESULT\"]");
+        add("target.environment-check", "TARGET", Type.TEXT, REPLACE, "대상 서버 확인 (요청 => 응답에 있을 문구)", "NONE", null,
+                "\"GET /api/batches/BAT_01 => BAT_01\"");
+        add("target.blocked-schemas", "TARGET", Type.LIST, REPLACE, "테스트를 실행하지 않을 스키마", "NONE", null, "[\"KEEP_ONLY\"]");
+        add("target.mail-mode", "TARGET", Type.TEXT, REPLACE, "테스트 환경의 메일 발송 상태", "NONE", List.of("OFF", "MOCK", "UNKNOWN"), null);
+        add("target.mask-columns", "TARGET", Type.LIST, APPEND, "증적에서 가릴 열 (이름 패턴)", "NONE", null, "[\"*USER_NM*\"]");
+        add("target.diff-max-rows", "TARGET", Type.NUMBER, REPLACE, "전후 비교 최대 행 수 (넘으면 건수만)", "NONE", null, "20000");
         add("flow.exclude-patterns", "FLOW", Type.LIST, APPEND, "흐름 제외 패턴 (METHOD_KEY glob)", "BACKEND", null, null);
         add("flow.max-depth", "FLOW", Type.NUMBER, REPLACE, "흐름 최대 깊이", "BACKEND", null, null);
         add("flow.max-steps-per-flow", "FLOW", Type.NUMBER, REPLACE, "흐름당 최대 단계", "BACKEND", null, null);

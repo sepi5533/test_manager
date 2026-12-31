@@ -447,7 +447,25 @@ async function selftest() {
     elapsedMs: Date.now() - t0 });
 }
 
-if (process.argv.includes('--selftest')) {
+/** --capture in.html out.png: a page made by Test Manager (batch result), without script and network. */
+async function capture(html, png) {
+  const b = await chromium.launch({ headless: true });
+  try {
+    const ctx = await b.newContext({ viewport: { width: 1200, height: 800 }, javaScriptEnabled: false, offline: true });
+    const p = await ctx.newPage();
+    await p.setContent(fs.readFileSync(html, 'utf8'));
+    await p.screenshot({ path: png, fullPage: true });
+  } finally {
+    await b.close();
+  }
+}
+
+if (process.argv[2] === '--capture') {
+  capture(process.argv[3], process.argv[4]).catch((e) => {
+    out({ ok: false, error: e.message.split('\n')[0] });
+    process.exit(2);
+  });
+} else if (process.argv.includes('--selftest')) {
   selftest().catch((e) => {
     out({ ok: false, version: VERSION, node: process.version, error: e.message.split('\n')[0] });
     process.exit(2);

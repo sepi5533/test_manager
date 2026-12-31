@@ -38,6 +38,17 @@ final class RuleHelp {
         put("target.batch-name-method", "배치 클래스에서 등록 이름을 돌려주는 메서드 이름입니다. 문자열을 바로 return하는 메서드만 읽습니다. 배치 등록 목록과 소스를 맞춰 볼 때 씁니다.");
         put("target.batch-registry-sql", "업무 DB에 등록된 배치 목록을 읽는 SELECT입니다. 열 순서: 배치 ID, 이름, 실행 이름, 사용 여부(Y/N, 생략 가능). 읽기 전용으로만 실행합니다. "
                 + "소스에만 있는 배치와 등록만 있는 배치를 찾는 데 씁니다.");
+        put("target.batch-request", "배치를 수동으로 실행하는 요청입니다. 형식: 메서드 주소. {registryId}는 배치 ID, {execName}은 실행 이름, {jobDate}처럼 "
+                + "그 밖의 이름은 TC 입력값으로 바꿉니다. 비우면 배치 단계는 사람이 실행합니다.");
+        put("target.batch-success", "응답에서 배치가 성공했는지 보는 위치와 값입니다. 예: data.success=true. 비우면 HTTP 상태만 봅니다.");
+        put("target.batch-message", "응답에서 배치 결과 메시지가 있는 위치입니다. 예: data.message");
+        put("target.batch-side-tables", "배치 자신의 테이블이 아니어도 실행할 때마다 바뀌는 테이블입니다(실행 이력, 발송 로그). 비교해서 보여주지만 판정에는 쓰지 않습니다.");
+        put("target.environment-check", "배치를 실행하기 전에 보낼 조회 요청과 응답에 있어야 할 문구입니다. 형식: GET 주소 => 문구. "
+                + "문구가 없으면 다른 서버나 다른 DB로 보고 실행하지 않습니다. 테스트할 DB에만 있는 데이터를 지정하세요.");
+        put("target.blocked-schemas", "이 스키마를 기본 스키마로 쓰는 테스트 환경에서는 배치를 실행하지 않습니다. 보존만 할 스키마를 지정하세요.");
+        put("target.mail-mode", "대상 서버의 메일 발송 상태입니다. OFF 발송 안 함, MOCK 모의 메일 서버로 보냄, UNKNOWN 모름(기본). UNKNOWN이면 메일을 보내는 배치를 실행하지 않습니다.");
+        put("target.mask-columns", "실행 전후 비교와 증적에서 값을 가릴 열 이름 패턴입니다(* 사용). 기본: *EMAIL*, *PHONE*, *TELNO*, *USER_NM*, *EMP_NM*, *EMP_NO*, *USER_CD*");
+        put("target.diff-max-rows", "실행 전후 비교에서 행의 값까지 비교할 최대 행 수입니다 (기본 20000). 넘는 테이블은 건수만 비교합니다.");
         // FLOW
         put("flow.exclude-patterns", "흐름 단계에서 뺄 호출 대상입니다. 형식은 METHOD_KEY(패키지.클래스#메서드) glob입니다. 기본: org.slf4j.*, java.*, javax.*, jakarta.*, "
                 + "lombok.*, *Logger#*, *Utils#*, *Util#*. 공통 유틸·로그·세션 헬퍼 호출이 흐름을 어지럽히면 추가하세요. 예: com.tyli.com.utl.*, *SessionUtil#*");

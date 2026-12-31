@@ -55,6 +55,15 @@ public class ExecRunService {
     private final Map<Long, ReentrantLock> envLocks = new ConcurrentHashMap<>();
     private final Set<Long> active = ConcurrentHashMap.newKeySet();
     private ExecOrderService order;
+    private com.testmanager.analyzer.system.rule.EffectiveSettingsResolver settings;
+    private com.testmanager.analyzer.exec.mail.MockMailServer mail;
+
+    /** What batches need: the system's rules and the mock mail server. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setBatch(com.testmanager.analyzer.system.rule.EffectiveSettingsResolver settings, com.testmanager.analyzer.exec.mail.MockMailServer mail) {
+        this.settings = settings;
+        this.mail = mail;
+    }
 
     /** Run order of a screen's functions (등록 → 수정 → 삭제 …); without it TCs run in the order given. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -440,6 +449,9 @@ public class ExecRunService {
             @Override
             public void finish(String status, String summary, Integer failStep, Map<String, Object> context, Map<String, Object> detail,
                                Map<String, Object> aiAnalysis) {
+                if ("BATCH".equals(spec.get("channel"))) {
+                    batchEvidence(this, resultId, status, summary); // before the result is finished: whoever sees it finished sees its evidence
+                }
                 store.finishResult(resultId, status, summary, failStep, context, detail, before + System.currentTimeMillis() - t0);
                 if (aiAnalysis != null) {
                     store.saveAiAnalysis(resultId, aiAnalysis);
@@ -458,6 +470,11 @@ public class ExecRunService {
             }
 
             @Override
+            public void diff(int stepSeq, com.testmanager.analyzer.exec.engine.DbSnapshot.Diff d) {
+                store.insertDiff(resultId, stepSeq, d);
+            }
+
+            @Override
             public java.nio.file.Path evidenceDir() {
                 return evidenceRoot().resolve("result").resolve(resultId.replaceAll("[^A-Za-z0-9_-]", "_")).resolve("run-" + System.currentTimeMillis());
             }
@@ -473,7 +490,7 @@ public class ExecRunService {
                     String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
                     String name = f.getFileName().toString();
                     store.insertEvidence("RESULT", resultId, stepSeq, kind, f.toAbsolutePath().toString(), name,
-                            name.endsWith(".png") ? "image/png" : "text/html", bytes.length, sha, "RUNNER");
+                            name.endsWith(".png") ? "image/png" : name.endsWith(".json") ? "application/json" : "text/html", bytes.length, sha, "RUNNER");
                 } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) {
                     log.warn("evidence {} of {} not stored: {}", filePath, resultId, e.toString());
                 }
@@ -489,12 +506,42 @@ public class ExecRunService {
                     runner.withUi(f, uiTargets.resolve(String.valueOf(res.get("projectCode")), spec));
                 }
             }
+            if ("BATCH".equals(spec.get("channel")) && env != null) {
+                AnalyzerProperties.Target rules = settings.resolve(String.valueOf(res.get("projectCode")), null, null).settings().getTarget();
+                if (com.testmanager.analyzer.exec.engine.BatchRules.brokenCheck(rules)) {
+                    throw new IllegalStateException("규칙 target.environment-check의 형식이 잘못됨 (GET 주소 => 문구)");
+                }
+                runner.withBatch(com.testmanager.analyzer.exec.engine.BatchRules.of(rules), mail);
+            }
             return runner.run(state, seq);
         } catch (RuntimeException e) {
             log.warn("TC {} ({}) failed in the runner", res.get("tcId"), resultId, e);
             store.finishResult(resultId, "BLOCK", "실행기 오류: " + e.getMessage(), null, null, Map.of("error", String.valueOf(e)),
                     before + System.currentTimeMillis() - t0);
             return new TcRunner.Outcome("BLOCK", e.getMessage());
+        }
+    }
+
+    /** Page, capture and original of a finished batch TC. A failure here never changes the verdict. */
+    private void batchEvidence(TcRunner.Sink sink, String resultId, String status, String summary) {
+        try {
+            java.nio.file.Path dir = sink.evidenceDir();
+            Map<String, Object> result = new LinkedHashMap<>(store.findResult(resultId));
+            result.put("execStatus", status);
+            result.put("resultSummary", summary);
+            result.put("endDate", java.time.LocalDateTime.now().toString());
+            BatchEvidence.write(dir, result, store.steps(resultId), store.diffs(resultId));
+            String failed = com.testmanager.analyzer.exec.engine.PlaywrightBridge.capture(cfg().getPlaywright(), dir.resolve(BatchEvidence.HTML),
+                    dir.resolve(BatchEvidence.PNG));
+            if (failed == null) {
+                sink.evidence(1, "SCREENSHOT", dir.resolve(BatchEvidence.PNG).toString());
+            } else {
+                log.warn("batch evidence of {}: {}", resultId, failed);
+            }
+            sink.evidence(1, "FILE", dir.resolve(BatchEvidence.HTML).toString());
+            sink.evidence(1, "FILE", dir.resolve(BatchEvidence.JSON).toString());
+        } catch (java.io.IOException | RuntimeException e) {
+            log.warn("batch evidence of {} not stored: {}", resultId, e.toString());
         }
     }
 

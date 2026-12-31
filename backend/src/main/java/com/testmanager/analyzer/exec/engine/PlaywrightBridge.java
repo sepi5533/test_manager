@@ -247,6 +247,42 @@ public final class PlaywrightBridge implements UiDriver {
         }
     }
 
+    /** Captures a local HTML file as a PNG; @return null when done, else why not. The page runs no script and loads nothing. */
+    public static String capture(AnalyzerProperties.Playwright cfg, Path html, Path png) {
+        Path dir = cfg.isEnabled() ? runnerDir(cfg) : null;
+        if (dir == null) {
+            return "UI 러너가 꺼져 있거나 설치되지 않음";
+        }
+        Path out = null;
+        try {
+            out = Files.createTempFile("tm-capture", ".log");
+            ProcessBuilder pb = new ProcessBuilder(cfg.getNodeCommand(), "tm-runner.js", "--capture", html.toAbsolutePath().toString(),
+                    png.toAbsolutePath().toString()).directory(dir.toFile()).redirectErrorStream(true).redirectOutput(out.toFile());
+            if (cfg.getBrowsersPath() != null && !cfg.getBrowsersPath().isBlank()) {
+                pb.environment().put("PLAYWRIGHT_BROWSERS_PATH", cfg.getBrowsersPath());
+            }
+            Process p = pb.start();
+            if (!p.waitFor(60, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return "화면 캡처 시간 초과";
+            }
+            return p.exitValue() == 0 && Files.isRegularFile(png) ? null : "화면 캡처 실패: " + Files.readString(out).strip();
+        } catch (IOException e) {
+            return "화면 캡처 실패: " + e.getMessage();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "중단됨";
+        } finally {
+            try {
+                if (out != null) {
+                    Files.deleteIfExists(out);
+                }
+            } catch (IOException e) {
+                log.debug("{}", e.toString());
+            }
+        }
+    }
+
     /** [Playwright 점검]: node version, runner folder, self test (Chromium renders, a dialog is handled, a screenshot is taken). */
     public static Map<String, Object> check(AnalyzerProperties.Playwright cfg) {
         Map<String, Object> out = new LinkedHashMap<>();

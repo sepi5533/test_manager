@@ -150,6 +150,24 @@ public class AnalyzerProperties {
         private String batchNameMethod = "";
         /** SELECT of the registered jobs on the target DB: ID, display name, execution name, use (Y/N). */
         private String batchRegistrySql = "";
+        /** Request that runs a batch by hand: "METHOD url" with {registryId}, {execName} and TC inputs such as {jobDate}. */
+        private String batchRequest = "";
+        /** "path=value" of the response when the batch did its work; empty = the HTTP status decides. */
+        private String batchSuccess = "";
+        /** Path of the batch's own message in the response. */
+        private String batchMessage = "";
+        /** Tables every batch writes besides its own ones (run history, send log). */
+        private List<String> batchSideTables = new ArrayList<>();
+        /** "METHOD url => text": the text must be in the response, or the server under test is not the intended one. */
+        private String environmentCheck = "";
+        /** Schemas no test may run on. */
+        private List<String> blockedSchemas = new ArrayList<>();
+        /** Mail of the environment under test: OFF, MOCK (goes to the mock mail server) or UNKNOWN. */
+        private String mailMode = "UNKNOWN";
+        /** Column name globs whose values are hidden in comparisons and evidence. */
+        private List<String> maskColumns = new ArrayList<>(List.of("*EMAIL*", "*PHONE*", "*TELNO*", "*USER_NM*", "*EMP_NM*", "*EMP_NO*", "*USER_CD*"));
+        /** A table with more rows is compared by its row count only. */
+        private int diffMaxRows = 20000;
     }
 
     @Getter

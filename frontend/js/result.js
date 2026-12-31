@@ -24,7 +24,7 @@
   const BY = { AUTO: '자동', USER: '사람', AI: 'AI', RUNNER: '실행기' };
   const ACTION = { PREP: '데이터 준비',
     OPEN_MENU: '화면 열기', UI_INPUT: '입력', UI_ACTION: '버튼/처리', VERIFY_UI: '화면 확인', API_CALL: 'API 호출',
-    MQ_SEND: 'MQ 발행', BATCH_RUN: '배치 실행', VERIFY_DB: 'DB 확인', VERIFY_EXT: '외부 연계 확인',
+    MQ_SEND: 'MQ 발행', BATCH_RUN: '배치 실행', VERIFY_DB: 'DB 확인', VERIFY_EXT: '외부 연계 확인', VERIFY_DIFF: '전후 비교',
   };
   const TABS = [['run', '실행'], ['runs', '실행 이력'], ['results', '결과 조회']];
   const timers = new Set();
@@ -397,7 +397,7 @@
     opts.appendChild(modeHint);
     const syncMode = () => {
       modeHint.textContent = {
-        AUTO: 'API·버튼 처리 단계는 대상 서버에 HTTP 요청으로 실행하고, DB 확인은 검증 SQL로 판정합니다. 화면만 확인하는 단계·MQ·배치는 사람 확인을 기다립니다.',
+        AUTO: 'API·버튼 처리 단계는 대상 서버에 HTTP 요청으로 실행하고, DB 확인은 검증 SQL로 판정합니다. 배치는 시스템 규칙의 실행 요청으로 실행하고 실행 전후 데이터를 비교합니다. 화면만 확인하는 단계와 MQ는 사람 확인을 기다립니다.',
         ASSIST: '화면 조작 단계마다 안내(메뉴·입력값·버튼·기대 결과)를 보여주고 사람이 판정합니다. DB 확인 단계는 자동으로 판정합니다.',
         MANUAL: '모든 단계를 사람이 수행·판정합니다 (DB 확인 단계는 검증 DB가 있으면 자동). 환경 없이도 실행할 수 있습니다.',
       }[modeSel.value];
@@ -812,6 +812,7 @@
       sb.appendChild(stepView(r, sp, s, queries.filter((q) => q.stepSeq === sp.seq),
         (d.evidence || []).filter((e) => e.stepSeq === sp.seq && e.kind === 'SCREENSHOT')));
     }
+    if (d.diffs && d.diffs.length) main.appendChild(diffBox(d.diffs));
     if (!specSteps.length) sb.appendChild(el('p', 'ex-empty', r.execMode === 'MANUAL' && !r.execRunId ? '수동 등록 결과입니다 (단계 기록 없음).' : '단계 없음'));
 
     // evidence + defects + history
@@ -910,6 +911,46 @@
     if (shots && shots.length) body.appendChild(shotsView(shots));
     for (const q of qs) body.appendChild(queryView(q));
     return w;
+  }
+
+  /** Rows a batch changed, per table; opened on demand. The cleanup SQL is text only: a person runs it. */
+  function diffBox(diffs) {
+    const ROLE = { WRITE: '처리 대상', READ: '읽기만', SIDE: '실행 기록' };
+    const b = el('div', 'ex-box');
+    b.dataset.testid = 'ex-diffs';
+    b.appendChild(el('h3', null, '실행 전후 데이터'));
+    const wrap = el('div', 'ex-scroll');
+    const t = table(['회차', '테이블', '구분', '실행 전', '실행 후', '추가', '변경', '삭제', '비고']);
+    const changed = (x) => (x.compareKind === 'COUNT' ? x.beforeCnt !== x.afterCnt : x.insCnt + x.updCnt + x.delCnt > 0);
+    const same = diffs.filter((x) => x.tableRole === 'READ' && x.compareKind !== 'ERROR' && !changed(x));
+    diffs.filter((x) => !same.includes(x)).forEach((x) => row(t, [x.runNo, x.tableName, ROLE[x.tableRole], x.beforeCnt, x.afterCnt, x.insCnt, x.updCnt, x.delCnt, x.note],
+      changed(x) ? 'sel' : null));
+    wrap.appendChild(t);
+    b.appendChild(wrap);
+    if (same.length) {
+      const det = el('details');
+      det.append(el('summary', null, '읽기만 하는 테이블 비교 ' + same.length + '건: 변화 없음'), el('p', 'muted', [...new Set(same.map((x) => x.tableName))].join(', ')));
+      b.appendChild(det);
+    }
+    const rowText = (r) => Object.entries(r).filter(([, v]) => v != null).map(([k, v]) => k + '=' + v).join(', ');
+    for (const x of diffs.filter((y) => y.rows)) {
+      const det = el('details');
+      det.appendChild(el('summary', null, x.tableName + (x.runNo > 1 ? ' (' + x.runNo + '회차)' : '') + ' 바뀐 행 보기'));
+      [['inserted', '추가'], ['deleted', '삭제']].forEach(([k, label]) => (x.rows[k] || []).forEach((r) => det.appendChild(el('p', null, label + ': ' + rowText(r)))));
+      (x.rows.updated || []).forEach((r) => det.appendChild(el('p', null, '변경: ' + rowText(r.key) + ' · '
+        + Object.keys(r.before).map((c) => c + ' ' + (r.before[c] ?? '(없음)') + ' → ' + (r.after[c] ?? '(없음)')).join(', '))));
+      b.appendChild(det);
+    }
+    const sql = diffs.filter((x) => x.cleanupSql).reverse().map((x) => '-- ' + x.tableName + (x.runNo > 1 ? ' ' + x.runNo + '회차' : '') + '\n' + x.cleanupSql);
+    if (sql.length) {
+      const det = el('details');
+      det.append(el('summary', null, '추가된 행 정리 SQL'),
+        el('p', 'ex-hint', 'Test Manager는 이 SQL을 실행하지 않습니다. 업무 DB 계정으로 확인한 뒤 직접 실행하세요. 외래 키가 있으면 순서를 바꿔야 할 수 있습니다.'),
+        pre(sql.join('\n\n')));
+      b.appendChild(det);
+    }
+    b.appendChild(el('p', 'ex-hint', '개인정보로 지정된 값은 ****로 표시합니다. 비교는 가리기 전 값으로 했습니다.'));
+    return b;
   }
 
   /** What the browser runner (Phase 4) or the HTTP rule observed: page, HTTP status, dialogs, messages, input fields. */

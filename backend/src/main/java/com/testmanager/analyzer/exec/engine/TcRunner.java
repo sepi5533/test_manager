@@ -49,6 +49,10 @@ public class TcRunner {
         /** Registers a file the runner wrote (SCREENSHOT / DOM) as evidence of step {@code stepSeq}. */
         default void evidence(int stepSeq, String kind, String filePath) {
         }
+
+        /** Stores what a batch changed in one table. */
+        default void diff(int stepSeq, DbSnapshot.Diff diff) {
+        }
     }
 
     public record Outcome(String status, String summary) {
@@ -79,6 +83,17 @@ public class TcRunner {
     /** entryUrl (menu), screenUrl (screen of the steps), elements {name → [locator]} of that screen. */
     private Map<String, Object> ui = Map.of();
     private UiDriver browser;
+    private BatchRules batchRules;
+    private com.testmanager.analyzer.exec.mail.MockMailServer mail;
+    /** Result of the BATCH_RUN step, judged by the VERIFY_DIFF step after it. */
+    private BatchExecutor.Result batch;
+
+    /** Batches run through the system's own request; without rules (or a request in them) a person runs them. */
+    public TcRunner withBatch(BatchRules rules, com.testmanager.analyzer.exec.mail.MockMailServer mailServer) {
+        this.batchRules = rules;
+        this.mail = mailServer;
+        return this;
+    }
 
     /** Phase 4: UI steps of an AUTO run of a UI-channel TC go to a browser instead of HTTP calls. */
     public TcRunner withUi(UiDriver.Factory factory, Map<String, Object> uiTargets) {
@@ -270,8 +285,39 @@ public class TcRunner {
                 }
                 return waitUser(st, g, suggestion);
             }
-            case "MQ_SEND", "BATCH_RUN" -> {
-                return waitUser(st, guide(st, ("MQ_SEND".equals(action) ? "메시지를 발행" : "배치를 실행") + "한 뒤 완료를 누르세요 (자동 실행 미지원)"), null);
+            case "MQ_SEND" -> {
+                return waitUser(st, guide(st, "메시지를 발행한 뒤 완료를 누르세요 (자동 실행 미지원)"), null);
+            }
+            case "BATCH_RUN" -> {
+                // a step without a registered ID (generated from a flow) cannot fill the request
+                if (manual || batchRules == null || !batchRules.runnable() || map(st.get("target")).get("registryId") == null) {
+                    return waitUser(st, guide(st, "배치를 실행한 뒤 완료를 누르세요" + (manual ? "" : " (자동 실행 요청이 없음: 규칙 target.batch-request, 배치 ID)")), null);
+                }
+                Map<String, Object> in = inputOf(st);
+                if (in == null) {
+                    return false; // BLOCK recorded inside
+                }
+                long t0 = System.currentTimeMillis();
+                batch = new BatchExecutor(batchRules, env, http, ctx, db, mail, Math.max(200, cfg.getVerifyIntervalMs()), this::response)
+                        .run(map(st.get("target")), in);
+                batch.diffs().forEach(d -> sink.diff(num(st.get("seq")), d));
+                ctx.input.putAll(in);
+                if (!"PASS".equals(batch.status())) {
+                    ctx.actionOutcome = batch.status();
+                }
+                record(st, batch.status(), "AUTO", batch.message(), batch.request(), batch.response(), null, null, System.currentTimeMillis() - t0);
+                return false;
+            }
+            case "VERIFY_DIFF" -> {
+                if (batch == null) {
+                    return waitUser(st, guide(st, "배치를 자동으로 실행하지 않아 전후 비교가 없습니다. 데이터를 직접 확인하고 판정하세요"), null);
+                }
+                BatchExecutor.Verdict v = BatchExecutor.judgeChanges(batch, map(map(st.get("target")).get("expect")));
+                if ("WAIT".equals(v.status())) {
+                    return waitUser(st, guide(st, v.message() + ". 아래 데이터 변화를 보고 판정하세요"), null);
+                }
+                record(st, v.status(), "AUTO", v.message(), null, null, null, null, 0);
+                return false;
             }
             case "VERIFY_DB" -> {
                 return verifyDb(st);
@@ -1691,7 +1737,8 @@ public class TcRunner {
                     break;
                 }
                 // automatic HTTP outcomes are inverted for exception TCs; a person judges against the step's expected result
-                if (exception && ("AUTO".equals(s.get("executedBy")) || "RUNNER".equals(s.get("executedBy")))) {
+                // (a batch step already compares the outcome with what it expects)
+                if (exception && !"BATCH_RUN".equals(action) && ("AUTO".equals(s.get("executedBy")) || "RUNNER".equals(s.get("executedBy")))) {
                     if ("PASS".equals(status)) {
                         verdict = "FAIL";
                         failStep = seq;

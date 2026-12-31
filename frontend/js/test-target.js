@@ -245,6 +245,8 @@
     }
     if (x.source && x.source.code) part('소스 보기', el('pre', 'ex-pre', x.source.code));
 
+    if (x.type === 'BATCH' && x.registryState === 'MATCHED' && x.runnable !== false && !x.excluded) box.appendChild(batchCases(id));
+
     const type = select(Object.entries(TYPE).map(([k, v]) => [k, v[0] + (k === x.ruleType ? ' (규칙 분류)' : '')]), x.type);
     type.dataset.testid = 'tt-type';
     const out = input('checkbox');
@@ -271,6 +273,36 @@
       }
     }, true);
     if (saved) load();
+  }
+
+  /** Makes the draft test cases of a batch; running them is done on the execution screen. */
+  function batchCases(id) {
+    const box = el('div');
+    const day = input('date', '');
+    day.dataset.testid = 'tt-job-date';
+    const empty = input('date', '1900-01-01');
+    const msg = el('p', 'ex-hint', '정상, 대상 없음, 재실행, 월말, 윤일, 날짜 오류, 없는 배치, 동시 실행 TC를 초안으로 만듭니다. 만들기만 하고 실행하지 않습니다.');
+    const make = button('배치 테스트 케이스 만들기', 'btn-sec', async () => {
+      if (!Tg.needUser()) return;
+      make.disabled = true;
+      msg.className = 'ex-hint';
+      try {
+        const r = await Api.post(base() + '/' + id + '/batch-cases', { jobDate: day.value || null, emptyDate: empty.value || null });
+        msg.textContent = r.scenarioId + ': ' + r.created + '건을 만들었습니다' + (r.kept ? ' (이미 있는 ' + r.kept + '건은 그대로 둠)' : '') + '. ';
+        const a = el('a', null, '실행 화면 열기');
+        a.href = 'result.html#project=' + enc(project()) + '&tab=run';
+        msg.appendChild(a);
+      } catch (e) {
+        msg.className = 'tg-err';
+        msg.textContent = e.message;
+      } finally {
+        make.disabled = false;
+      }
+    }, 'tt-batch-cases');
+    const form = el('div', 'ex-form');
+    form.append(Tg.field('정상 처리 기준일 (비우면 오늘)', day), Tg.field('대상이 없는 기준일', empty));
+    box.append(el('h4', null, '배치 테스트'), form, make, msg);
+    return box;
   }
 
   // ------------------------------------------------------------------ start

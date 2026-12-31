@@ -239,6 +239,21 @@ public class ExecStore {
                 .stream().map(ExecStore::normalize).toList();
     }
 
+    public void insertDiff(String resultId, int stepSeq, com.testmanager.analyzer.exec.engine.DbSnapshot.Diff d) {
+        jdbc.update("INSERT INTO TB_TEST_DB_DIFF (RESULT_ID, STEP_SEQ, RUN_NO, TABLE_NAME, TABLE_ROLE, COMPARE_KIND, KEY_COLUMNS, BEFORE_CNT, AFTER_CNT, "
+                + "INS_CNT, UPD_CNT, DEL_CNT, ROWS_JSON, CLEANUP_SQL, NOTE) VALUES (:rid, :step, :run, :t, :role, :kind, :keys, :b, :a, :i, :u, :d, :rows, :sql, :note)",
+                new MapSqlParameterSource("rid", resultId).addValue("step", stepSeq).addValue("run", d.runNo()).addValue("t", cut(d.table(), 128))
+                        .addValue("role", d.role()).addValue("kind", d.kind()).addValue("keys", d.keys().isEmpty() ? null : String.join(", ", d.keys()))
+                        .addValue("b", d.before()).addValue("a", d.after()).addValue("i", d.inserted()).addValue("u", d.updated()).addValue("d", d.deleted())
+                        .addValue("rows", json(d.rows()), java.sql.Types.CLOB).addValue("sql", d.cleanupSql(), java.sql.Types.CLOB)
+                        .addValue("note", cut(d.note(), 1000)));
+    }
+
+    public List<Map<String, Object>> diffs(String resultId) {
+        return jdbc.queryForList("SELECT * FROM TB_TEST_DB_DIFF WHERE RESULT_ID = :id ORDER BY DIFF_ID", Map.of("id", resultId))
+                .stream().map(ExecStore::normalize).toList();
+    }
+
     // ------------------------------------------------------------------ evidence
 
     public long insertEvidence(String ownerKind, String ownerId, Integer step, String kind, String path, String name, String mime,

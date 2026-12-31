@@ -24,7 +24,7 @@ import com.testmanager.analyzer.workbench.TargetSqlService;
  * SqlGuard re-check, setReadOnly + SET TRANSACTION READ ONLY, CURRENT_SCHEMA, query timeout,
  * row cap, rollback. One connection per TC run, opened lazily.
  */
-public class DbVerifier implements AutoCloseable {
+public class DbVerifier implements AutoCloseable, DbSnapshot.Source {
 
     /** SQL failure classified as environment (BLOCK) or specification (FAIL). */
     public static final class DbFailure extends Exception {
@@ -85,6 +85,7 @@ public class DbVerifier implements AutoCloseable {
             try (PreparedStatement ps = c.prepareStatement(p.sql())) {
                 ps.setQueryTimeout(env.dbQueryTimeoutSec());
                 ps.setMaxRows(cap + 1);
+                ps.setFetchSize(Math.min(500, cap + 1));
                 for (int i = 0; i < p.names().size(); i++) {
                     ps.setObject(i + 1, binds.get(p.names().get(i)));
                 }
@@ -117,6 +118,27 @@ public class DbVerifier implements AutoCloseable {
                     || (e.getSQLState() != null && e.getSQLState().startsWith("08"));
             throw new DbFailure(block, code == 0 ? e.getSQLState() : "ORA-" + String.format("%05d", code), msg);
         }
+    }
+
+    // ------------------------------------------------------------------ table snapshots (names checked by DbSnapshot)
+
+    @Override
+    public long count(String table) throws DbFailure {
+        return Long.parseLong(run("SELECT COUNT(*) FROM " + table, Map.of(), 1).rows().get(0).get(0));
+    }
+
+    @Override
+    public List<String> keys(String table) throws DbFailure {
+        String owner = env.defaultSchema() == null || env.defaultSchema().isBlank() ? env.dbUser() : env.defaultSchema();
+        return run("SELECT c.COLUMN_NAME FROM ALL_CONSTRAINTS k JOIN ALL_CONS_COLUMNS c ON c.OWNER = k.OWNER AND c.CONSTRAINT_NAME = k.CONSTRAINT_NAME "
+                + "WHERE k.OWNER = :o AND k.TABLE_NAME = :t AND k.CONSTRAINT_TYPE = 'P' ORDER BY c.POSITION",
+                Map.of("o", String.valueOf(owner).strip().toUpperCase(Locale.ROOT), "t", table.toUpperCase(Locale.ROOT)), 32)
+                .rows().stream().map(r -> r.get(0)).toList();
+    }
+
+    @Override
+    public ExpectedJudge.Rows rows(String table, int cap) throws DbFailure {
+        return run("SELECT t.*, ROWIDTOCHAR(t.ROWID) AS TM_ROWID FROM " + table + " t", Map.of(), cap);
     }
 
     private Connection connection() throws SQLException {

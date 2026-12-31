@@ -86,7 +86,7 @@ public class FlowGenerator {
                         List.of(skip), null);
             }
             BizCodeResolver.Decision biz = BizCodeResolver.resolve(new BizCodeResolver.Target(f.getHeader().getFlowKey(), f.getUrlPath(),
-                    f.getEntryClassFqn(), f.menuPath(), existing == null ? null : existing.getBizCode()), rules(project));
+                    f.getEntryClassFqn(), f.menuPath(), existing == null ? null : existing.getBizCode()), repo.bizRules(project));
             AnalyzerProperties.Testgen tg = props.getTestgen();
             TestGenEngine.Options opt = new TestGenEngine.Options(job.maxCases() != null ? job.maxCases() : tg.getMaxCasesPerScenario(),
                     VerifySqlSynthesizer.auditPatterns(tg.getAuditColumns()), tg.getVerifySql().getMaxRows(), tg.getDefaultRoles().getDev(),
@@ -236,16 +236,6 @@ public class FlowGenerator {
         }
         report.putAll(m.report());
         return s.getScenarioId();
-    }
-
-    private List<BizCodeResolver.Rule> rules(String project) {
-        List<BizCodeResolver.Rule> out = new ArrayList<>();
-        for (Map<String, Object> r : mapper.selectBizCodes(project)) {
-            out.add(new BizCodeResolver.Rule(((Number) r.get("ruleId")).intValue(), (String) r.get("bizCode"), (String) r.get("bizName"),
-                    (String) r.get("matchType"), (String) r.get("matchValue"), ((Number) r.get("priority")).intValue(),
-                    (String) r.get("ownerId"), "Y".equals(r.get("useYn"))));
-        }
-        return out;
     }
 
     private Outcome item(Job job, long uflowId, String status, String scenarioId, String factsHash, Map<String, Object> summary,

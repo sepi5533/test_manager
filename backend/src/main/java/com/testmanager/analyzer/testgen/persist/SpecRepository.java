@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.testgen.gen.Spec;
+import com.testmanager.analyzer.testgen.naming.BizCodeResolver;
 
 /**
  * Spec tree ↔ TEST_* rows. Reads the whole scenario (cases → steps → queries); writes the cases of a
@@ -26,6 +27,17 @@ public class SpecRepository {
 
     public TestSpecMapper mapper() {
         return mapper;
+    }
+
+    /** Business code rules of a project. */
+    public List<BizCodeResolver.Rule> bizRules(String project) {
+        List<BizCodeResolver.Rule> out = new ArrayList<>();
+        for (Map<String, Object> r : mapper.selectBizCodes(project)) {
+            out.add(new BizCodeResolver.Rule(((Number) r.get("ruleId")).intValue(), (String) r.get("bizCode"), (String) r.get("bizName"),
+                    (String) r.get("matchType"), (String) r.get("matchValue"), ((Number) r.get("priority")).intValue(),
+                    (String) r.get("ownerId"), "Y".equals(r.get("useYn"))));
+        }
+        return out;
     }
 
     public Spec.Scenario load(String scenarioId) {

@@ -63,7 +63,7 @@ table.ex-table tr.invalid td { color: #9ca3af; text-decoration: line-through; }
 .ex-ai .note { color: var(--muted); font-size: 0.76rem; }
 .ex-kv { border-collapse: collapse; font-size: 0.8rem; margin: 0.25rem 0; }
 .ex-kv th, .ex-kv td { border: 1px solid var(--border); padding: 0.15rem 0.45rem; text-align: left; vertical-align: top; }
-.ex-kv th { background: #F8F8F8; color: var(--muted); font-weight: 600; }
+.ex-kv th { white-space: nowrap; background: #F8F8F8; color: var(--muted); font-weight: 600; }
 .ex-judge li.ok { color: #166534; } .ex-judge li.ng { color: #991b1b; font-weight: 600; }
 .ex-judge { margin: 0.2rem 0; padding-left: 1.1rem; font-size: 0.8rem; }
 .b-pass { background: #dcfce7; color: #166534; border-color: #86efac; }

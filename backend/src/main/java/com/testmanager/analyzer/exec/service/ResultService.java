@@ -132,6 +132,11 @@ public class ResultService {
         out.put("steps", steps);
         out.put("queries", qs);
         out.put("evidence", store.evidence("RESULT", resultId));
+        out.put("diffs", store.diffs(resultId).stream().map(x -> {
+            Map<String, Object> m = new LinkedHashMap<>(x);
+            m.put("rows", parse(m.remove("rowsJson")));
+            return m;
+        }).toList());
         out.put("defects", store.jdbc().queryForList("SELECT d.DEFECT_ID, d.DEFECT_TITLE, d.STATUS, d.SEVERITY, r.RELATION FROM TB_TEST_DEFECT_RESULT r "
                 + "JOIN TEST_DEFECT_MGMT d ON d.DEFECT_ID = r.DEFECT_ID WHERE r.RESULT_ID = :id ORDER BY d.DEFECT_ID", Map.of("id", resultId))
                 .stream().map(ExecStore::normalize).toList());

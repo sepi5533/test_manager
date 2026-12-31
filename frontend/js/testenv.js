@@ -298,4 +298,29 @@
   }));
 
   loadProjects();
+  // ------------------------------------------------------------------ mock mail server
+
+  async function mail(call) {
+    const state = $('set-mail-state');
+    try {
+      const m = await call();
+      $('set-mail-toggle').textContent = m.running ? '끄기' : '켜기';
+      $('set-mail-toggle').dataset.on = m.running ? 'Y' : '';
+      state.textContent = m.running ? '켜짐 · 포트 ' + m.port + ' · 받은 메일 ' + m.mails.length + '건' : '꺼짐';
+      const list = $('set-mail-list');
+      list.textContent = '';
+      m.mails.forEach((x) => {
+        const li = document.createElement('li');
+        li.textContent = x.receivedAt.replace('T', ' ') + ' · ' + x.to.join(', ') + ' · ' + x.subject;
+        list.appendChild(li);
+      });
+    } catch (e) {
+      state.textContent = e.message;
+    }
+  }
+  const loadMail = () => mail(() => Api.get('/api/v1/mock-mail'));
+  $('set-mail').addEventListener('toggle', () => $('set-mail').open && loadMail());
+  $('set-mail-load').addEventListener('click', loadMail);
+  $('set-mail-toggle').addEventListener('click', (e) => mail(() => Api.post(e.target.dataset.on ? '/api/v1/mock-mail/stop'
+    : '/api/v1/mock-mail/start?port=' + encodeURIComponent($('set-mail-port').value))));
 })();

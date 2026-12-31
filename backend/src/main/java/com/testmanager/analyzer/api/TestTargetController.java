@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.testmanager.analyzer.target.BatchTestService;
 import com.testmanager.analyzer.target.TestTargetService;
 
 /** Test targets without a screen: batch, external interfaces, APIs no screen calls and common functions. */
@@ -20,9 +21,11 @@ import com.testmanager.analyzer.target.TestTargetService;
 public class TestTargetController {
 
     private final TestTargetService targets;
+    private final BatchTestService batches;
 
-    public TestTargetController(TestTargetService targets) {
+    public TestTargetController(TestTargetService targets, BatchTestService batches) {
         this.targets = targets;
+        this.batches = batches;
     }
 
     @GetMapping
@@ -42,6 +45,13 @@ public class TestTargetController {
     public Map<String, Object> decide(@PathVariable String code, @PathVariable long targetId, @RequestBody Map<String, Object> body,
                                       @RequestHeader(value = "X-User", required = false) String user) {
         return targets.decide(code, targetId, body, user);
+    }
+
+    /** Draft scenario and test cases of a batch: body {jobDate?, emptyDate?}. */
+    @PostMapping("/{targetId}/batch-cases")
+    public Map<String, Object> batchCases(@PathVariable String code, @PathVariable long targetId, @RequestBody(required = false) Map<String, Object> body,
+                                          @RequestHeader(value = "X-User", required = false) String user) {
+        return batches.create(code, targetId, body, user);
     }
 
     /** Builds the list again with the rules as they are now; the analysis itself is not repeated. */
