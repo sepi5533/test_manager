@@ -45,10 +45,10 @@ import com.testmanager.analyzer.userflow.persist.UserFlowMapper;
 public class TestSpecService {
 
     static final Set<String> TYPES = Set.of("NORMAL", "ALTERNATE", "EXCEPTION", "BOUNDARY");
-    static final Set<String> CHANNELS = Set.of("UI", "API", "MQ", "BATCH");
+    static final Set<String> CHANNELS = Set.of("UI", "API", "MQ", "BATCH", "UNIT");
     static final Set<String> PRIORITIES = Set.of("H", "M", "L");
     static final Set<String> EXPECTS = Set.of("REFLECTED", "NOT_REFLECTED", "ERROR_LOGGED");
-    static final Set<String> ACTIONS = Set.of("OPEN_MENU", "UI_INPUT", "UI_ACTION", "API_CALL", "MQ_SEND", "BATCH_RUN", "VERIFY_DB",
+    static final Set<String> ACTIONS = Set.of("OPEN_MENU", "UI_INPUT", "UI_ACTION", "API_CALL", "MQ_SEND", "BATCH_RUN", "UNIT_CALL", "VERIFY_DB",
             "VERIFY_EXT", "VERIFY_UI", "VERIFY_DIFF");
     static final Set<String> MATCH_TYPES = Set.of("URL_PREFIX", "PACKAGE_PREFIX", "MENU_PATH_PREFIX", "FLOW_KEY");
     static final long MAX_CSV_BYTES = 10L * 1024 * 1024;
@@ -195,7 +195,7 @@ public class TestSpecService {
                 if (v != null && v.isBlank()) {
                     v = null;
                 }
-                if ("testType".equals(k) && v != null && !Set.of("FUNC", "INTEGRATION", "BATCH", "SECURITY").contains(v)) {
+                if ("testType".equals(k) && v != null && !Set.of("FUNC", "INTEGRATION", "BATCH", "SECURITY", "API", "UNIT").contains(v)) {
                     throw invalid("testType 값 오류: " + v);
                 }
                 if ("riskLevel".equals(k) && v != null && !PRIORITIES.contains(v)) {

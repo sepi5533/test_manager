@@ -40,18 +40,7 @@ public class ApiTestService {
     /** body {targetIds: [..]} → {scenarios, created, kept, items: [{targetId, name, scenarioId, created, kept} | {.., skipped}]}. */
     public Map<String, Object> create(String code, Map<String, Object> body, String user) {
         String u = SysValues.requireUser(user);
-        Set<Long> ids = new LinkedHashSet<>();
-        if (body != null && body.get("targetIds") instanceof List<?> l) {
-            for (Object o : l) {
-                if (!(o instanceof Number n)) {
-                    throw SysValues.bad("targetIds는 숫자 목록이어야 합니다");
-                }
-                ids.add(n.longValue());
-            }
-        }
-        if (ids.isEmpty() || ids.size() > MAX) {
-            throw SysValues.bad("대상을 1개 이상 " + MAX + "개 이하로 고르세요");
-        }
+        Set<Long> ids = ids(body, MAX);
         Map<Long, Map<Long, List<Long>>> calls = new HashMap<>(); // RUN → caller → callees
         List<Map<String, Object>> items = new ArrayList<>();
         int made = 0;
@@ -87,6 +76,23 @@ public class ApiTestService {
         out.put("kept", kept);
         out.put("items", items);
         return out;
+    }
+
+    /** targetIds of a request body. */
+    static Set<Long> ids(Map<String, Object> body, int max) {
+        Set<Long> ids = new LinkedHashSet<>();
+        if (body != null && body.get("targetIds") instanceof List<?> l) {
+            for (Object o : l) {
+                if (!(o instanceof Number n)) {
+                    throw SysValues.bad("targetIds는 숫자 목록이어야 합니다");
+                }
+                ids.add(n.longValue());
+            }
+        }
+        if (ids.isEmpty() || ids.size() > max) {
+            throw SysValues.bad("대상을 1개 이상 " + max + "개 이하로 고르세요");
+        }
+        return ids;
     }
 
     private static String unfit(Map<String, Object> t) {

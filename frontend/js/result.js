@@ -24,7 +24,7 @@
   const BY = { AUTO: '자동', USER: '사람', AI: 'AI', RUNNER: '실행기' };
   const ACTION = { PREP: '데이터 준비',
     OPEN_MENU: '화면 열기', UI_INPUT: '입력', UI_ACTION: '버튼/처리', VERIFY_UI: '화면 확인', API_CALL: 'API 호출',
-    MQ_SEND: 'MQ 발행', BATCH_RUN: '배치 실행', VERIFY_DB: 'DB 확인', VERIFY_EXT: '외부 연계 확인', VERIFY_DIFF: '전후 비교',
+    MQ_SEND: 'MQ 발행', BATCH_RUN: '배치 실행', UNIT_CALL: 'JUnit 실행', VERIFY_DB: 'DB 확인', VERIFY_EXT: '외부 연계 확인', VERIFY_DIFF: '전후 비교',
   };
   const TABS = [['run', '실행'], ['runs', '실행 이력'], ['results', '결과 조회']];
   const timers = new Set();
@@ -890,7 +890,8 @@
     if (s && s.userNote) body.appendChild(el('p', null, '판정 메모: ' + s.userNote));
     if (waiting) body.appendChild(assistPanel(r, sp, s));
     if (s && s.aiSuggest && !waiting) body.appendChild(suggestion(s.aiSuggest));
-    if (s && s.request && !waiting) {
+    if (s && s.response && s.response.diff) body.appendChild(unitView(s.request || {}, s.response));
+    if (s && s.request && !waiting && !(s.response && s.response.diff)) {
       body.appendChild(el('b', null, s.status === 'WAITING_USER' || s.executedBy === 'USER' ? '안내' : '요청'));
       body.appendChild(pre(s.request));
     }
@@ -904,13 +905,39 @@
       body.appendChild(el('b', null, '응답 HTTP ' + s.response.status + (s.response.title ? ' · ' + s.response.title : '')));
       if (s.response.alerts) body.appendChild(el('p', 'tg-err', 'alert: ' + s.response.alerts.join(' / ')));
       body.appendChild(pre(s.response.bodyHead || ''));
-    } else if (s && s.response && !waiting) {
+    } else if (s && s.response && !waiting && !s.response.diff) {
       body.appendChild(browserView(s.response));
     }
     if (s && s.decision && s.decision.source === 'RULE') body.appendChild(ruleView(s.decision));
     if (shots && shots.length) body.appendChild(shotsView(shots));
     for (const q of qs) body.appendChild(queryView(q));
     return w;
+  }
+
+  /** A method run as a JUnit test: input values, then expected and actual result per item, differences first. */
+  function unitView(q, r) {
+    const b = el('div');
+    b.dataset.testid = 'ex-unit';
+    const name = (p) => p.replace(/^return/, '반환값').replace(/^throws/, '예외').replace(/^calls/, '의존 서비스 호출');
+    const val = (x, k) => (x[k] == null ? '' : x[k]) + (x[k + 'Type'] && x[k + 'Type'] !== '목록' ? ' (' + x[k + 'Type'] + ')' : '');
+    const put = (title, t) => {
+      const wrap = el('div', 'ex-scroll');
+      wrap.appendChild(t);
+      b.append(el('b', null, title), wrap);
+    };
+    (q.notes || []).forEach((n) => b.appendChild(el('p', 'tg-err', n)));
+    if ((q.inputs || []).length) {
+      const t = table(['입력값', '타입', '값']);
+      q.inputs.forEach((x) => row(t, [x.path, x.type, x.value]));
+      put('입력값', t);
+    }
+    const t = table(['항목', '기대값', '실제값', '판정']);
+    const J = { SAME: '일치', DIFF: '불일치', SKIP: '비교 제외' };
+    r.diff.slice().sort((x, y) => (y.result === 'DIFF') - (x.result === 'DIFF'))
+      .forEach((x) => row(t, [name(x.path), val(x, 'want'), val(x, 'got'), el('span', x.result === 'DIFF' ? 'tg-err' : null, J[x.result])], x.result === 'DIFF' ? 'sel' : null));
+    put('기대값과 실제값', t);
+    if (r.thrownAt) b.appendChild(el('p', 'muted', '예외 발생 위치: ' + r.thrownAt.join(' ← ')));
+    return b;
   }
 
   /** Rows a batch changed, per table; opened on demand. The cleanup SQL is text only: a person runs it. */

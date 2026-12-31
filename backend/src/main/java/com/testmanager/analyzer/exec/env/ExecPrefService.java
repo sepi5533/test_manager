@@ -68,7 +68,7 @@ public class ExecPrefService {
     /** AUTO is possible only where a runner exists; returns null when allowed, else the reason. */
     static String autoBlocked(String channel) {
         return switch (channel == null ? "" : channel) {
-            case "MQ", "BATCH" -> channel + " 채널은 자동 실행기가 없어 자동 실행할 수 없습니다";
+            case "MQ", "BATCH", "UNIT" -> channel + " 채널은 자동 실행기가 없어 자동 실행할 수 없습니다";
             default -> null;
         };
     }

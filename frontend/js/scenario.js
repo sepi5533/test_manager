@@ -8,7 +8,7 @@
   const { $, el, button, dt, badge, field, input, select } = Tg;
   const TYPES = [['NORMAL', '정상'], ['ALTERNATE', '대안'], ['EXCEPTION', '예외'], ['BOUNDARY', '경계']];
   const PRIOS = [['H', '높음'], ['M', '보통'], ['L', '낮음']];
-  const CHANNELS = ['UI', 'API', 'MQ', 'BATCH'];
+  const CHANNELS = ['UI', 'API', 'MQ', 'BATCH', 'UNIT'];
   const EXPECTS = [['REFLECTED', '반영됨'], ['NOT_REFLECTED', '반영 안 됨'], ['ERROR_LOGGED', '오류 기록']];
 
   let listTable = null;

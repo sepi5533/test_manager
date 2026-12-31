@@ -79,6 +79,8 @@ public final class RuleCatalog {
         add("target.active-profiles", "TARGET", Type.LIST, REPLACE, "테스트 환경의 Spring 프로필", "NONE", null, "[\"local\", \"customer-a\"]");
         add("target.external-api-paths", "TARGET", Type.LIST, REPLACE, "외부 시스템이 호출하는 API 주소 (패턴)", "NONE", null, "[\"/api/external/**\"]");
         add("target.api-success", "TARGET", Type.TEXT, REPLACE, "API 성공 판단 (응답 경로=값)", "NONE", null, "\"success=true\"");
+        add("target.unit-project-dir", "TARGET", Type.TEXT, REPLACE, "JUnit 실행: 빌드한 대상 시스템 폴더", "NONE", null, "\"D:/work/target-system/backend\"");
+        add("target.unit-classpath", "TARGET", Type.LIST, REPLACE, "JUnit 실행: 라이브러리 경로", "NONE", null, "[\"D:/work/target-system/lib/*\"]");
         add("target.batch-name-method", "TARGET", Type.TEXT, REPLACE, "배치 등록 이름을 돌려주는 메서드", "NONE", null, "\"executableName\"");
         add("target.batch-registry-sql", "TARGET", Type.TEXT, REPLACE, "배치 등록 목록 조회 SQL (업무 DB, 조회만)", "NONE", null,
                 "\"SELECT BATCH_ID, BATCH_NM, JOB_EXECUT, USE_AT FROM TB_COSY_BATCH\"");

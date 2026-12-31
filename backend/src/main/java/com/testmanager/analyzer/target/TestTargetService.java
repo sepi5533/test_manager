@@ -229,6 +229,7 @@ public class TestTargetService {
 
     // ------------------------------------------------------------ reading
 
+    /** LAST_RESULT / LAST_TRIAL: the worst of the latest result of each test case. */
     private static final String ROWS = """
             SELECT t.TARGET_ID, t.RUN_ID, t.TARGET_KEY, t.METHOD_ID, t.FLOW_ID, t.TARGET_TYPE, t.SUB_KIND, t.TRAITS, t.TARGET_NAME, t.MODULE_CODE,
                    md.MODULE_NAME, t.RUN_CONDITION, t.CALLER_COUNT, t.READ_TABLES, t.WRITE_TABLES, t.LINK_STATUS, t.UNUSED_HINT, t.LINK_CAUSE, t.LINK_NOTE, t.EXEC_NAME,
@@ -237,14 +238,22 @@ public class TestTargetService {
                    m.CLASS_FQN, m.METHOD_NAME, m.FILE_PATH, m.BEGIN_LINE, m.ENTRY_DETAIL, m.HTTP_METHOD, m.URL_PATH, r.FINAL_RISK,
                    (SELECT COUNT(*) FROM TEST_SCENARIO_MASTER s JOIN TEST_CASE_SPEC c ON c.SCENARIO_ID = s.SCENARIO_ID AND c.STATUS <> 'RETIRED'
                      WHERE s.PROJECT_CODE = t.SYSTEM_CODE AND s.FLOW_KEY_HASH = t.TARGET_KEY_HASH) AS TC_COUNT,
-                   (SELECT MAX(x.EXEC_STATUS) KEEP (DENSE_RANK LAST ORDER BY x.EXEC_DATE) FROM TEST_SCENARIO_MASTER s
-                      JOIN TEST_EXEC_RESULT x ON x.SCENARIO_ID = s.SCENARIO_ID AND x.PROJECT_CODE = s.PROJECT_CODE AND x.VALID_YN = 'Y' AND x.RESULT_KIND = 'OFFICIAL'
-                     WHERE s.PROJECT_CODE = t.SYSTEM_CODE AND s.FLOW_KEY_HASH = t.TARGET_KEY_HASH) AS LAST_RESULT
+                   w.LAST_RESULT,
+                   w.LAST_TRIAL
               FROM TB_TEST_TARGET t
               LEFT JOIN TB_TEST_TARGET_DECISION d ON d.SYSTEM_CODE = t.SYSTEM_CODE AND d.TARGET_KEY_HASH = t.TARGET_KEY_HASH
               LEFT JOIN TB_SYS_MODULE md ON md.SYSTEM_CODE = t.SYSTEM_CODE AND md.MODULE_CODE = t.MODULE_CODE
               LEFT JOIN TB_SRC_METHOD m ON m.METHOD_ID = t.METHOD_ID
               LEFT JOIN TB_FLOW_RISK r ON r.FLOW_ID = t.FLOW_ID
+              LEFT JOIN (SELECT PROJECT_CODE, FLOW_KEY_HASH,
+                                MIN(CASE WHEN RESULT_KIND = 'OFFICIAL' THEN EXEC_STATUS END) KEEP (DENSE_RANK FIRST ORDER BY CASE WHEN RESULT_KIND = 'OFFICIAL' THEN 0 ELSE 1 END, RNK) AS LAST_RESULT,
+                                MIN(CASE WHEN RESULT_KIND = 'TRIAL' THEN EXEC_STATUS END) KEEP (DENSE_RANK FIRST ORDER BY CASE WHEN RESULT_KIND = 'TRIAL' THEN 0 ELSE 1 END, RNK) AS LAST_TRIAL
+                           FROM (SELECT s.PROJECT_CODE, s.FLOW_KEY_HASH, x.RESULT_KIND, x.EXEC_STATUS,
+                                        CASE x.EXEC_STATUS WHEN 'FAIL' THEN 1 WHEN 'BLOCK' THEN 2 WHEN 'WAITING' THEN 3 WHEN 'PASS' THEN 5 ELSE 4 END AS RNK,
+                                        ROW_NUMBER() OVER (PARTITION BY x.TC_ID, x.RESULT_KIND ORDER BY x.EXEC_DATE DESC, x.RESULT_ID DESC) AS RN
+                                   FROM TEST_SCENARIO_MASTER s JOIN TEST_CASE_SPEC c ON c.SCENARIO_ID = s.SCENARIO_ID AND c.STATUS <> 'RETIRED'
+                                   JOIN TEST_EXEC_RESULT x ON x.TC_ID = c.TC_ID AND x.PROJECT_CODE = s.PROJECT_CODE AND x.VALID_YN = 'Y')
+                          WHERE RN = 1 GROUP BY PROJECT_CODE, FLOW_KEY_HASH) w ON w.PROJECT_CODE = t.SYSTEM_CODE AND w.FLOW_KEY_HASH = t.TARGET_KEY_HASH
             """;
 
     /** Values of the state filter. */
@@ -490,6 +499,7 @@ public class TestTargetService {
         m.put("risk", r.get("FINAL_RISK"));
         m.put("tcCount", r.get("TC_COUNT"));
         m.put("lastResult", r.get("LAST_RESULT"));
+        m.put("lastTrial", r.get("LAST_TRIAL"));
         m.put("excluded", "Y".equals(r.get("EXCLUDED_YN")));
         m.put("reason", r.get("REASON"));
         m.put("decidedBy", r.get("DECIDED_BY"));
@@ -516,7 +526,7 @@ public class TestTargetService {
             m.put("total", of.size());
             m.put("excluded", of.size() - in.size());
             m.put("withTc", in.stream().filter(t -> !inState(t, "NO_TC")).count());
-            m.put("executed", in.stream().filter(t -> t.get("lastResult") != null).count());
+            m.put("executed", in.stream().filter(t -> t.get("lastResult") != null || t.get("lastTrial") != null).count());
             m.put("failed", in.stream().filter(t -> inState(t, "FAILED")).count());
             out.add(m);
         }
@@ -554,7 +564,7 @@ public class TestTargetService {
             case "WRITES" -> !((List<?>) t.get("writeTables")).isEmpty();
             case "NO_TC" -> t.get("tcCount") == null || ((Number) t.get("tcCount")).intValue() == 0;
             case "READ_ONLY" -> Boolean.TRUE.equals(t.get("readOnly"));
-            case "FAILED" -> "FAIL".equals(t.get("lastResult"));
+            case "FAILED" -> "FAIL".equals(t.get("lastResult") != null ? t.get("lastResult") : t.get("lastTrial")); // a trial counts until there is an official one
             default -> true;
         };
     }

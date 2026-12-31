@@ -156,6 +156,10 @@ public class AnalyzerProperties {
         private String batchSuccess = "";
         /** Path of the batch's own message in the response. */
         private String batchMessage = "";
+        /** Folder of the built target (pom.xml, target/classes) for JUnit tests; empty = the analyzed source folder. */
+        private String unitProjectDir = "";
+        /** Class path entries (jar, folder, folder/*) for JUnit tests; empty = asked from Maven. */
+        private List<String> unitClasspath = new ArrayList<>();
         /** URL patterns (Ant style) of endpoints other systems call. */
         private List<String> externalApiPaths = new ArrayList<>();
         /** "path=value" of a JSON response when an API did its work; empty = the HTTP status decides. */
@@ -617,6 +621,19 @@ public class AnalyzerProperties {
         /** AUTO mode, VERIFY_UI without a browser: confirm a clear rule verdict instead of waiting for a person. */
         private boolean uiRuleAutoConfirm = true;
         private Playwright playwright = new Playwright();
+        private Unit unit = new Unit();
+    }
+
+    /** Common functions run as JUnit tests in a process of their own. */
+    @Getter
+    @Setter
+    public static class Unit {
+        /** JDK the tests run with; empty = the one this server runs with. It must read the target's class version. */
+        private String javaHome = "";
+        /** Maven that lists the target's libraries; empty = the target's own mvnw, this project's mvnw, or mvn on the PATH. */
+        private String mavenCommand = "";
+        private int timeoutSeconds = 90;
+        private int maxHeapMb = 512;
     }
 
     /** Step 5 Phase 4: UI steps of AUTO runs in Chromium through runner/tm-runner.js (step5_autotest_design_plan 12). */

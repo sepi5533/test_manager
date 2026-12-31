@@ -25,8 +25,9 @@ final class PageEvidence {
 
     private static final int ROWS_SHOWN = 10;
     private static final int BODY_SHOWN = 3000;
+    private static final int ITEMS_SHOWN = 200;
     private static final Map<String, String> ROLE = Map.of("WRITE", "처리 대상", "READ", "읽기만", "SIDE", "실행 기록");
-    private static final Map<String, String> ACTION = Map.of("BATCH_RUN", "배치 실행", "API_CALL", "API 호출", "VERIFY_DIFF", "전후 비교", "VERIFY_DB", "DB 확인");
+    private static final Map<String, String> ACTION = Map.of("BATCH_RUN", "배치 실행", "API_CALL", "API 호출", "UNIT_CALL", "JUnit 실행", "VERIFY_DIFF", "전후 비교", "VERIFY_DB", "DB 확인");
     private static final Map<String, String> MODE = Map.of("ONCE", "한 번 실행", "TWICE", "이어서 두 번 실행", "PARALLEL", "동시에 두 번 요청");
 
     private PageEvidence() {
@@ -37,10 +38,14 @@ final class PageEvidence {
         Files.createDirectories(dir);
         Map<String, Object> data = data(result, steps, diffs);
         byte[] json = JsonUtil.toJson(data).getBytes(StandardCharsets.UTF_8);
-        String name = api(data) ? "api_result" : "batch_result";
+        String name = unit(data) ? "unit_result" : api(data) ? "api_result" : "batch_result";
         Files.write(dir.resolve(name + ".json"), json);
         Files.writeString(dir.resolve(name + ".html"), page(data, sha256(json), name + ".json"), StandardCharsets.UTF_8);
         return name;
+    }
+
+    private static boolean unit(Map<String, Object> d) {
+        return "UNIT".equals(d.get("channel"));
     }
 
     private static boolean api(Map<String, Object> d) {
@@ -104,9 +109,9 @@ final class PageEvidence {
                 .append("body{font:14px/1.5 'Malgun Gothic','Noto Sans KR',sans-serif;color:#222;margin:24px;width:1150px}h1{font-size:20px;margin:0 0 4px}")
                 .append("h2{font-size:16px;margin:22px 0 6px}table{border-collapse:collapse;width:100%;margin:4px 0}th,td{border:1px solid #ccc;padding:4px 7px;")
                 .append("text-align:left;vertical-align:top;word-break:break-all}th{background:#f3f5f8;white-space:nowrap}.n{text-align:right}")
-                .append(".k{color:#555}.PASS{color:#0a7a2f}.FAIL{color:#c0271c}.BLOCK{color:#9a6700}b.v{font-size:18px}.f{color:#666;font-size:12px}</style></head><body>");
-        String what = api(d) ? "API" : "배치";
-        b.append("<h1>").append(what).append(" 실행 결과</h1><p class=\"k\">Test Manager가 ").append(what).append("를 실행하고 기록한 화면입니다. 대상 시스템의 화면이 아닙니다.</p>");
+                .append(".k{color:#555}.DIFF td{background:#fdecea}.SKIP td{color:#777}.PASS{color:#0a7a2f}.FAIL{color:#c0271c}.BLOCK{color:#9a6700}b.v{font-size:18px}.f{color:#666;font-size:12px}</style></head><body>");
+        String what = unit(d) ? "JUnit" : api(d) ? "API" : "배치";
+        b.append("<h1>").append(what).append(" 실행 결과</h1><p class=\"k\">Test Manager가 ").append(what).append(unit(d) ? "으로 메서드를 실행하고" : "를 실행하고").append(" 기록한 화면입니다. 대상 시스템의 화면이 아닙니다.</p>");
         b.append("<p><b class=\"v ").append(h(status)).append("\">").append(h(status)).append("</b> ").append(h(d.get("resultSummary"))).append("</p><table>");
         kv(b, "테스트 케이스", s(d.get("tcId")) + " " + s(d.get("tcName")));
         kv(b, "결과 번호", d.get("resultId"));
@@ -189,10 +194,65 @@ final class PageEvidence {
                         .append(body.length() > BODY_SHOWN ? "<p class=\"f\">앞의 " + BODY_SHOWN + "자만 표시. 나머지는 원본에 있음</p>" : "").append("</td></tr>");
             }
         }
+        String items = "";
+        if ("UNIT_CALL".equals(s.get("action"))) {
+            Map<String, Object> q = map(s.get("request"));
+            Map<String, Object> r = map(s.get("response"));
+            kv(b, "대상 메서드", q.get("method"));
+            kv(b, "반환 타입", r.get("returnType"));
+            kv(b, "실행 환경", q.get("runtime"));
+            kv(b, "의존 서비스", list(map(r.get("actual")).get("calls")).isEmpty() ? "호출 없음" : "모의 객체로 대신함" + (Boolean.TRUE.equals(q.get("emptyMocks")) ? " (빈 결과를 돌려줌)" : ""));
+            kv(b, "DB 변경", "해당 없음 (DB에 접속하지 않음)");
+            kv(b, "예외 발생 위치", String.join("\n", list(r.get("thrownAt")).stream().map(PageEvidence::s).toList()));
+            kv(b, "참고", String.join(" / ", list(q.get("notes")).stream().map(PageEvidence::s).toList()));
+            kv(b, "실행 중 로그", r.get("console") == null ? null : cut(s(r.get("console")), BODY_SHOWN));
+            items = unitTables(q, r);
+        }
         if (s.get("userId") != null) {
             kv(b, "사람 판정", s(s.get("userId")) + (s.get("userNote") == null ? "" : ": " + s.get("userNote")));
         }
-        b.append("</table>");
+        b.append("</table>").append(items);
+    }
+
+    /** Input values, then expected and actual result side by side; what differs comes first. */
+    private static String unitTables(Map<String, Object> q, Map<String, Object> r) {
+        StringBuilder b = new StringBuilder();
+        List<?> in = list(q.get("inputs"));
+        if (!in.isEmpty()) {
+            b.append("<h2>입력값</h2><table><tr><th>항목</th><th>타입</th><th>값</th></tr>");
+            for (Object o : in.subList(0, Math.min(ITEMS_SHOWN, in.size()))) {
+                Map<String, Object> x = map(o);
+                b.append("<tr><td>").append(h(x.get("path"))).append("</td><td>").append(h(x.get("type"))).append("</td><td>").append(h(cut(s(x.get("value")), 500))).append("</td></tr>");
+            }
+            b.append("</table>").append(more(in.size()));
+        }
+        List<Map<String, Object>> diff = new ArrayList<>(list(r.get("diff")).stream().map(PageEvidence::map).toList());
+        if (!diff.isEmpty()) {
+            long bad = diff.stream().filter(x -> "DIFF".equals(x.get("result"))).count();
+            diff.sort(java.util.Comparator.comparingInt(x -> "DIFF".equals(x.get("result")) ? 0 : 1));
+            b.append("<h2>기대값과 실제값 (불일치 ").append(bad).append("개 / 전체 ").append(diff.size()).append("개)</h2>")
+                    .append("<table><tr><th>항목</th><th>기대값</th><th>실제값</th><th>판정</th></tr>");
+            int shown = Math.max(ITEMS_SHOWN, (int) Math.min(bad, 2000)); // every difference is shown
+            for (Map<String, Object> x : diff.subList(0, Math.min(shown, diff.size()))) {
+                b.append("<tr class=\"").append(h(x.get("result"))).append("\"><td>").append(h(unitPath(s(x.get("path"))))).append("</td><td>").append(h(typed(x, "want"))).append("</td><td>")
+                        .append(h(typed(x, "got"))).append("</td><td>").append("DIFF".equals(x.get("result")) ? "불일치" : "SKIP".equals(x.get("result")) ? "비교 제외" : "일치").append("</td></tr>");
+            }
+            b.append("</table>").append(diff.size() > shown ? "<p class=\"f\">앞의 " + shown + "개만 표시. 나머지는 원본에 있음</p>" : "");
+        }
+        return b.toString();
+    }
+
+    private static String more(int n) {
+        return n > ITEMS_SHOWN ? "<p class=\"f\">앞의 " + ITEMS_SHOWN + "개만 표시. 나머지는 원본에 있음</p>" : "";
+    }
+
+    private static String typed(Map<String, Object> x, String k) {
+        String type = s(x.get(k + "Type"));
+        return cut(s(x.get(k)), 500) + (type.isEmpty() || "목록".equals(type) ? "" : " (" + type + ")");
+    }
+
+    private static String unitPath(String p) {
+        return p.startsWith("return") ? "반환값" + p.substring(6) : p.startsWith("throws") ? "예외" + p.substring(6) : p.startsWith("calls") ? "의존 서비스 호출" + p.substring(5) : p;
     }
 
     private static void rows(StringBuilder b, Map<String, Object> diff) {

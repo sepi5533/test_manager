@@ -58,7 +58,7 @@ public class TcRunner {
     public record Outcome(String status, String summary) {
     }
 
-    private static final Set<String> ACTIONS = Set.of("API_CALL", "UI_ACTION", "MQ_SEND", "BATCH_RUN");
+    private static final Set<String> ACTIONS = Set.of("API_CALL", "UI_ACTION", "MQ_SEND", "BATCH_RUN", "UNIT_CALL");
     /** The search button of a list screen, for an action with no trigger element (a load request). */
     public static final List<String> SEARCH_BUTTONS = List.of("button:text-is('검색')", "button:text-is('조회')", "a:text-is('검색')",
             "a:text-is('조회')", "input[type=submit][value='검색']", "input[type=button][value='검색']", "input[type=button][value='조회']",
@@ -86,6 +86,7 @@ public class TcRunner {
     private BatchRules batchRules;
     private ApiExpect.Rules apiRules = new ApiExpect.Rules(null, null, c -> false);
     private com.testmanager.analyzer.exec.mail.MockMailServer mail;
+    private UnitExec unit;
     /** Result of the BATCH_RUN step, judged by the VERIFY_DIFF step after it. */
     private BatchExecutor.Result batch;
 
@@ -93,6 +94,16 @@ public class TcRunner {
     public TcRunner withBatch(BatchRules rules, com.testmanager.analyzer.exec.mail.MockMailServer mailServer) {
         this.batchRules = rules;
         this.mail = mailServer;
+        return this;
+    }
+
+    /** Runs one unit case and leaves its files in the folder; the answer is result.json of the JUnit run. */
+    public interface UnitExec {
+        Map<String, Object> run(com.testmanager.analyzer.exec.unit.UnitCase c, java.nio.file.Path dir);
+    }
+
+    public TcRunner withUnit(UnitExec u) {
+        this.unit = u;
         return this;
     }
 
@@ -327,6 +338,12 @@ public class TcRunner {
                 }
                 record(st, batch.status(), "AUTO", batch.message(), batch.request(), batch.response(), null, null, System.currentTimeMillis() - t0);
                 return false;
+            }
+            case "UNIT_CALL" -> {
+                if (manual || unit == null) {
+                    return waitUser(st, guide(st, "이 메서드를 호출하는 테스트를 직접 실행한 뒤 결과를 판정하세요"), null);
+                }
+                return unitCall(st);
             }
             case "VERIFY_DIFF" -> {
                 if (batch == null) {
@@ -1102,6 +1119,65 @@ public class TcRunner {
         return false;
     }
 
+    /** A method of the target run as a JUnit test. An expected result no person has confirmed never makes a verdict. */
+    private boolean unitCall(Map<String, Object> st) {
+        long t0 = System.currentTimeMillis();
+        int seq = num(st.get("seq"));
+        Map<String, Object> target = map(st.get("target"));
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("method", target.get("classFqn") + "." + target.get("method"));
+        Map<String, Object> run;
+        try {
+            java.nio.file.Path dir = sink.evidenceDir();
+            run = unit.run(com.testmanager.analyzer.exec.unit.UnitCase.of("test", nz(spec.get("tcName"), "test"), target, map(st.get("input"))), dir);
+            for (String f : List.of("GeneratedTest.java", "junit.xml", "result.json")) {
+                sink.evidence(seq, "FILE", dir.resolve(f).toString());
+            }
+        } catch (com.testmanager.analyzer.exec.unit.UnitRunner.Unavailable | IllegalArgumentException e) {
+            ctx.actionOutcome = "BLOCK";
+            record(st, "BLOCK", "AUTO", e.getMessage(), request, null, null, null, System.currentTimeMillis() - t0);
+            return false;
+        }
+        Map<String, Object> r = run.get("cases") instanceof List<?> l && !l.isEmpty() ? map(l.get(0)) : Map.of();
+        request.put("inputs", r.get("inputs"));
+        request.put("emptyMocks", target.get("emptyMocks"));
+        request.put("runtime", "Java " + run.get("java") + ", JUnit " + run.get("junit"));
+        if (run.get("notes") instanceof List<?> n && !n.isEmpty()) {
+            request.put("notes", n);
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        for (String k : List.of("returnType", "actual", "thrownAt", "diff", "mismatch", "elapsedMs")) {
+            if (r.get(k) != null) {
+                response.put(k, r.get(k));
+            }
+        }
+        if (run.get("console") instanceof String s && !s.isBlank()) {
+            response.put("console", s);
+        }
+        long ms = System.currentTimeMillis() - t0;
+        if (r.get("diff") == null) {
+            ctx.actionOutcome = "BLOCK";
+            record(st, "BLOCK", "AUTO", "메서드를 호출하지 못함: " + nz(r.get("setupError"), nz(r.get("error"), "기대값이 없음")), request, response, null, null, ms);
+            return false;
+        }
+        int bad = r.get("mismatch") instanceof List<?> l ? l.size() : 0;
+        long same = ((List<?>) r.get("diff")).stream().filter(d -> "SAME".equals(map(d).get("result"))).count();
+        String counts = "일치 " + same + "개, 불일치 " + bad + "개" + (bad == 0 ? "" : ": " + ((List<?>) r.get("mismatch")).stream().limit(5).map(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(", ")) + (bad > 5 ? " 외 " + (bad - 5) : ""));
+        if (!Boolean.TRUE.equals(target.get("confirmed"))) {
+            String msg = "기대값을 담당자가 확인하지 않아 자동으로 판정하지 않음 (" + counts + "). 입력값과 결과가 맞는지 보고 판정하세요";
+            Map<String, Object> g = guide(st, msg);
+            g.putAll(request);
+            record(st, "WAITING_USER", "USER", msg, g, response, null, null, ms);
+            return true;
+        }
+        if (bad > 0) {
+            ctx.actionOutcome = "FAIL";
+        }
+        record(st, bad > 0 ? "FAIL" : "PASS", "AUTO", counts, request, response, null, null, ms);
+        return false;
+    }
+
     private static Map<String, Object> cutLong(Map<String, Object> params) {
         Map<String, Object> out = new LinkedHashMap<>();
         params.forEach((k, x) -> out.put(k, x instanceof String s && s.length() > 300 ? s.substring(0, 60) + "… (" + s.length() + "자)" : x));
@@ -1843,7 +1919,7 @@ public class TcRunner {
                 }
                 // automatic HTTP outcomes are inverted for exception TCs; a person judges against the step's expected result
                 // (a batch step already compares the outcome with what it expects)
-                if (exception && !judged && !"BATCH_RUN".equals(action) && ("AUTO".equals(s.get("executedBy")) || "RUNNER".equals(s.get("executedBy")))) {
+                if (exception && !judged && !"BATCH_RUN".equals(action) && !"UNIT_CALL".equals(action) && ("AUTO".equals(s.get("executedBy")) || "RUNNER".equals(s.get("executedBy")))) {
                     if ("PASS".equals(status)) {
                         verdict = "FAIL";
                         failStep = seq;

@@ -58,6 +58,13 @@ public class ExecRunService {
     private com.testmanager.analyzer.system.rule.EffectiveSettingsResolver settings;
     private com.testmanager.analyzer.exec.mail.MockMailServer mail;
 
+    private com.testmanager.analyzer.exec.unit.UnitProject units;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setUnits(com.testmanager.analyzer.exec.unit.UnitProject units) {
+        this.units = units;
+    }
+
     /** What batches need: the system's rules and the mock mail server. */
     @org.springframework.beans.factory.annotation.Autowired
     void setBatch(com.testmanager.analyzer.system.rule.EffectiveSettingsResolver settings, com.testmanager.analyzer.exec.mail.MockMailServer mail) {
@@ -119,9 +126,6 @@ public class ExecRunService {
         }
         Long envId = body.get("envId") == null || String.valueOf(body.get("envId")).isBlank() ? null
                 : Long.valueOf(String.valueOf(body.get("envId")));
-        if (envId == null && !"MANUAL".equals(mode)) {
-            throw new AnalyzerException(ErrorCode.EXEC_002, "자동·보조 실행에는 테스트 환경이 필요합니다");
-        }
         if (envId != null && envs.activeEnv(envId, project) == null) {
             throw new AnalyzerException(ErrorCode.EXEC_002, "사용할 수 없는 테스트 환경: " + envId);
         }
@@ -135,6 +139,9 @@ public class ExecRunService {
         }
         if (tcIds.size() > cfg().getMaxTcsPerRun()) {
             throw new AnalyzerException(ErrorCode.EXEC_001, "한 번에 최대 " + cfg().getMaxTcsPerRun() + "건까지 실행할 수 있습니다");
+        }
+        if (envId == null && !"MANUAL".equals(mode) && !unitOnly("c.TC_ID IN (:ids)", new MapSqlParameterSource("ids", tcIds))) {
+            throw new AnalyzerException(ErrorCode.EXEC_002, "자동·보조 실행에는 테스트 환경이 필요합니다");
         }
         // spec freeze + eligibility (6.1)
         List<Map<String, Object>> frozen = new ArrayList<>();
@@ -365,7 +372,7 @@ public class ExecRunService {
             String mode = String.valueOf(run.get("execMode"));
             Map<String, Object> options = run.get("optionsJson") == null ? Map.of() : JsonUtil.toMap(String.valueOf(run.get("optionsJson")));
             EnvRuntime env = null;
-            if (envId != null) {
+            if (envId != null && !unitOnly("c.TC_ID IN (SELECT r.TC_ID FROM TEST_EXEC_RESULT r WHERE r.EXEC_RUN_ID = :r)", new MapSqlParameterSource("r", runId))) {
                 store.runStatus(runId, "PRECHECK", null);
                 Map<String, Object> check;
                 try {
@@ -409,6 +416,12 @@ public class ExecRunService {
         }
     }
 
+    /** JUnit tests need no running target system, so its state does not matter. */
+    private boolean unitOnly(String where, MapSqlParameterSource p) {
+        Long other = store.jdbc().queryForObject("SELECT COUNT(*) FROM TEST_CASE_SPEC c WHERE c.EXEC_CHANNEL <> 'UNIT' AND " + where, p, Long.class);
+        return other != null && other == 0;
+    }
+
     private static String precheckFail(Map<String, Object> check) {
         if (check.get("steps") instanceof List<?> steps) {
             for (Object o : steps) {
@@ -449,7 +462,7 @@ public class ExecRunService {
             @Override
             public void finish(String status, String summary, Integer failStep, Map<String, Object> context, Map<String, Object> detail,
                                Map<String, Object> aiAnalysis) {
-                if ("BATCH".equals(spec.get("channel")) || TcRunner.expectsApi(spec)) {
+                if ("BATCH".equals(spec.get("channel")) || "UNIT".equals(spec.get("channel")) || TcRunner.expectsApi(spec)) {
                     pageEvidence(this, resultId, status, summary); // before the result is finished: whoever sees it finished sees its evidence
                 }
                 store.finishResult(resultId, status, summary, failStep, context, detail, before + System.currentTimeMillis() - t0);
@@ -490,7 +503,8 @@ public class ExecRunService {
                     String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
                     String name = f.getFileName().toString();
                     store.insertEvidence("RESULT", resultId, stepSeq, kind, f.toAbsolutePath().toString(), name,
-                            name.endsWith(".png") ? "image/png" : name.endsWith(".json") ? "application/json" : "text/html", bytes.length, sha, "RUNNER");
+                            name.endsWith(".png") ? "image/png" : name.endsWith(".json") ? "application/json"
+                                    : name.endsWith(".xml") ? "application/xml" : name.endsWith(".java") ? "text/plain" : "text/html", bytes.length, sha, "RUNNER");
                 } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) {
                     log.warn("evidence {} of {} not stored: {}", filePath, resultId, e.toString());
                 }
@@ -512,6 +526,9 @@ public class ExecRunService {
                     throw new IllegalStateException("규칙 target.environment-check의 형식이 잘못됨 (GET 주소 => 문구)");
                 }
                 runner.withBatch(com.testmanager.analyzer.exec.engine.BatchRules.of(rules), mail);
+            }
+            if ("UNIT".equals(spec.get("channel"))) {
+                runner.withUnit((c, dir) -> units.run(String.valueOf(res.get("projectCode")), List.of(c), dir, true));
             }
             if (TcRunner.expectsApi(spec)) {
                 runner.withApi(com.testmanager.analyzer.exec.engine.ApiExpect.Rules.of(

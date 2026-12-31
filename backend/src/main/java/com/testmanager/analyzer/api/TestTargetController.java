@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.testmanager.analyzer.target.ApiTestService;
 import com.testmanager.analyzer.target.BatchTestService;
 import com.testmanager.analyzer.target.TestTargetService;
+import com.testmanager.analyzer.target.UnitTestService;
 
 /** Test targets without a screen: batch, external interfaces, APIs no screen calls and common functions. */
 @RestController
@@ -24,11 +25,13 @@ public class TestTargetController {
     private final TestTargetService targets;
     private final BatchTestService batches;
     private final ApiTestService apis;
+    private final UnitTestService units;
 
-    public TestTargetController(TestTargetService targets, BatchTestService batches, ApiTestService apis) {
+    public TestTargetController(TestTargetService targets, BatchTestService batches, ApiTestService apis, UnitTestService units) {
         this.targets = targets;
         this.batches = batches;
         this.apis = apis;
+        this.units = units;
     }
 
     @GetMapping
@@ -63,6 +66,25 @@ public class TestTargetController {
     public Map<String, Object> apiCases(@PathVariable String code, @RequestBody Map<String, Object> body,
                                         @RequestHeader(value = "X-User", required = false) String user) {
         return apis.create(code, body, user);
+    }
+
+    /** Draft JUnit test cases of common functions: body {targetIds: [..]}. */
+    @PostMapping("/unit-cases")
+    public Map<String, Object> unitCases(@PathVariable String code, @RequestBody Map<String, Object> body,
+                                         @RequestHeader(value = "X-User", required = false) String user) {
+        return units.create(code, body, user);
+    }
+
+    @GetMapping("/{targetId}/unit-cases")
+    public Map<String, Object> unitView(@PathVariable String code, @PathVariable long targetId) {
+        return units.view(code, targetId);
+    }
+
+    /** Input, expected result and its confirmation of one JUnit test case. */
+    @PutMapping("/{targetId}/unit-cases/{tcId}")
+    public Map<String, Object> unitUpdate(@PathVariable String code, @PathVariable long targetId, @PathVariable String tcId,
+                                          @RequestBody Map<String, Object> body, @RequestHeader(value = "X-User", required = false) String user) {
+        return units.update(code, targetId, tcId, body, user);
     }
 
     /** Builds the list again with the rules as they are now; the analysis itself is not repeated. */

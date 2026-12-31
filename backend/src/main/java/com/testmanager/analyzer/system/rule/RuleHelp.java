@@ -38,6 +38,8 @@ final class RuleHelp {
         put("target.external-api-paths", "외부 시스템이 호출하는 API의 주소입니다(** 사용). 화면에서 부르지 않는 것이 정상이므로 화면 미연결 API가 아니라 대외 인터페이스로 분류합니다. "
                 + "'목록 다시 만들기'로 반영합니다.");
         put("target.api-success", "JSON 응답에서 API가 성공했는지 보는 위치와 값입니다. 예: success=true. HTTP 200이어도 값이 다르면 거부로 봅니다. 비우면 HTTP 상태만 봅니다.");
+        put("target.unit-project-dir", "공통 기능을 JUnit으로 실행할 때 쓸 폴더입니다. 빌드한 클래스(target/classes)가 있어야 하며 읽기만 합니다. 비우면 분석한 소스 폴더를 씁니다.");
+        put("target.unit-classpath", "공통 기능을 JUnit으로 실행할 때 쓸 라이브러리입니다. jar, 폴더, 폴더/* 를 적습니다. JUnit 5와 Mockito가 있어야 합니다. 비우면 pom.xml을 보고 Maven으로 찾습니다.");
         put("target.batch-name-method", "배치 클래스에서 등록 이름을 돌려주는 메서드 이름입니다. 문자열을 바로 return하는 메서드만 읽습니다. 배치 등록 목록과 소스를 맞춰 볼 때 씁니다.");
         put("target.batch-registry-sql", "업무 DB에 등록된 배치 목록을 읽는 SELECT입니다. 열 순서: 배치 ID, 이름, 실행 이름, 사용 여부(Y/N, 생략 가능). 읽기 전용으로만 실행합니다. "
                 + "소스에만 있는 배치와 등록만 있는 배치를 찾는 데 씁니다.");

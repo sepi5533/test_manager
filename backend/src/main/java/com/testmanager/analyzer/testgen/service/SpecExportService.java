@@ -20,7 +20,7 @@ import com.testmanager.analyzer.testgen.persist.SpecRepository;
 @Service
 public class SpecExportService {
 
-    static final Map<String, String> TEST_TYPE = Map.of("FUNC", "기능", "INTEGRATION", "연계", "BATCH", "배치", "SECURITY", "보안");
+    static final Map<String, String> TEST_TYPE = Map.of("FUNC", "기능", "INTEGRATION", "연계", "BATCH", "배치", "SECURITY", "보안", "API", "API", "UNIT", "단위");
     static final Map<String, String> RISK = Map.of("H", "높음", "M", "보통", "L", "낮음");
     static final Map<String, String> TC_TYPE = Map.of("NORMAL", "정상", "ALTERNATE", "대안", "EXCEPTION", "예외", "BOUNDARY", "경계");
     static final Map<String, String> EXPECT = Map.of("REFLECTED", "반영", "NOT_REFLECTED", "미반영", "ERROR_LOGGED", "오류 기록");

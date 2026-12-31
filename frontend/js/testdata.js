@@ -8,7 +8,7 @@
 (() => {
   const { $, el, button, badge, field, input, select } = Tg;
   const enc = encodeURIComponent;
-  const ACTIONS = ['OPEN_MENU', 'UI_INPUT', 'UI_ACTION', 'API_CALL', 'MQ_SEND', 'BATCH_RUN', 'VERIFY_DB', 'VERIFY_EXT', 'VERIFY_UI', 'VERIFY_DIFF'];
+  const ACTIONS = ['OPEN_MENU', 'UI_INPUT', 'UI_ACTION', 'API_CALL', 'MQ_SEND', 'BATCH_RUN', 'UNIT_CALL', 'VERIFY_DB', 'VERIFY_EXT', 'VERIFY_UI', 'VERIFY_DIFF'];
   const RULES = [['eq', '='], ['gte', '≥'], ['lte', '≤'], ['notNull', 'NOT NULL'], ['isNull', 'NULL']];
   const SRC = [['param', '파라미터'], ['capture', '캡처'], ['literal', '값']];
 

@@ -20,7 +20,8 @@
     PARTIAL: ['화면 주소 일부만 확인', 'b-wait', '화면이 만드는 주소의 일부만 알 수 있어 연결을 확정하지 못했습니다.'],
     UNUSED: ['사용하지 않는 후보', 'b-fail', '화면에서 쓰는 흔적이 없습니다. 담당자가 확인한 뒤 사유를 적고 제외하세요.'],
     UNKNOWN: ['원인 모름', 'b-block', '화면 분석 정보가 없어 원인을 나누지 못했습니다.'] };
-  const RESULT = { PASS: ['PASS', 'b-pass'], FAIL: ['FAIL', 'b-fail'], BLOCK: ['BLOCK', 'b-block'] };
+  const RESULT = { PASS: ['PASS', 'b-pass'], FAIL: ['FAIL', 'b-fail'], BLOCK: ['BLOCK', 'b-block'], WAITING: ['확인 대기', 'b-wait'], QUEUED: ['대기', 'b-none'],
+    RUNNING: ['실행 중', 'b-run'] };
   const SIZE = 50;
 
   const project = () => $('tt-project').value;
@@ -109,7 +110,13 @@
     box.append(filters, el('p', 'ex-hint', d.total + '건 · 행을 누르면 상세를 보고 분류를 바꾸거나 제외할 수 있습니다'));
 
     if (d.items.some(canApi)) {
-      const make = button('이 쪽의 조회 API로 테스트 케이스 만들기', 'btn-sec', () => bulkApi(d.items.filter(canApi).map((x) => x.targetId), make), 'tt-api-bulk');
+      const make = button('이 쪽의 조회 API로 테스트 케이스 만들기', 'btn-sec', () => bulkCases('api-cases', 'API', d.items.filter(canApi).map((x) => x.targetId), make), 'tt-api-bulk');
+      box.appendChild(make);
+    }
+
+    if (d.items.some(canUnit)) {
+      const make = button('이 쪽의 앞 20개 공통 기능으로 테스트 케이스 만들기', 'btn-sec',
+        () => bulkCases('unit-cases', '공통 기능', d.items.filter(canUnit).slice(0, 20).map((x) => x.targetId), make), 'tt-unit-bulk');
       box.appendChild(make);
     }
 
@@ -121,7 +128,7 @@
       const name = el('div', 'tt-wrap name');
       name.append(el('b', null, x.name), el('div', 'muted', where(x)));
       const tr = row(list, [kind, name, x.moduleName || x.moduleCode || '', marks(x), x.type === 'COMMON' ? x.callerCount : '', el('div', 'tt-wrap', few(x.readTables)), el('div', 'tt-wrap', few(x.writeTables)),
-        x.risk || '', x.tcCount || '', x.lastResult ? badge(RESULT, x.lastResult) : ''], 'click');
+        x.risk || '', x.tcCount || '', last(x)], 'click');
       tr.dataset.id = x.targetId;
       tr.tabIndex = 0;
       tr.addEventListener('click', () => open(x.targetId));
@@ -175,6 +182,15 @@
   function where(x) {
     if (!x.classFqn) return '소스에서 찾지 못함' + (x.execName ? ' · 실행 이름 ' + x.execName : '');
     return x.classFqn.split('.').pop() + '.' + x.methodName + (x.line ? ':' + x.line : '') + (x.execName ? ' · 실행 이름 ' + x.execName : '');
+  }
+
+  /** Worst of the newest result of each TC: official ones, else trials (marked as such). */
+  function last(x) {
+    if (x.lastResult) return badge(RESULT, x.lastResult);
+    if (!x.lastTrial) return '';
+    const b = el('div');
+    b.append(badge(RESULT, x.lastTrial), el('div', 'muted', '시험 실행'));
+    return b;
   }
 
   /** State marks of a target, one per line. */
@@ -271,6 +287,7 @@
     if (x.source && x.source.code) part('소스 보기', el('pre', 'ex-pre', x.source.code));
 
     if (x.type === 'BATCH' && x.registryState === 'MATCHED' && x.runnable !== false && !x.excluded) box.appendChild(batchCases(id));
+    if (x.type === 'COMMON') box.appendChild(unitCases(id));
     if (canApi(x)) box.appendChild(apiCases(id));
     else if (x.type === 'API' && x.subKind === 'REST' && !x.readOnly) {
       box.append(el('h4', null, 'API 테스트'), el('p', 'ex-hint', '데이터를 바꾸는 API입니다. 위의 업무 흐름을 확정한 뒤 시나리오를 만들면 DB 반영까지 확인합니다.'));
@@ -311,13 +328,15 @@
     return a;
   };
 
-  async function bulkApi(ids, make) {
+  const canUnit = (x) => x.type === 'COMMON' && x.subKind === 'METHOD' && x.runnable !== false && !x.excluded;
+
+  async function bulkCases(path, what, ids, make) {
     if (!Tg.needUser()) return;
     make.disabled = true;
     try {
-      const r = await Api.post(base() + '/api-cases', { targetIds: ids });
+      const r = await Api.post(base() + '/' + path, { targetIds: ids });
       const box = el('div');
-      const p = el('p', null, 'API ' + r.scenarios + '개에 테스트 케이스 ' + r.created + '건을 초안으로 만들었습니다' + (r.kept ? ' (이미 있는 ' + r.kept + '건은 그대로 둠)' : '') + '. ');
+      const p = el('p', null, what + ' ' + r.scenarios + '개에 테스트 케이스 ' + r.created + '건을 초안으로 만들었습니다' + (r.kept ? ' (이미 있는 ' + r.kept + '건은 그대로 둠)' : '') + '. ');
       p.appendChild(runPage());
       box.appendChild(p);
       const no = r.items.filter((i) => i.skipped);
@@ -326,13 +345,116 @@
         no.forEach((i) => ul.appendChild(el('li', null, i.name + ': ' + i.skipped)));
         box.append(el('p', null, '만들지 않은 것 ' + no.length + '개'), ul);
       }
-      await Tg.dialog('API 테스트 케이스', box, [['닫기', false]]);
+      await Tg.dialog(what + ' 테스트 케이스', box, [['닫기', false]]);
       load();
     } catch (e) {
       Tg.showError(e, '테스트 케이스를 만들지 못했습니다');
     } finally {
       make.disabled = false;
     }
+  }
+
+  /** JUnit test cases of a common function: what goes in, what is expected, and the confirmation of a person. */
+  function unitCases(id) {
+    const box = el('div');
+    box.dataset.testid = 'tt-unit';
+    const url = base() + '/' + id + '/unit-cases';
+    const json = (v) => JSON.stringify(v, null, 1);
+    const show = (v) => {
+      box.textContent = '';
+      box.appendChild(el('h4', null, 'JUnit 테스트'));
+      const direct = v.existing.filter((e) => e.direct);
+      if (v.existing.length) {
+        const det = el('details');
+        const ul = el('ul');
+        v.existing.forEach((e) => ul.appendChild(el('li', null, e.file + (e.direct ? ' (직접 호출)' : ' (이 이름의 메서드를 부름: 확인 필요)'))));
+        det.append(el('summary', null, '대상 시스템에 이미 있는 테스트 ' + v.existing.length + '개, 직접 호출 ' + direct.length + '개'), ul);
+        box.appendChild(det);
+      }
+      const err = el('p', 'tg-err');
+      if (v.unfit) {
+        box.appendChild(el('p', 'ex-hint', v.unfit));
+        return;
+      }
+      if (!v.cases.length) {
+        const make = button('JUnit 테스트 케이스 만들기', 'btn-sec', async () => {
+          if (!Tg.needUser()) return;
+          make.disabled = true;
+          err.textContent = '';
+          try {
+            const r = (await Api.post(base() + '/unit-cases', { targetIds: [id] })).items[0];
+            if (r.skipped) err.textContent = r.skipped;
+            else show(await Api.get(url));
+          } catch (e) {
+            err.textContent = e.message;
+          } finally {
+            make.disabled = false;
+          }
+        }, 'tt-unit-make');
+        box.append(el('p', 'ex-hint', (direct.length ? '이 메서드를 직접 호출하는 테스트가 이미 있습니다. 빠진 경우만 더 만드세요. ' : '')
+          + '입력값을 규칙으로 만들고, 지금 소스를 실행한 결과를 기대값 초안으로 넣습니다. DB에는 접속하지 않습니다.'), make, err);
+        return;
+      }
+      const open = v.cases.filter((c) => !c.confirmed).length;
+      const p = el('p', 'ex-hint', v.scenarioId + ' · ' + v.cases.length + '건 중 기대값 확인 전 ' + open + '건. 기대값은 소스를 실행한 결과이므로 맞는지 확인해야 합격으로 판정합니다. ');
+      p.appendChild(runPage());
+      box.append(p, err);
+      const save = async (c, body) => {
+        if (!Tg.needUser()) return;
+        err.textContent = '';
+        try {
+          show(await Api.put(url + '/' + enc(c.tcId), body));
+        } catch (e) {
+          err.textContent = e.message;
+        }
+      };
+      const t = table(['경우', '입력값', '기대값', '확인', '']);
+      for (const c of v.cases) {
+        const acts = el('div');
+        const code = (x) => el('pre', 'ex-pre', typeof x === 'string' ? x : json(x));
+        const edit = () => {
+          const inp = input('textarea', json(c.input || {}), { rows: 6 });
+          const exp = input('textarea', json(c.expect || {}), { rows: 8 });
+          const stub = input('textarea', json(c.stubs || {}), { rows: 3 });
+          const self = input('textarea', json(c.self || {}), { rows: 3 });
+          const e2 = el('p', 'tg-err');
+          const f = el('div', 'ex-form');
+          [['입력값', inp], ['기대값: {"return": 값} 또는 {"throws": {"type": .., "message": ..}}, "calls"는 의존 서비스 호출', exp],
+            ['의존 서비스가 돌려줄 값: {"타입.메서드": 값}', stub], ['객체의 필드 값: {"필드": 값}', self]].forEach(([l, n]) => {
+            const x = Tg.field(l, n);
+            x.classList.add('full');
+            f.appendChild(x);
+          });
+          const b = el('div');
+          b.append(f, e2);
+          Tg.dialog(c.name, b, [['저장', true], ['닫기', false]], async () => {
+            if (!Tg.needUser()) return false;
+            try {
+              show(await Api.put(url + '/' + enc(c.tcId), { input: JSON.parse(inp.value), expect: JSON.parse(exp.value), stubs: JSON.parse(stub.value), self: JSON.parse(self.value), confirmed: false }));
+              return true;
+            } catch (e) {
+              e2.textContent = e instanceof SyntaxError ? 'JSON 형식이 잘못됨: ' + e.message : e.message;
+              return false;
+            }
+          }, true);
+        };
+        acts.append(button(c.confirmed ? '확인 취소' : '기대값 확인', 'btn-sec', () => save(c, { confirmed: !c.confirmed }), 'tt-unit-confirm'), button('수정', 'btn-sec', edit, 'tt-unit-edit'));
+        const want = el('div');
+        want.appendChild(el('div', null, c.expected));
+        const det = el('details');
+        det.append(el('summary', null, '전체'), code(c.expect));
+        want.appendChild(det);
+        if ((c.ignore || []).length) want.appendChild(el('div', 'muted', '비교 제외: ' + c.ignore.join(', ')));
+        row(t, [el('div', 'tt-wrap', c.name.split(' - ').slice(1).join(' - ') || c.name), code(c.input || {}), want,
+          c.confirmed ? (c.confirmedBy || '') + ' ' + dt(c.confirmedAt) : '확인 전', acts]);
+      }
+      const wrap = el('div', 'ex-scroll');
+      wrap.appendChild(t);
+      box.appendChild(wrap);
+    };
+    box.appendChild(el('p', 'ex-hint', 'JUnit 테스트를 불러오는 중'));
+    Api.get(url).then(show, (e) => { box.textContent = ''; box.appendChild(el('p', 'tg-err', e.message)); });
+    return box;
   }
 
   function apiCases(id) {
