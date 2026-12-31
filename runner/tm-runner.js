@@ -270,13 +270,31 @@ async function fill(c) {
 
 function urlMatches(resUrl, want) {
   if (!want) return false;
-  const path0 = String(want).split('?')[0].replace(/\{[^}]+}/g, '');
+  const raw = String(want).split('?')[0];
+  const path0 = raw.replace(/\{[^}]+}/g, '');
   try {
     const u = new URL(resUrl);
+    if (/\/\{[^}]+}/.test(raw)) { // a path variable stands for one path segment: /approvals/{*}/display
+      const re = raw.split(/(\/\{[^}]+})/).map((p) => (p.startsWith('/{') ? '/[^/]+'
+        : p.replace(/\{[^}]+}/g, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+      return new RegExp(re + '(?:/|$)').test(u.pathname);
+    }
     return u.pathname === path0 || u.pathname.endsWith(path0) || (path0.length > 3 && u.pathname.includes(path0));
   } catch (e) {
     return false;
   }
+}
+
+/** The next response of the wanted request, null when it does not come in time. */
+function waitResponse(want, wantMethod, timeout) {
+  const method = wantMethod && wantMethod !== 'ANY' ? String(wantMethod).toUpperCase() : null;
+  return S.context.waitForEvent('response', {
+    predicate: (r) => urlMatches(r.url(), want) && (!method || r.request().method() === method), timeout,
+  }).catch(() => null);
+}
+
+function responseOf(r) {
+  return r ? { status: r.status(), url: r.url(), method: r.request().method() } : null;
 }
 
 async function click(c) {
@@ -294,21 +312,14 @@ async function click(c) {
   }
   const timeout = c.timeoutMs || S.timeoutMs;
   const want = c.waitFor && c.waitFor.url;
-  const method = c.waitFor && c.waitFor.method && c.waitFor.method !== 'ANY' ? String(c.waitFor.method).toUpperCase() : null;
-  let response = null;
-  const waiter = want ? S.context.waitForEvent('response', {
-    predicate: (r) => urlMatches(r.url(), want) && (!method || r.request().method() === method), timeout,
-  }).catch(() => null) : null;
+  const waiter = want ? waitResponse(want, c.waitFor.method, timeout) : null;
   try {
     await hit.el.click({ timeout });
   } catch (e) {
     return { ok: false, error: '클릭 실패: ' + e.message.split('\n')[0], locator: hit.expr, screenshot: await shot(c.seq, 'clickfail'),
       dom: await dom(c.seq, 'clickfail'), ...(await snapshot()) };
   }
-  if (waiter) {
-    const r = await waiter;
-    if (r) response = { status: r.status(), url: r.url(), method: r.request().method() };
-  }
+  const response = waiter ? responseOf(await waiter) : null;
   await S.page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
   await S.page.waitForTimeout(800);
   return { ok: true, locator: hit.expr, response, responseWaited: !!want, dialogs: takeDialogs(), screenshot: await shot(c.seq, 'action'),
@@ -348,6 +359,8 @@ async function postForm(url, form) {
 async function gotoUrl(c) {
   takeDialogs();
   let status = null;
+  const want = c.waitFor && c.waitFor.url;
+  const waiter = want ? waitResponse(want, c.waitFor.method, c.timeoutMs || S.timeoutMs) : null;
   try {
     if (String(c.method || 'GET').toUpperCase() === 'POST') {
       status = await postForm(abs(c.url), c.form || {});
@@ -358,8 +371,9 @@ async function gotoUrl(c) {
   } catch (e) {
     return { ok: false, error: '이동 실패: ' + e.message.split('\n')[0], screenshot: await shot(c.seq, 'goto'), ...(await snapshot()) };
   }
+  const response = waiter ? responseOf(await waiter) : null;
   await S.page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-  return { ok: true, status, dialogs: takeDialogs(), screenshot: await shot(c.seq, 'open'), ...(await snapshot()) };
+  return { ok: true, status, response, responseWaited: !!want, dialogs: takeDialogs(), screenshot: await shot(c.seq, 'open'), ...(await snapshot()) };
 }
 
 async function observe(c) {

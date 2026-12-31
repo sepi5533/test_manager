@@ -145,7 +145,7 @@
     <select id="selectMenuPrograms" resultType="map">
         SELECT p.RUN_ID AS "runId", p.MENU_ID AS "menuId", p.ROLE_TYPE AS "roleType", p.MAP_STATUS AS "mapStatus",
                m.MENU_GROUP_NAME AS "menuGroupName", m.MID_MENU_NAME AS "midMenuName", m.MENU_NAME AS "menuName",
-               m.MENU_LEVEL AS "menuLevel", m.ENTRY_URL AS "entryUrl"
+               m.MENU_LEVEL AS "menuLevel", m.ENTRY_URL AS "entryUrl", m.OPEN_ROUTE AS "openRoute"
           FROM TB_FE_MENU_PROGRAM p
           LEFT JOIN TB_FE_MENU m ON m.RUN_ID = p.RUN_ID AND m.MENU_ID = p.MENU_ID
          WHERE p.RUN_ID IN <foreach collection="runIds" item="r" open="(" separator="," close=")">#{r}</foreach>
@@ -169,7 +169,8 @@
     </resultMap>
     <select id="selectApiCalls" resultMap="callRow">
         SELECT c.CALL_ID AS "callId", c.RUN_ID AS "runId", c.SCREEN_ID AS "screenId", s.SCREEN_KEY AS "screenKey",
-               s.SCREEN_NAME AS "screenName", c.EVENT_ID AS "eventId", c.CALL_TYPE AS "callType", c.PURPOSE AS "purpose",
+               s.SCREEN_NAME AS "screenName", s.ROUTE_PATH AS "routePath",
+               s.ROUTE_PATHS AS "routePaths", c.EVENT_ID AS "eventId", c.CALL_TYPE AS "callType", c.PURPOSE AS "purpose",
                c.HTTP_METHOD AS "httpMethod", c.URL_NORM AS "urlNorm", c.CONFIDENCE AS "confidence",
                ev.EVENT_TYPE AS "eventType", el.ELEMENT_ID AS "triggerElementId", el.LOCATOR AS "triggerLocator",
                JSON_SERIALIZE(el.LOCATOR_CANDIDATES_JSON RETURNING CLOB) AS "candidatesJson",

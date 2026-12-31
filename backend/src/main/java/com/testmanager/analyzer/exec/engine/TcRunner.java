@@ -449,6 +449,18 @@ public class TcRunner {
             request.put("screenUrl", screen);
             trail.add("화면 " + screen + (params.isEmpty() ? "" : " (POST " + String.join(", ", params.keySet()) + ")"));
         }
+        String route = str(target.get("openRoute"));
+        if (route != null && pageBlock(r) == null) {
+            String url = routeUrl(route); // the record's own screen, below the menu
+            if (url == null) {
+                blockRoute(st, route, request, r, t0);
+                return false;
+            }
+            r = b.gotoUrl(seq, url);
+            evidence(seq, r);
+            request.put("detailUrl", url);
+            trail.add("상세 화면 " + url);
+        }
         String block = pageBlock(r);
         if (block != null) {
             ctx.actionOutcome = "BLOCK";
@@ -508,6 +520,55 @@ public class TcRunner {
         return parts;
     }
 
+    private void blockRoute(Map<String, Object> st, String route, Map<String, Object> request, Map<String, Object> page, long t0) {
+        ctx.actionOutcome = "BLOCK";
+        record(st, "BLOCK", "RUNNER", "상세 화면을 열 수 없음 — 주소 " + route + "에 넣을 값이 입력값에 없음", request,
+                page == null ? null : observed(page), null, null, System.currentTimeMillis() - t0);
+    }
+
+    /** Address of a detail screen (/approvals/{id}) with the TC's input values, null when a value is missing or empty. */
+    private String routeUrl(String route) {
+        Map<String, Object> in = routeValues();
+        Matcher m = PATH_VAR.matcher(route);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            Object v = in.get(m.group(1));
+            if (v == null || String.valueOf(v).isBlank()) {
+                return null;
+            }
+            m.appendReplacement(sb, Matcher.quoteReplacement(java.net.URLEncoder.encode(String.valueOf(v).strip(),
+                    java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20")));
+        }
+        return m.appendTail(sb).toString();
+    }
+
+    /** Input values that go into the address of a detail screen instead of a field: variable name → value. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> routeValues() {
+        Set<String> names = new LinkedHashSet<>();
+        Map<String, Object> flat = Map.of();
+        for (Map<String, Object> s : steps()) {
+            String route = str(map(s.get("target")).get("openRoute"));
+            if (route != null) {
+                PATH_VAR.matcher(route).results().forEach(x -> names.add(x.group(1)));
+            }
+            if (flat.isEmpty() && "UI_INPUT".equals(s.get("action")) && s.get("input") != null) {
+                try {
+                    if (ExpressionResolver.resolve(s.get("input"), ctx) instanceof Map<?, ?> m) {
+                        flat = InputAssembler.flatten((Map<String, Object>) m);
+                    }
+                } catch (ExpressionResolver.Unresolved u) {
+                    // the input step reports it
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String n : names) {
+            out.put(n, omitted().contains(n) ? null : flat.get(n));
+        }
+        return out;
+    }
+
     /** Parameter paths the TC leaves out on purpose (required-missing exception, key E:path:REQUIRED). */
     private Set<String> omitted() {
         String k = str(spec.get("tcKey"));
@@ -533,8 +594,13 @@ public class TcRunner {
         for (String o : omitted()) {
             values.putIfAbsent(o, ""); // the screen may hold a value already: clear it so the omission really happens
         }
+        Set<String> inAddress = new LinkedHashSet<>(routeValues().keySet());
+        inAddress.retainAll(values.keySet());
         for (Map.Entry<String, Object> e : values.entrySet()) {
             String key = e.getKey();
+            if (inAddress.contains(key)) {
+                continue; // sent with the address of the detail screen, not typed
+            }
             String last = key.contains(".") ? key.substring(key.lastIndexOf('.') + 1) : key;
             Map<String, Object> bd = map(binding.get(key));
             Set<String> locs = new LinkedHashSet<>();
@@ -562,7 +628,7 @@ public class TcRunner {
             }
             fields.add(f);
         }
-        Map<String, Object> r = b.fill(seq, fields);
+        Map<String, Object> r = fields.isEmpty() && !inAddress.isEmpty() ? b.observe(seq) : b.fill(seq, fields);
         evidence(seq, r);
         int ok = 0;
         int scalar = 0;
@@ -596,7 +662,8 @@ public class TcRunner {
         String msg = "화면 입력 " + ok + "/" + scalar + "개" + (missing.isEmpty() ? "" : " · 화면에 없는 항목: "
                 + String.join(", ", missing.subList(0, Math.min(8, missing.size()))) + (missing.size() > 8 ? " 외 " + (missing.size() - 8) + "개" : ""))
                 + (disabled.isEmpty() ? "" : " · 비활성 항목(전송 안 됨): " + String.join(", ", disabled))
-                + (noOption.isEmpty() ? "" : " · 선택지에 없는 값: " + String.join(" / ", noOption));
+                + (noOption.isEmpty() ? "" : " · 선택지에 없는 값: " + String.join(" / ", noOption))
+                + (inAddress.isEmpty() ? "" : " · 상세 화면 주소로 전달: " + String.join(", ", inAddress));
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("fields", r.get("fields"));
         resp.put("screenshot", r.get("screenshot"));
@@ -614,7 +681,16 @@ public class TcRunner {
             cs.forEach(c -> locs.add(String.valueOf(c)));
         }
         String text = str(target.get("text"));
-        if (locs.isEmpty() && text == null) {
+        String route = str(target.get("openRoute"));
+        if (locs.isEmpty() && text == null && route == null && Boolean.TRUE.equals(target.get("unknownTrigger"))) {
+            Map<String, Object> page = b.observe(seq);
+            evidence(seq, page);
+            ctx.actionOutcome = "BLOCK";
+            record(st, "BLOCK", "RUNNER", "실행할 버튼을 찾지 못함 — 화면 분석에 이 요청을 보내는 버튼이 없음, 동작 단계에 버튼 이름이나 위치 지정 필요",
+                    null, observed(page), null, null, System.currentTimeMillis() - t0);
+            return false;
+        }
+        if (locs.isEmpty() && text == null && route == null) {
             // no trigger element in the analysis: a list the screen loads by itself and reloads on its search condition
             // (useListPage load). Press the screen's search button, which re-runs that request.
             locs.addAll(SEARCH_BUTTONS);
@@ -628,12 +704,28 @@ public class TcRunner {
             waitUrl = m.group(2).split(",")[0];
         }
         Map<String, Object> request = new LinkedHashMap<>();
-        request.put("text", text);
-        request.put("locators", locs);
+        String url = null;
+        if (route != null) {
+            url = routeUrl(route);
+            if (url == null) {
+                blockRoute(st, route, request, null, t0);
+                return false;
+            }
+            request.put("detailUrl", url);
+            // the request of this very record: /approvals/{*}/display → /approvals/123/display
+            Matcher id = PATH_VAR.matcher(route);
+            if (waitUrl != null && id.find() && !id.find() && waitUrl.split("\\{", -1).length == 2) {
+                waitUrl = waitUrl.replaceFirst("\\{[^}]*}", Matcher.quoteReplacement(url.substring(route.indexOf('{'))));
+            }
+        } else {
+            request.put("text", text);
+            request.put("locators", locs);
+        }
         if (waitUrl != null) {
             request.put("waitForResponse", (waitMethod == null ? "" : waitMethod + " ") + waitUrl);
         }
-        Map<String, Object> r = b.click(seq, text, locs, waitMethod, waitUrl);
+        Map<String, Object> r = route == null ? b.click(seq, text, locs, waitMethod, waitUrl)
+                : waitUrl == null ? b.gotoUrl(seq, url) : b.openAndWait(seq, url, waitMethod, waitUrl);
         evidence(seq, r);
         if (!Boolean.TRUE.equals(r.get("ok"))) {
             ctx.actionOutcome = "BLOCK";
@@ -641,7 +733,9 @@ public class TcRunner {
                     System.currentTimeMillis() - t0);
             return false;
         }
-        request.put("clicked", r.get("locator"));
+        if (route == null) {
+            request.put("clicked", r.get("locator"));
+        }
         Map<String, Object> obs = observed(r);
         Map<String, Object> resp = map(r.get("response"));
         obs.put("status", resp.get("status"));
@@ -661,7 +755,7 @@ public class TcRunner {
         } else {
             Map<String, Object> j = UiJudge.judge(obs, "REFLECTED", env.errorPatterns());
             status = "FAIL".equals(j.get("verdict")) ? "FAIL" : "PASS";
-            msg = "'" + nz(text, "버튼") + "' 클릭 · " + (resp.isEmpty() ? waitUrl == null ? "응답 대기 없음" : "요청 미전송" : "HTTP " + resp.get("status"))
+            msg = (route == null ? "'" + nz(text, "버튼") + "' 클릭" : "상세 화면 열기 " + url) + " · " + (resp.isEmpty() ? waitUrl == null ? "응답 대기 없음" : "요청 미전송" : "HTTP " + resp.get("status"))
                     + ("FAIL".equals(status) ? " · " + j.get("reason") : "") + dialogsText(r);
         }
         if (!"PASS".equals(status)) {

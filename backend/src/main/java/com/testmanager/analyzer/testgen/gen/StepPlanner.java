@@ -7,6 +7,7 @@ import java.util.Map;
 
 import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.testgen.data.ParamSchema;
+import com.testmanager.analyzer.testgen.fact.ScreenRoutes;
 import com.testmanager.analyzer.testgen.fact.TestGenFacts;
 
 /**
@@ -47,6 +48,36 @@ public final class StepPlanner {
         return "LINKED".equals(f.getScreenLink()) ? "SCREEN" : null;
     }
 
+    /** How the screen sends the request of a recorded screen call. */
+    enum Trigger {
+        /** a known button or link */
+        BUTTON,
+        /** the list a screen loads by itself and reloads on its search button */
+        LIST,
+        /** the detail a screen loads when it is opened for one record */
+        DETAIL,
+        /** a button the analysis did not find */
+        UNKNOWN
+    }
+
+    static Trigger trigger(TestGenFacts f, TestGenFacts.UiCall call) {
+        if (call.triggerLocator() != null || call.triggerText() != null
+                || call.triggerCandidates() != null && !call.triggerCandidates().isEmpty()) {
+            return Trigger.BUTTON;
+        }
+        boolean load = call.eventType() == null || "LOAD".equals(call.eventType());
+        if (!ScreenRoutes.hasPathVariable(f.getUrlPath())) {
+            return load || "GET".equalsIgnoreCase(call.httpMethod()) ? Trigger.LIST : Trigger.UNKNOWN;
+        }
+        return "LOAD".equals(call.eventType()) && ScreenRoutes.detailRoute(f.getUrlPath(), call.routes()) != null ? Trigger.DETAIL
+                : Trigger.UNKNOWN;
+    }
+
+    /** True when the steps of a screen scenario end at a button nobody knows: the run stops there until a person names it. */
+    static boolean unknownTrigger(TestGenFacts f) {
+        return !f.getUiCalls().isEmpty() && trigger(f, f.getUiCalls().get(0)) == Trigger.UNKNOWN;
+    }
+
     /**
      * @param input nested input parameter set of the case
      */
@@ -82,6 +113,12 @@ public final class StepPlanner {
                     open += " → " + ev.screenTitle() + " 화면";
                     target.put("screenKey", evScreen);
                     target.put("screenFile", ev.screenFile());
+                }
+                Trigger trigger = call == null ? Trigger.BUTTON : trigger(f, call);
+                String detail = call == null ? null : ScreenRoutes.detailRoute(f.getUrlPath(), call.routes());
+                if (trigger == Trigger.UNKNOWN && detail != null) {
+                    open += " → 상세 화면"; // the button is on the record's own screen
+                    target.put("openRoute", detail);
                 }
                 add(steps, "OPEN_MENU", open, menu != null ? menu.entryScreenKey() : evScreen, target, null, null, null, null);
                 String screen = call != null ? call.screenKey() : ev != null && evScreen != null ? evScreen
@@ -127,16 +164,25 @@ public final class StepPlanner {
                 } else if (f.getUrlPath() != null) {
                     trig.put("waitForResponse", (f.getHttpMethod() == null ? "" : f.getHttpMethod() + " ") + firstUrl(f.getUrlPath()));
                 }
-                // a call with no trigger element is the screen's own load (list loaded on entry, reloaded by its search
-                // condition): the step is the search, its result the list
-                boolean load = call != null && call.triggerLocator() == null && call.triggerText() == null
-                        && (call.triggerCandidates() == null || call.triggerCandidates().isEmpty());
+                if (trigger == Trigger.DETAIL) {
+                    trig.put("openRoute", detail);
+                    add(steps, "UI_ACTION", "상세 화면 열기 (" + detail + ")", screen, trig, null, null, null, null);
+                    add(steps, "VERIFY_UI", ok ? "상세 화면 확인" : "오류 메시지 확인", screen, null, null, null, null,
+                            ok ? "상세 내용 표시 (오류 메시지 없음)" : "오류 메시지가 표시되고 처리되지 않음");
+                    break;
+                }
+                // a list the screen loads on entry and reloads by its search condition: the step is the search, its result the list
+                boolean load = trigger == Trigger.LIST;
+                if (trigger == Trigger.UNKNOWN) {
+                    trig.put("unknownTrigger", true);
+                }
                 if (load) {
                     trig.put("text", "검색");
                     trig.put("candidates", com.testmanager.analyzer.exec.engine.TcRunner.SEARCH_BUTTONS);
                 }
                 String btn = load ? "'검색' 버튼 클릭 (목록 조회)"
-                        : call != null && call.triggerText() != null ? "'" + call.triggerText() + "' 버튼 클릭" : "처리 버튼 클릭";
+                        : call != null && call.triggerText() != null ? "'" + call.triggerText() + "' 버튼 클릭"
+                        : trigger == Trigger.UNKNOWN ? "처리 버튼 클릭 (버튼 미확인 — 버튼 지정 필요)" : "처리 버튼 클릭";
                 add(steps, "UI_ACTION", btn, screen, trig, null, null, null, null);
                 add(steps, "VERIFY_UI", load ? "조회 결과 확인" : ok ? "처리 결과 메시지 확인" : "오류 메시지 확인", screen, null, null, null, null,
                         load ? (ok ? "조회 결과 목록 표시 (오류 메시지 없음)" : "오류 메시지가 표시되고 조회되지 않음")

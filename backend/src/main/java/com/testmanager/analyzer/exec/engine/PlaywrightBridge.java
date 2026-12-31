@@ -195,6 +195,21 @@ public final class PlaywrightBridge implements UiDriver {
     }
 
     @Override
+    public Map<String, Object> openAndWait(int seq, String url, String waitMethod, String waitUrl) throws UiFailure {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("url", url);
+        b.put("waitFor", waitFor(waitMethod, waitUrl));
+        return send("goto", seq, b, stepWait());
+    }
+
+    private static Map<String, Object> waitFor(String method, String url) {
+        Map<String, Object> w = new LinkedHashMap<>();
+        w.put("url", url);
+        w.put("method", method);
+        return w;
+    }
+
+    @Override
     public Map<String, Object> postForm(int seq, String url, Map<String, String> form) throws UiFailure {
         return send("goto", seq, Map.of("url", url, "method", "POST", "form", form), stepWait());
     }
@@ -210,10 +225,7 @@ public final class PlaywrightBridge implements UiDriver {
         b.put("text", text);
         b.put("locators", locators == null ? List.of() : locators);
         if (waitUrl != null) {
-            Map<String, Object> w = new LinkedHashMap<>();
-            w.put("url", waitUrl);
-            w.put("method", waitMethod);
-            b.put("waitFor", w);
+            b.put("waitFor", waitFor(waitMethod, waitUrl));
         }
         return send("click", seq, b, stepWait());
     }

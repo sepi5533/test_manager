@@ -2,6 +2,7 @@ package com.testmanager.analyzer.testgen.fact;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -344,7 +345,12 @@ public class FactCollector {
             menus.add(new TestGenFacts.Menu(id, menuPath(p), (String) p.get("roleType"), entryScreen.get(id),
                     confirmed.stream().anyMatch(k -> k.contains(id))));
         }
-        menus.sort((a, b) -> Boolean.compare(b.confirmed(), a.confirmed()));
+        // an API shared by many screens is linked to all their menus: the menu whose route is the request's own address comes
+        // first (/api/v1/approvals/{id} → /approvals); menus without a route keep their order
+        Map<String, Integer> fit = new LinkedHashMap<>();
+        byMenu.forEach((id, p) -> fit.put(id, ScreenRoutes.score(f.getUrlPath(), (String) p.get("openRoute"))));
+        menus.sort(Comparator.comparing((TestGenFacts.Menu m) -> !m.confirmed()).thenComparing(m -> roleRank(m.roleType()))
+                .thenComparing(m -> -fit.get(m.menuId())));
         f.setMenus(menus);
 
         List<Map<String, Object>> calls = facts.selectApiCalls(runIds, entry);
@@ -371,8 +377,30 @@ public class FactCollector {
             f.getUiCalls().add(new TestGenFacts.UiCall(id, l(c.get("screenId")), (String) c.get("screenKey"),
                     (String) c.get("screenName"), (String) c.get("httpMethod"), (String) c.get("urlNorm"),
                     (String) c.get("triggerLocator"), strings((String) c.get("candidatesJson")), (String) c.get("triggerText"),
-                    (String) c.get("triggerKey"), bindings.getOrDefault(id, Map.of())));
+                    (String) c.get("triggerKey"), bindings.getOrDefault(id, Map.of()), (String) c.get("eventType"),
+                    routes((String) c.get("routePath"), (String) c.get("routePaths"))));
         }
+        String own = menus.isEmpty() || fit.get(menus.get(0).menuId()) == 0 ? null : menus.get(0).entryScreenKey();
+        if (own != null) { // the call of the screen that menu opens is the one the steps follow
+            f.getUiCalls().sort(Comparator.comparing((TestGenFacts.UiCall c) -> !own.equals(c.screenKey())));
+        }
+    }
+
+    /** Same order as selectMenuPrograms. */
+    private static int roleRank(String role) {
+        return "ENTRY".equals(role) ? 0 : "CALL".equals(role) ? 1 : "SCREEN".equals(role) ? 2 : 3;
+    }
+
+    private static List<String> routes(String path, String pathsJson) {
+        Set<String> out = new LinkedHashSet<>();
+        if (path != null) {
+            out.add(path);
+        }
+        List<String> more = strings(pathsJson);
+        if (more != null) {
+            out.addAll(more);
+        }
+        return new ArrayList<>(out);
     }
 
     /** Screen evidence of a LINKED entry: the trigger evidence, its screen, its button text and the menu. */

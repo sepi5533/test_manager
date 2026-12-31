@@ -264,6 +264,44 @@ class TestGenEngineTest {
                 modify, delete, null, null, file -> null, code -> null).screenFile()).isEqualTo(modify);
     }
 
+    /** A request about one record: its own screen is opened, a button nobody found is not replaced by the search button. */
+    @Test
+    void recordRequestsOpenTheDetailScreenOrStopAtAnUnknownButton() {
+        TestGenFacts f = approval("/api/v1/approvals/{id}/display", "LOAD");
+        TestGenEngine.Result r = generate(f, ruleAi(new AnalyzerProperties()));
+        Spec.Step act = step(r, "UI_ACTION");
+        assertThat(act.getTarget()).containsEntry("openRoute", "/approvals/{id}").containsKey("waitForResponse").doesNotContainKey("text");
+        assertThat(step(r, "OPEN_MENU").getTarget()).doesNotContainKey("openRoute");
+        assertThat(r.scenario().getCases()).noneMatch(c -> "E:id:REQUIRED".equals(c.getTcKey()));
+
+        f = approval("/api/v1/approvals/{id}/process", "CUSTOM");
+        r = generate(f, ruleAi(new AnalyzerProperties()));
+        assertThat(step(r, "OPEN_MENU").getTarget()).containsEntry("openRoute", "/approvals/{id}");
+        assertThat(step(r, "UI_ACTION").getTarget()).containsEntry("unknownTrigger", true).doesNotContainKeys("text", "openRoute");
+
+        f = approval("/api/v1/approvals/inbox", "LOAD");
+        r = generate(f, ruleAi(new AnalyzerProperties()));
+        assertThat(step(r, "UI_ACTION").getTarget()).containsEntry("text", "검색");
+    }
+
+    private static Spec.Step step(TestGenEngine.Result r, String kind) {
+        return r.scenario().getCases().get(0).getSteps().stream().filter(s -> kind.equals(s.getActionKind())).findFirst().orElseThrow();
+    }
+
+    private static TestGenFacts approval(String url, String event) {
+        TestGenFacts f = TestGenFixtures.cosyRestde();
+        f.setUrlPath(url);
+        f.getHeader().setUrlPath(url);
+        f.getParams().clear();
+        if (url.contains("{id}")) {
+            f.getParams().add(new TestGenFacts.Param(1, "id", "String", "java.lang.String", "PATH", null, true, List.of()));
+        }
+        f.getUiCalls().clear();
+        f.getUiCalls().add(new TestGenFacts.UiCall(1L, 5L, "ApprovalsPage", "결재", "POST", url.replace("{id}", "{*}"), null, List.of(), null,
+                null, Map.of(), event, List.of("/approvals/:id?")));
+        return f;
+    }
+
     @Test
     void validatorFindsErrors() {
         AnalyzerProperties p = new AnalyzerProperties();

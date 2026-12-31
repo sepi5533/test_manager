@@ -25,6 +25,9 @@ public interface UiDriver extends AutoCloseable {
 
     Map<String, Object> gotoUrl(int seq, String url) throws UiFailure;
 
+    /** Opens an address and waits for the request {@code waitMethod waitUrl} the screen sends by itself (response as in click). */
+    Map<String, Object> openAndWait(int seq, String url, String waitMethod, String waitUrl) throws UiFailure;
+
     /**
      * Opens {@code url} the way a legacy screen does: a form POST from the current page with {@code form} as hidden fields,
      * so the address keeps no query string (URL-pattern security such as eGov's regex resource rules rejects one).

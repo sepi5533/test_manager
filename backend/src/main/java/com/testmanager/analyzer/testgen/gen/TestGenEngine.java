@@ -128,6 +128,9 @@ public final class TestGenEngine {
         } else if ("UI".equals(channel) && f.getMenus().isEmpty()) {
             warnings.add("W6:메뉴는 URL 모듈 기준으로 연결함(" + ev.menuPath() + ") — 다른 메뉴에서 실행하면 메뉴 ID 수정");
         }
+        if ("UI".equals(channel) && StepPlanner.unknownTrigger(f)) {
+            warnings.add("W3:화면에서 이 요청을 보내는 버튼을 찾지 못함 — 실행하면 해당 단계에서 BLOCK, 동작 단계에 버튼 지정 필요");
+        }
         if ("UI".equals(channel) && f.getUiCalls().isEmpty() && ev != null) {
             warnings.add("W3:화면 API 호출 기록이 없어 화면 연결 근거(" + (ev.trigger() == null ? "-" : ev.trigger())
                     + ")로 UI 단계 생성 — 버튼 위치 확인 권장");

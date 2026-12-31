@@ -107,6 +107,9 @@ public final class CaseCandidateDeriver {
         List<ParamSchema.Node> required = new ArrayList<>(schema.nodes().stream().filter(ParamSchema.Node::required)
                 .filter(n -> "SERVER".equals(n.source())).toList());
         schema.nodes().stream().filter(ParamSchema.Node::required).filter(n -> !"SERVER".equals(n.source())).forEach(required::add);
+        if ("UI".equals(StepPlanner.channel(f))) {
+            required.removeIf(n -> "PATH".equals(n.in())); // part of the address: a screen cannot send the request without it
+        }
         int req = 0;
         for (ParamSchema.Node n : required) {
             if (req >= MAX_REQUIRED) {

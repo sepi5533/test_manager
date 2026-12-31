@@ -40,6 +40,17 @@ class BrowserRunnerTest {
         }
 
         @Override
+        public Map<String, Object> openAndWait(int seq, String url, String waitMethod, String waitUrl) {
+            calls.add("open " + url + " wait " + waitMethod + " " + waitUrl);
+            Map<String, Object> r = gotoUrl(seq, url);
+            calls.remove(calls.size() - 1);
+            if (clickResponse != null) {
+                r.put("response", clickResponse);
+            }
+            return r;
+        }
+
+        @Override
         public Map<String, Object> postForm(int seq, String url, Map<String, String> form) {
             calls.add("post " + url + " " + new java.util.TreeMap<>(form));
             return new LinkedHashMap<>(Map.of("ok", true, "status", 200, "url", "http://t" + url, "title", "화면", "screenshot", "s.png"));
@@ -237,6 +248,55 @@ class BrowserRunnerTest {
         assertThat(String.valueOf(sink.step(4).get("message"))).contains("정상 응답");
         assertThat(o.status()).isEqualTo("FAIL");
         assertThat(d.filled).noneMatch(f -> "unityId".equals(f.get("key")));
+    }
+
+    private static Map<String, Object> approvalSpec(Map<String, Object> menuTarget, Map<String, Object> action, Object id) {
+        Map<String, Object> s = new LinkedHashMap<>(spec("REFLECTED", "N"));
+        s.put("steps", List.of(
+                Map.of("seq", 1, "action", "OPEN_MENU", "desc", "메뉴 진입", "target", menuTarget),
+                Map.of("seq", 2, "action", "UI_INPUT", "desc", "입력", "input", Map.of("id", id)),
+                Map.of("seq", 3, "action", "UI_ACTION", "desc", "동작", "target", action),
+                Map.of("seq", 4, "action", "VERIFY_UI", "desc", "확인")));
+        return s;
+    }
+
+    private static TcRunner approvals(Map<String, Object> spec, FakeDriver d, MemSink sink) {
+        return runner(spec, d, sink).withUi((base, cookies, hosts, dir) -> d, Map.of("entryUrl", "/approvals"));
+    }
+
+    @Test
+    void detailRequestOpensTheRecordsOwnScreen() {
+        FakeDriver d = new FakeDriver(List.of(), Map.of("status", 200, "url", "http://t/api/v1/approvals/A%201/display", "method", "POST"));
+        MemSink sink = new MemSink();
+        approvals(approvalSpec(Map.of("menuId", "COM_910101"),
+                Map.of("openRoute", "/approvals/{id}", "waitForResponse", "POST /api/v1/approvals/{*}/display"), "A 1"), d, sink).run(null, 1);
+        assertThat(d.calls).contains("goto /approvals", "open /approvals/A%201 wait POST /api/v1/approvals/A%201/display")
+                .noneMatch(c -> c.startsWith("click") || c.startsWith("fill"));
+        assertThat(sink.step(3).get("status")).isEqualTo("PASS");
+        assertThat(String.valueOf(sink.step(3).get("message"))).contains("상세 화면 열기 /approvals/A%201").contains("HTTP 200");
+    }
+
+    @Test
+    void detailWithoutTheRecordIdIsBlocked() {
+        FakeDriver d = new FakeDriver(List.of(), null);
+        MemSink sink = new MemSink();
+        TcRunner.Outcome o = approvals(approvalSpec(Map.of("menuId", "COM_910101"),
+                Map.of("openRoute", "/approvals/{id}", "waitForResponse", "GET /api/v1/approvals/{*}"), ""), d, sink).run(null, 1);
+        assertThat(sink.step(3).get("status")).isEqualTo("BLOCK");
+        assertThat(d.calls).noneMatch(c -> c.startsWith("open") || c.startsWith("click"));
+        assertThat(o.status()).isEqualTo("BLOCK");
+    }
+
+    @Test
+    void unknownButtonIsBlockedAndNothingIsClicked() {
+        FakeDriver d = new FakeDriver(List.of(), null);
+        MemSink sink = new MemSink();
+        TcRunner.Outcome o = approvals(approvalSpec(Map.of("menuId", "COM_910101", "openRoute", "/approvals/{id}"),
+                Map.of("unknownTrigger", true, "waitForResponse", "POST /api/v1/approvals/{*}/process"), "A1"), d, sink).run(null, 1);
+        assertThat(d.calls).contains("goto /approvals", "goto /approvals/A1").noneMatch(c -> c.startsWith("click"));
+        assertThat(sink.step(3).get("status")).isEqualTo("BLOCK");
+        assertThat(String.valueOf(sink.step(3).get("message"))).contains("실행할 버튼을 찾지 못함");
+        assertThat(o.status()).isEqualTo("BLOCK");
     }
 
     @Test

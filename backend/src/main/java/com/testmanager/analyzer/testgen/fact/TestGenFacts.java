@@ -127,11 +127,19 @@ public class TestGenFacts {
     /**
      * One screen call of the entry method.
      *
-     * @param bindings form key → binding (element locator, label, required, max length)
+     * @param bindings  form key → binding (element locator, label, required, max length)
+     * @param eventType LOAD (the screen sends it by itself) / CUSTOM / click …, null when not recorded
+     * @param routes    routes of the screen (/approvals/:id?), empty for server-rendered screens
      */
     public record UiCall(long callId, long screenId, String screenKey, String screenName, String httpMethod, String urlNorm,
                          String triggerLocator, List<String> triggerCandidates, String triggerText, String triggerKey,
-                         Map<String, Binding> bindings) {
+                         Map<String, Binding> bindings, String eventType, List<String> routes) {
+        public UiCall(long callId, long screenId, String screenKey, String screenName, String httpMethod, String urlNorm,
+                      String triggerLocator, List<String> triggerCandidates, String triggerText, String triggerKey,
+                      Map<String, Binding> bindings) {
+            this(callId, screenId, screenKey, screenName, httpMethod, urlNorm, triggerLocator, triggerCandidates, triggerText, triggerKey,
+                    bindings, null, List.of());
+        }
     }
 
     public record Binding(String paramName, String valueSource, String constValue, String backendParamPath, Long elementId,
