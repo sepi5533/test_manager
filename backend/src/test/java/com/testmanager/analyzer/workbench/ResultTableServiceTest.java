@@ -113,4 +113,16 @@ class ResultTableServiceTest {
         assertThat(ResultTableService.parseDateTime("2026-12-11T10:20:30.5", "D").getNano()).isEqualTo(500_000_000);
         assertThatThrownBy(() -> ResultTableService.parseDateTime("11/12/2026", "D")).isInstanceOf(AnalyzerException.class);
     }
+
+    @Test
+    void menuOpensByTheRouteOfTheSpa() {
+        String legacy = "/cosy/mndt/listAll.do";
+        assertThat(ResultTableService.menuUrl(legacy, "/system-admin/delegations")).isEqualTo("/system-admin/delegations");
+        assertThat(ResultTableService.menuUrlNote(legacy, "/system-admin/delegations", true)).isEqualTo(" · 메뉴 등록 주소 " + legacy);
+        // no route known: the registered URL stays, with a warning only for a SPA (a JSP system opens it as is)
+        assertThat(ResultTableService.menuUrl(legacy, null)).isEqualTo(legacy);
+        assertThat(ResultTableService.menuUrlNote(legacy, null, true)).contains("열리지 않을 수 있음");
+        assertThat(ResultTableService.menuUrlNote(legacy, " ", false)).isEqualTo("");
+        assertThat(ResultTableService.menuUrlNote("/reports", "/reports", true)).isEqualTo("");
+    }
 }

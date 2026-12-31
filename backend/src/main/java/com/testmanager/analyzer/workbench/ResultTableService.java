@@ -842,7 +842,7 @@ public class ResultTableService {
     private static Map<String, Object> includedByMenus(Connection con, long runId, long screenId) throws SQLException {
         List<Map<String, Object>> menus = new ArrayList<>();
         int total = 0;
-        try (PreparedStatement ps = con.prepareStatement("SELECT m.MENU_ID, m.MENU_NAME, m.ENTRY_URL FROM TB_FE_MENU_SCREEN s "
+        try (PreparedStatement ps = con.prepareStatement("SELECT m.MENU_ID, m.MENU_NAME, NVL(m.OPEN_ROUTE, m.ENTRY_URL) FROM TB_FE_MENU_SCREEN s "
                 + "JOIN TB_FE_MENU m ON m.RUN_ID = s.RUN_ID AND m.MENU_ID = s.MENU_ID "
                 + "WHERE s.RUN_ID = ? AND s.SCREEN_ID = ? AND s.REACH_TYPE = 'INCLUDE' AND NOT EXISTS (SELECT 1 FROM TB_FE_MENU_SCREEN o "
                 + "WHERE o.RUN_ID = s.RUN_ID AND o.MENU_ID = s.MENU_ID AND o.SCREEN_ID = s.SCREEN_ID AND NVL(o.REACH_TYPE, 'ENTRY') <> 'INCLUDE') "
@@ -880,6 +880,19 @@ public class ResultTableService {
         return filePath != null && filePath.toLowerCase(Locale.ROOT).matches(".*\\.(tsx|ts|jsx|vue|svelte|mjs)$");
     }
 
+    /** Address that opens a menu: the route a SPA maps the registered menu URL to; typing the .do URL itself shows "page not found". */
+    static String menuUrl(String entryUrl, String openRoute) {
+        return openRoute == null || openRoute.isBlank() ? entryUrl : openRoute;
+    }
+
+    /** What to say next to {@link #menuUrl}: the registered URL it stands for, or that a SPA route for it is not known. */
+    static String menuUrlNote(String entryUrl, String openRoute, boolean spa) {
+        if (openRoute != null && !openRoute.isBlank()) {
+            return openRoute.strip().equals(entryUrl.strip()) ? "" : " · 메뉴 등록 주소 " + entryUrl.strip();
+        }
+        return spa && pathOnly(entryUrl).endsWith(".do") ? " · 새 화면 주소를 찾지 못해 열리지 않을 수 있음" : "";
+    }
+
     static String pathOnly(String url) {
         String p = url.strip();
         int q = p.indexOf('?');
@@ -891,8 +904,9 @@ public class ResultTableService {
     private static Map<String, Map<String, Object>> collectUrls(Connection con, long runId, Map<String, Object> screen) throws SQLException {
         long screenId = (Long) screen.get("screenId");
         Map<String, Map<String, Object>> urls = new LinkedHashMap<>();
+        boolean spa = isSpaScreen((String) screen.get("techType"), (String) screen.get("filePath"));
         // a menu whose screens only include this one (Common.jsp in every list page) does not open it: see includedByMenus
-        try (PreparedStatement ps = con.prepareStatement("SELECT m.ENTRY_URL, m.MENU_NAME, m.MENU_ID FROM TB_FE_MENU_SCREEN s "
+        try (PreparedStatement ps = con.prepareStatement("SELECT m.ENTRY_URL, m.MENU_NAME, m.MENU_ID, m.OPEN_ROUTE FROM TB_FE_MENU_SCREEN s "
                 + "JOIN TB_FE_MENU m ON m.RUN_ID = s.RUN_ID AND m.MENU_ID = s.MENU_ID "
                 + "WHERE s.RUN_ID = ? AND s.SCREEN_ID = ? AND m.ENTRY_URL IS NOT NULL AND NVL(s.REACH_TYPE, 'ENTRY') <> 'INCLUDE' "
                 + "ORDER BY s.DEPTH, s.DISPLAY_ORDER")) {
@@ -900,7 +914,8 @@ public class ResultTableService {
             ps.setLong(2, screenId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    addUrl(urls, rs.getString(1), "MENU", "메뉴 " + rs.getString(2) + " (" + rs.getString(3) + ")");
+                    addUrl(urls, menuUrl(rs.getString(1), rs.getString(4)), "MENU",
+                            "메뉴 " + rs.getString(2) + " (" + rs.getString(3) + ")" + menuUrlNote(rs.getString(1), rs.getString(4), spa));
                 }
             }
         }
@@ -930,19 +945,20 @@ public class ResultTableService {
         String file = (String) screen.get("filePath");
         // a SPA page opens by its route; its source file (src/.../ReportList.tsx) is a module the dev server sends as code
         addUrl(urls, (String) screen.get("routePath"), "ROUTE", "화면 라우트");
-        if (!isSpaScreen((String) screen.get("techType"), file) && file != null
+        if (!spa && file != null
                 && !file.toUpperCase(Locale.ROOT).startsWith("WEB-INF/") && !file.toUpperCase(Locale.ROOT).contains("/WEB-INF/")) {
             addUrl(urls, file, "DIRECT", "파일 직접 접근");
         }
         String folder = (String) screen.get("folderPath");
         if (folder != null && !folder.isBlank()) {
-            try (PreparedStatement ps = con.prepareStatement("SELECT ENTRY_URL, MENU_NAME, MENU_ID FROM TB_FE_MENU "
+            try (PreparedStatement ps = con.prepareStatement("SELECT ENTRY_URL, MENU_NAME, MENU_ID, OPEN_ROUTE FROM TB_FE_MENU "
                     + "WHERE RUN_ID = ? AND ENTRY_URL IS NOT NULL ORDER BY MENU_ID")) {
                 ps.setLong(1, runId);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         if (sameFolder(rs.getString(1), folder)) {
-                            addUrl(urls, rs.getString(1), "FOLDER_GUESS", "추정: 같은 폴더의 메뉴 " + rs.getString(2) + " (" + rs.getString(3) + ")");
+                            addUrl(urls, menuUrl(rs.getString(1), rs.getString(4)), "FOLDER_GUESS", "추정: 같은 폴더의 메뉴 " + rs.getString(2)
+                                    + " (" + rs.getString(3) + ")" + menuUrlNote(rs.getString(1), rs.getString(4), spa));
                         }
                     }
                 }

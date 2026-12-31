@@ -12,6 +12,7 @@
   const EXPECTS = [['REFLECTED', '반영됨'], ['NOT_REFLECTED', '반영 안 됨'], ['ERROR_LOGGED', '오류 기록']];
 
   let listTable = null;
+  let lastChecked = null; // row of the last checkbox click: start of a Shift range
   let tcTable = null;
   let d = null; // detail response
   let lockVersion = null;
@@ -109,6 +110,37 @@
     return p.toString();
   }
 
+  /**
+   * Checkbox of a list row: a click adds or removes that row only, Shift+click adds the rows in between. (The grid's own
+   * rowSelection cell treats a click as a row click in 'click' range mode, which drops the other checked rows.)
+   */
+  function checkCell(cell) {
+    const row = cell.getRow();
+    const box = el('input');
+    box.type = 'checkbox';
+    box.setAttribute('aria-label', '시나리오 선택');
+    box.checked = row.isSelected();
+    const td = cell.getElement();
+    // the whole cell works as the checkbox: a click just beside it must not count as a row click
+    td.onclick = (e) => {
+      e.stopPropagation();
+      const rows = listTable.getRows();
+      const at = rows.indexOf(row);
+      const from = lastChecked ? rows.indexOf(lastChecked) : -1;
+      if (e.shiftKey && from >= 0) rows.slice(Math.min(from, at), Math.max(from, at) + 1).forEach((x) => x.select());
+      else row.toggleSelect();
+      lastChecked = row;
+      box.checked = row.isSelected();
+    };
+    td.ondblclick = (e) => e.stopPropagation();
+    return box;
+  }
+
+  function markCheck(row) {
+    const box = row.getElement().querySelector('input[type=checkbox]');
+    if (box) box.checked = row.isSelected();
+  }
+
   function buildList() {
     listTable = new Tabulator('#sc-grid', {
       layout: 'fitColumns',
@@ -130,7 +162,7 @@
         return { last_page: Math.max(1, Math.ceil(res.total / res.size)), last_row: res.total, data: res.items };
       },
       columns: [
-        { formatter: 'rowSelection', titleFormatter: 'rowSelection', hozAlign: 'center', headerHozAlign: 'center', headerSort: false, width: 40 },
+        { formatter: checkCell, titleFormatter: 'rowSelection', hozAlign: 'center', headerHozAlign: 'center', headerSort: false, width: 40 },
         { title: '시나리오 ID', field: 'scenarioId', width: 140, formatter: (c) => {
           const a = el('a', null, c.getValue());
           a.href = '#project=' + enc($('f-project').value) + '&scenario=' + enc(c.getValue());
@@ -178,6 +210,8 @@
       ],
     });
     listTable.on('rowDblClick', (e, row) => openScenario(row.getData().scenarioId));
+    listTable.on('rowSelected', markCheck);
+    listTable.on('rowDeselected', markCheck);
     listTable.on('rowSelectionChanged', selNote);
     listTable.on('dataProcessed', selNote);
   }
@@ -193,7 +227,7 @@
     if (!listTable) return;
     const n = listTable.getSelectedData().length;
     $('sc-selnote').textContent = n ? n + '건 선택됨'
-      : '행을 클릭해 선택 (Shift 범위 · Ctrl 추가) — 선택이 없으면 현재 페이지 ' + listTable.getData().length + '건 전체가 대상';
+      : '체크박스로 여러 건 선택 (Shift+클릭: 범위) — 선택이 없으면 현재 페이지 ' + listTable.getData().length + '건 전체가 대상';
   }
 
   /** The rows a bulk action works on: the selection, or the whole page. */
