@@ -59,7 +59,17 @@ public class JavaFactExtractor {
         STEREOTYPES.put("Configuration", "COMPONENT");
     }
 
-    public record Settings(List<String> customEntryAnnotations, int snippetMaxChars) {
+    /**
+     * @param entryInterfaces      rule entry.interfaces: Interface#method → entry type
+     * @param entryAnnotationTypes rule entry.annotation-types: annotation → entry type
+     * @param externalCalls        rule external.calls: type or type#method → call kind
+     */
+    public record Settings(List<String> customEntryAnnotations, Map<String, String> entryInterfaces, Map<String, String> entryAnnotationTypes,
+                           Map<String, String> externalCalls, int snippetMaxChars) {
+
+        public Settings(List<String> customEntryAnnotations, int snippetMaxChars) {
+            this(customEntryAnnotations, Map.of(), Map.of(), Map.of(), snippetMaxChars);
+        }
     }
 
     public record Result(TypeIndex types, List<MethodFact> methods, List<CallFact> calls, List<MemberRefFact> refs,
@@ -131,7 +141,8 @@ public class JavaFactExtractor {
         }
 
         // methods
-        EntryPointDetector entries = new EntryPointDetector(settings.customEntryAnnotations(), types);
+        EntryPointDetector entries = new EntryPointDetector(settings.customEntryAnnotations(), settings.entryInterfaces(),
+                settings.entryAnnotationTypes(), types);
         MethodExtractor methodExtractor = new MethodExtractor(names, entries, ids, settings.snippetMaxChars());
         Map<String, MethodFact> byKey = new HashMap<>();
         List<MethodFact> methods = new ArrayList<>();
@@ -176,7 +187,7 @@ public class JavaFactExtractor {
         resolveInheritDoc(methods, typeOf, types);
 
         // calls
-        CallExtractor callExtractor = new CallExtractor(types, names, byKey, ids, issues);
+        CallExtractor callExtractor = new CallExtractor(types, names, byKey, settings.externalCalls(), ids, issues);
         List<CallFact> calls = new ArrayList<>();
         RefExtractor refExtractor = new RefExtractor(types, names, ids);
         List<MemberRefFact> refs = new ArrayList<>();

@@ -27,6 +27,17 @@ final class RuleHelp {
         // ENTRY
         put("entry.custom-annotations", "@Controller·@RestController·@Scheduled 같은 표준 외에, 사내 어노테이션으로 진입점을 표시하는 경우 그 어노테이션 이름입니다 "
                 + "(단순 이름 또는 FQN). 붙은 메서드가 진입점(CUSTOM)이 됩니다. 진입점 수가 예상보다 적을 때 확인하세요.");
+        put("entry.interfaces", "정해진 인터페이스를 구현한 메서드를 진입점으로 인식합니다. 형식은 인터페이스#메서드 → 유형입니다. 유형: BATCH 배치, STARTUP 서버 시작 시 실행, EVENT 이벤트 처리, "
+                + "MQ 메시지 수신, CUSTOM 기타. 기본: ApplicationRunner#run, CommandLineRunner#run, Tasklet#execute. 자체 배치 인터페이스가 있으면 추가하세요. 예: BatchJob#execute → BATCH");
+        put("entry.annotation-types", "정해진 어노테이션이 붙은 메서드를 지정한 유형의 진입점으로 인식합니다. 기본: @EventListener, @TransactionalEventListener → EVENT.");
+        put("external.calls", "외부 시스템으로 나가는 호출입니다. 형식은 클래스(또는 클래스#메서드) → 방식입니다. 방식: HTTP, MQ_SEND 메시지, MAIL 메일, EXT_IF 기타(전문, 파일 전송). "
+                + "RestTemplate, WebClient, KafkaTemplate 같은 표준 클래스와 JavaMailSender는 자동으로 인식합니다. 사내 연계 모듈을 추가하세요.");
+        // TARGET
+        put("target.common-min-callers", "이 수 이상의 다른 클래스가 호출하는 메서드를 공통 기능으로 봅니다 (기본 3). 재분석 없이 테스트 대상 화면의 '대상 다시 만들기'로 반영합니다.");
+        put("target.active-profiles", "테스트 환경에서 켜진 Spring 프로필입니다. @Profile 조건이 맞지 않는 대상을 '실행 조건 안 맞음'으로 표시합니다. 비우면 조건만 보여주고 판단하지 않습니다.");
+        put("target.batch-name-method", "배치 클래스에서 등록 이름을 돌려주는 메서드 이름입니다. 문자열을 바로 return하는 메서드만 읽습니다. 배치 등록 목록과 소스를 맞춰 볼 때 씁니다.");
+        put("target.batch-registry-sql", "업무 DB에 등록된 배치 목록을 읽는 SELECT입니다. 열 순서: 배치 ID, 이름, 실행 이름, 사용 여부(Y/N, 생략 가능). 읽기 전용으로만 실행합니다. "
+                + "소스에만 있는 배치와 등록만 있는 배치를 찾는 데 씁니다.");
         // FLOW
         put("flow.exclude-patterns", "흐름 단계에서 뺄 호출 대상입니다. 형식은 METHOD_KEY(패키지.클래스#메서드) glob입니다. 기본: org.slf4j.*, java.*, javax.*, jakarta.*, "
                 + "lombok.*, *Logger#*, *Utils#*, *Util#*. 공통 유틸·로그·세션 헬퍼 호출이 흐름을 어지럽히면 추가하세요. 예: com.tyli.com.utl.*, *SessionUtil#*");

@@ -282,7 +282,8 @@ public class RunPipeline {
         }
 
         JavaFactExtractor extractor = new JavaFactExtractor(new JavaFactExtractor.Settings(
-                ctx.settings().getEntry().getCustomAnnotations(), props.getParse().getSnippetMaxChars()));
+                ctx.settings().getEntry().getCustomAnnotations(), ctx.settings().getEntry().getInterfaces(),
+                ctx.settings().getEntry().getAnnotationTypes(), ctx.settings().getExternal().getCalls(), props.getParse().getSnippetMaxChars()));
         JavaFactExtractor.Result java = extractor.extract(parsed.units(), inv.mapperNamespaces(), ctx.getIds(), issues);
         ctx.setJava(java);
         s.putAll(java.stats());

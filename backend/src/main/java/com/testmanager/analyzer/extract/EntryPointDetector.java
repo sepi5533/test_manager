@@ -14,7 +14,10 @@ import com.testmanager.analyzer.common.Texts;
 import com.testmanager.analyzer.model.EntryType;
 import com.testmanager.analyzer.model.MethodFact;
 
-/** Entry point rules of design 4.2 (REST, MQ, BATCH, QUARTZ, CUSTOM). */
+/**
+ * Entry point rules of design 4.2 (REST, MQ, BATCH, QUARTZ, CUSTOM), and the system rules entry.interfaces (a method that
+ * implements an interface) and entry.annotation-types (an annotated method) with the type they name.
+ */
 public class EntryPointDetector {
 
     private static final Set<String> CONTROLLERS = Set.of("RestController", "Controller");
@@ -30,9 +33,17 @@ public class EntryPointDetector {
     }
 
     private final List<String> customAnnotations;
+    private final Map<String, String> interfaces;
+    private final Map<String, String> annotationTypes;
     private final TypeIndex types;
 
-    public EntryPointDetector(List<String> customAnnotations, TypeIndex types) {
+    /**
+     * @param interfaces      Interface#method (simple name or FQN) → entry type
+     * @param annotationTypes annotation (simple name or FQN) → entry type
+     */
+    public EntryPointDetector(List<String> customAnnotations, Map<String, String> interfaces, Map<String, String> annotationTypes, TypeIndex types) {
+        this.interfaces = interfaces;
+        this.annotationTypes = annotationTypes;
         this.customAnnotations = customAnnotations;
         this.types = types;
     }
@@ -55,6 +66,44 @@ public class EntryPointDetector {
         } else if (!customAnnotations.isEmpty()
                 && (a = Annotations.find(md, customAnnotations)).isPresent()) {
             set(m, EntryType.CUSTOM, a.get().getNameAsString());
+        } else if (!byAnnotationType(md, m)) {
+            byInterface(type, md, m);
+        }
+    }
+
+    private boolean byAnnotationType(MethodDeclaration md, MethodFact m) {
+        for (Map.Entry<String, String> e : annotationTypes.entrySet()) {
+            if (Annotations.find(md, e.getKey()).isPresent()) {
+                String event = md.getParameters().isEmpty() ? "" : " " + md.getParameter(0).getType().asString();
+                set(m, EntryType.valueOf(e.getValue()), Texts.simpleName(e.getKey()) + event);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A public method with a body that implements Interface#method; overloads of a project interface are told apart by the parameter count. */
+    private void byInterface(TypeInfo type, MethodDeclaration md, MethodFact m) {
+        if (interfaces.isEmpty() || md.getBody().isEmpty() || type.isInterface() || md.isStatic() || md.isPrivate()) {
+            return;
+        }
+        for (Map.Entry<String, String> e : interfaces.entrySet()) {
+            int hash = e.getKey().indexOf('#');
+            if (hash <= 0 || !e.getKey().substring(hash + 1).equals(md.getNameAsString())) {
+                continue;
+            }
+            String name = e.getKey().substring(0, hash);
+            for (String s : types.ancestors(type.getFqn())) {
+                if (!s.equals(name) && !(!name.contains(".") && Texts.simpleName(s).equals(name))) {
+                    continue;
+                }
+                TypeInfo t = types.get(s);
+                if (t == null || t.getDeclaration().getMethodsByName(md.getNameAsString()).stream()
+                        .anyMatch(d -> d.getParameters().size() == md.getParameters().size())) {
+                    set(m, EntryType.valueOf(e.getValue()), Texts.simpleName(s));
+                    return;
+                }
+            }
         }
     }
 

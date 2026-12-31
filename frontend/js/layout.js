@@ -17,6 +17,7 @@
       { href: 'flows.html', label: '프로세스 편집', also: ['flow-editor.html', 'flow-versions.html'] },
     ] },
     { title: '테스트 설계', items: [
+      { href: 'test-target.html', label: '화면 없는 기능' },
       { href: 'scenario.html', label: '시나리오 관리' },
       { href: 'testdata.html', label: '테스트 데이터 관리' },
     ] },

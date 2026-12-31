@@ -1919,7 +1919,7 @@
 
   // ================================================================== 7 analysis rules (system_info_manager 5.3)
 
-  const RULE_GROUP = { SOURCE: '소스', PARSE: '파싱', ENTRY: '진입점', FLOW: '흐름', SQL: 'SQL', FRONTEND: '화면', JSP: 'JSP', REACT: 'React',
+  const RULE_GROUP = { SOURCE: '소스', PARSE: '파싱', ENTRY: '진입점·외부 호출', TARGET: '화면 없는 기능 (테스트 대상)', FLOW: '흐름', SQL: 'SQL', FRONTEND: '화면', JSP: 'JSP', REACT: 'React',
     SCREEN_GROUP: '화면 구분', MENU: '메뉴 (메뉴 출처 탭)' };
   const ORIGIN = { DEFAULT: '기본값', SYSTEM: '시스템 규칙', SOURCE: '소스 단위', MENU_SOURCE: '메뉴 출처', SYSTEM_INFO: '기본 정보', RUN: 'RUN 지정', LEGACY: '추정' };
 
@@ -2116,6 +2116,27 @@
 
   let ruleSaved = null;
 
+  const PREVIEW_RULES = ['entry.interfaces', 'entry.annotation-types', 'external.calls', 'target.common-min-callers'];
+
+  /** What the value being edited would match in the latest backend RUN; nothing is saved. */
+  async function previewRule(r, ed, out) {
+    out.textContent = '';
+    try {
+      const d = await Api.post('/api/v1/systems/' + enc(current.systemCode) + '/test-targets/rule-preview', { key: r.key, value: editorValue(r, ed) });
+      out.appendChild(el('p', 'muted', '백엔드 RUN #' + d.runId + ' 기준, 이 값만 적용했을 때 (저장하지 않음)'));
+      const ul = el('ul');
+      ul.dataset.testid = 'sy-rule-preview-list';
+      for (const m of d.matches) {
+        const li = el('li', null, m.label + ' : ' + m.count + '건');
+        if (m.count) li.appendChild(el('div', 'muted path', m.examples.join(', ') + (m.count > m.examples.length ? ' …' : '')));
+        ul.appendChild(li);
+      }
+      out.appendChild(ul);
+    } catch (e) {
+      out.appendChild(el('p', 'sy-msg err', e.message));
+    }
+  }
+
   async function editRule(r) {
     ruleSaved = null;
     if (!Tg.needUser()) return;
@@ -2133,7 +2154,9 @@
     const err = el('p', 'sy-msg err full');
     box.append(el('p', 'full', r.label + ' (' + r.key + ')'));
     if (r.help) box.appendChild(el('p', 'muted full sy-help', r.help));
-    box.append(vf, def, field('병합 방식', mode), field('사용', use), field('메모', memo), err);
+    const seen = el('div', 'full');
+    if (PREVIEW_RULES.includes(r.key)) vf.appendChild(button('해당 건수 미리 보기', 'btn-sm btn-sec', () => previewRule(r, ed, seen), 'sy-rule-preview'));
+    box.append(vf, seen, def, field('병합 방식', mode), field('사용', use), field('메모', memo), err);
     const ok = await Tg.dialog('분석 규칙', box, [['저장', true, 'sy-rule-save'], ['취소', false]], async () => {
       try {
         const res = await Api.put('/api/v1/systems/' + enc(current.systemCode) + '/rules/' + enc(r.key),

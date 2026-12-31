@@ -46,6 +46,10 @@ public final class StepDescriber {
                 return "외부 연계 REST " + name;
             case "MQ_SEND":
                 return "외부 연계 MQ " + name;
+            case "MAIL":
+                return "메일 발송 " + name;
+            case "EXT_IF":
+                return "외부 연계 " + name;
             default:
                 break;
         }

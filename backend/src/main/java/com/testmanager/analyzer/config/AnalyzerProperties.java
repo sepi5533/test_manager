@@ -27,6 +27,8 @@ public class AnalyzerProperties {
     private Source source = new Source();
     private Parse parse = new Parse();
     private Entry entry = new Entry();
+    private External external = new External();
+    private Target target = new Target();
     private Flow flow = new Flow();
     private Sql sql = new Sql();
     private Issue issue = new Issue();
@@ -121,6 +123,33 @@ public class AnalyzerProperties {
     public static class Entry {
         /** Company annotations that mark an entry point (ENTRY_TYPE=CUSTOM). Simple name or FQN. */
         private List<String> customAnnotations = new ArrayList<>();
+        /** Interface#method (simple name or FQN) whose implementations are entry points → BATCH, STARTUP, EVENT, MQ or CUSTOM. */
+        private Map<String, String> interfaces = new LinkedHashMap<>(Map.of(
+                "ApplicationRunner#run", "STARTUP", "CommandLineRunner#run", "STARTUP", "Tasklet#execute", "BATCH"));
+        /** Annotation (simple name or FQN) → entry type, beside the standard ones the analyzer knows. */
+        private Map<String, String> annotationTypes = new LinkedHashMap<>(Map.of(
+                "EventListener", "EVENT", "TransactionalEventListener", "EVENT"));
+    }
+
+    @Getter
+    @Setter
+    public static class External {
+        /** Type, or Type#method, whose calls leave the system → HTTP, MQ_SEND, MAIL or EXT_IF. */
+        private Map<String, String> calls = new LinkedHashMap<>(Map.of("JavaMailSender#send", "MAIL", "MailSender#send", "MAIL", "JavaMailSenderImpl#send", "MAIL"));
+    }
+
+    /** Test targets without a screen (TB_TEST_TARGET). Read when the target list is built, not during the analysis. */
+    @Getter
+    @Setter
+    public static class Target {
+        /** A method called from at least this many other classes is a common function. */
+        private int commonMinCallers = 3;
+        /** Spring profiles of the environment under test; empty = not known. */
+        private List<String> activeProfiles = new ArrayList<>();
+        /** Method of a job class that returns the name the job is registered under. */
+        private String batchNameMethod = "";
+        /** SELECT of the registered jobs on the target DB: ID, display name, execution name, use (Y/N). */
+        private String batchRegistrySql = "";
     }
 
     @Getter

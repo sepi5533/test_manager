@@ -27,6 +27,10 @@ public final class FixtureAnalysis {
     }
 
     public static Result analyze(Path root, List<String> customEntries) throws Exception {
+        return analyze(root, new JavaFactExtractor.Settings(customEntries, 20000));
+    }
+
+    public static Result analyze(Path root, JavaFactExtractor.Settings settings) throws Exception {
         AnalyzerProperties p = new AnalyzerProperties();
         IssueCollector issues = new IssueCollector("TEST", 1000);
         SourceScanner scanner = new SourceScanner(p.getSource().getExcludeDirs(), false, p.getSql().getMapperPatterns(),
@@ -35,7 +39,7 @@ public final class FixtureAnalysis {
         ParserFactory.Setup setup = ParserFactory.create(inv.sourceRoots(), inv.dependencyJars(), "JAVA_17", issues);
         JavaSourceParser.Result parsed = JavaSourceParser.parse(setup.parser(), inv.javaFiles(), issues);
         AtomicLong ids = new AtomicLong(1000);
-        JavaFactExtractor.Result java = new JavaFactExtractor(new JavaFactExtractor.Settings(customEntries, 20000))
+        JavaFactExtractor.Result java = new JavaFactExtractor(settings)
                 .extract(parsed.units(), inv.mapperNamespaces(), ids::incrementAndGet, issues);
         SqlAnalyzer.Result sql = new SqlAnalyzer(10).analyze(inv.mapperXmlFiles(), java.types(), java.methods(),
                 java.calls(), ids::incrementAndGet, issues);

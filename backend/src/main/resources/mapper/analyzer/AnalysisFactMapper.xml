@@ -12,7 +12,7 @@
         INSERT INTO TB_SRC_METHOD (
             METHOD_ID, RUN_ID, METHOD_KEY, METHOD_KEY_HASH, CLASS_FQN, METHOD_NAME, PARAM_COUNT, SIGNATURE,
             RETURN_TYPE, CLASS_KIND, STEREOTYPE, MODIFIERS, ABSTRACT_YN, FILE_PATH, BEGIN_LINE, END_LINE,
-            ENTRY_TYPE, HTTP_METHOD, URL_PATH, ENTRY_DETAIL, ANNOTATIONS_JSON, JAVADOC, BODY_HASH, CODE_SNIPPET
+            ENTRY_TYPE, HTTP_METHOD, URL_PATH, ENTRY_DETAIL, ANNOTATIONS_JSON, JAVADOC, BODY_HASH, CODE_SNIPPET, RUN_CONDITION
         ) VALUES (
             #{f.methodId}, #{runId}, #{f.methodKey}, #{f.methodKeyHash}, #{f.classFqn}, #{f.methodName},
             #{f.paramCount}, #{f.signature,jdbcType=VARCHAR}, #{f.returnType,jdbcType=VARCHAR},
@@ -20,7 +20,7 @@
             #{f.abstractMethod,typeHandler=com.testmanager.analyzer.persist.YnTypeHandler}, #{f.filePath}, #{f.beginLine}, #{f.endLine},
             #{f.entryType,jdbcType=VARCHAR}, #{f.httpMethod,jdbcType=VARCHAR}, #{f.urlPath,jdbcType=VARCHAR},
             #{f.entryDetail,jdbcType=VARCHAR}, #{f.annotationsJson,jdbcType=CLOB}, #{f.javadoc,jdbcType=CLOB},
-            #{f.bodyHash,jdbcType=CHAR}, #{f.codeSnippet,jdbcType=CLOB}
+            #{f.bodyHash,jdbcType=CHAR}, #{f.codeSnippet,jdbcType=CLOB}, #{f.runCondition,jdbcType=VARCHAR}
         )
     </insert>
 

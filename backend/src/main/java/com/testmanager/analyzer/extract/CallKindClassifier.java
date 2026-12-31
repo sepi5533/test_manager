@@ -18,9 +18,34 @@ public class CallKindClassifier {
     static final Set<String> SQL_SESSION = Set.of("SqlSession", "SqlSessionTemplate");
 
     private final TypeIndex types;
+    /** Rule external.calls: type (simple name or FQN), or type#method, → HTTP / MQ_SEND / MAIL / EXT_IF. */
+    private final java.util.Map<String, String> externalCalls;
 
-    public CallKindClassifier(TypeIndex types) {
+    public CallKindClassifier(TypeIndex types, java.util.Map<String, String> externalCalls) {
         this.types = types;
+        this.externalCalls = externalCalls;
+    }
+
+    /** As {@link #classify(MethodFact, TypeInfo, String)}, a call named by the rule external.calls first. */
+    public CallKind classify(MethodFact callee, TypeInfo scopeProjectType, String typeName, String method) {
+        CallKind ruled = byRule(callee != null ? callee.getClassFqn() : scopeProjectType != null ? scopeProjectType.getFqn() : typeName, method);
+        return ruled != null ? ruled : classify(callee, scopeProjectType, typeName);
+    }
+
+    private CallKind byRule(String type, String method) {
+        if (type == null || externalCalls.isEmpty()) {
+            return null;
+        }
+        for (String t : new String[] {type, Texts.simpleName(type)}) {
+            String v = externalCalls.get(t + "#" + method);
+            if (v == null) {
+                v = externalCalls.get(t);
+            }
+            if (v != null) {
+                return CallKind.valueOf(v);
+            }
+        }
+        return null;
     }
 
     public CallKind classify(MethodFact callee, TypeInfo scopeProjectType, String typeName) {

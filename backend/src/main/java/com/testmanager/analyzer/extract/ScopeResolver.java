@@ -56,6 +56,10 @@ public class ScopeResolver {
             if (f != null) {
                 return of(fieldType(encl, f), f);
             }
+            String provided = provided(varInitializer(md, n), encl, cu);
+            if (provided != null) {
+                return of(provided, null);
+            }
             if (Character.isUpperCase(n.charAt(0))) { // static call: Type.method()
                 return of(names.qualify(n, cu, encl.getFqn()), null);
             }
@@ -72,6 +76,10 @@ public class ScopeResolver {
             }
         }
         if (e.isMethodCallExpr()) {
+            String provided = provided(e, encl, cu);
+            if (provided != null) {
+                return of(provided, null);
+            }
             Scope accessor = accessorReturn(e.asMethodCallExpr(), md, encl, cu);
             if (accessor != null) {
                 return accessor;
@@ -116,6 +124,35 @@ public class ScopeResolver {
         }
         FieldInfo f = types.findField(owner.projectType(), field);
         return f == null ? null : of(f.qualifiedType(), null);
+    }
+
+    /**
+     * The bean type T behind {@code provider.getObject()} of a field {@code ObjectProvider<T>} (ObjectFactory, Provider): the
+     * library is often not on the class path of the analysis, so the SymbolSolver cannot tell.
+     */
+    private String provided(Expression e, TypeInfo encl, CompilationUnit cu) {
+        if (e == null || !e.isMethodCallExpr() || !PROVIDER_GETTERS.contains(e.asMethodCallExpr().getNameAsString())) {
+            return null;
+        }
+        Expression scope = e.asMethodCallExpr().getScope().orElse(null);
+        String field = scope == null ? null : scope.isNameExpr() ? scope.asNameExpr().getNameAsString()
+                : scope.isFieldAccessExpr() && scope.asFieldAccessExpr().getScope().isThisExpr() ? scope.asFieldAccessExpr().getNameAsString() : null;
+        FieldInfo f = field == null ? null : types.findField(encl, field);
+        java.util.regex.Matcher m = f == null || f.typeText() == null ? null : PROVIDER.matcher(f.typeText());
+        return m != null && m.matches() ? names.qualify(m.group(1), cu, encl.getFqn()) : null;
+    }
+
+    private static final java.util.Set<String> PROVIDER_GETTERS = java.util.Set.of("getObject", "getIfAvailable", "getIfUnique", "get");
+    private static final java.util.regex.Pattern PROVIDER = java.util.regex.Pattern.compile("(?:[\\w.]*\\.)?(?:ObjectProvider|ObjectFactory|Provider)<\\s*([\\w.]+)\\s*>");
+
+    /** Initializer of a local variable declared with {@code var}. */
+    private static Expression varInitializer(MethodDeclaration md, String name) {
+        for (VariableDeclarator v : md.findAll(VariableDeclarator.class)) {
+            if (v.getNameAsString().equals(name) && v.getType().isVarType()) {
+                return v.getInitializer().orElse(null);
+            }
+        }
+        return null;
     }
 
     /** Declared type of a field, a type variable of a generic supertype replaced by the binding of encl. */

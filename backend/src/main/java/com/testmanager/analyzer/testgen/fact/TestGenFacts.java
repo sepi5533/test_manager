@@ -86,7 +86,8 @@ public class TestGenFacts {
         }
 
         public boolean external() {
-            return "HTTP".equals(callKind) || "MQ_SEND".equals(callKind) || "HTTP".equals(stepType) || "MQ_SEND".equals(stepType);
+            return com.testmanager.analyzer.model.CallKind.isExternalInterface(callKind)
+                    || com.testmanager.analyzer.model.CallKind.isExternalInterface(stepType);
         }
 
         public boolean validator() {

@@ -23,7 +23,7 @@ const MermaidRender = (() => {
   const COLORS = ['rgb(238,243,251)', 'rgb(255,244,229)'];
 
   const isDb = (n) => n.kind === 'MAPPER' || n.kind === 'JPA_REPO' || n.kind === 'JDBC';
-  const isExt = (n) => n.kind === 'HTTP' || n.kind === 'MQ_SEND';
+  const isExt = (n) => ['HTTP', 'MQ_SEND', 'MAIL', 'EXT_IF'].includes(n.kind);
   const isWrite = (n) => isExt(n) || (n.sqlType != null && n.sqlType.toUpperCase() !== 'SELECT');
   const contains = (p, seq) => seq >= p.fromSeq && seq <= p.toSeq;
   const blank = (s) => s == null || s.trim() === '';

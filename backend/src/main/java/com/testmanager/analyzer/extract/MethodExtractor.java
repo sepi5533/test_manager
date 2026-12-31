@@ -79,7 +79,22 @@ public class MethodExtractor {
             m.getParams().add(param(m, md.getParameter(i), i + 1, paramTypes.get(i)));
         }
         entries.detect(type, md, m);
+        m.setRunCondition(runCondition(type, md));
         return m;
+    }
+
+    /** "@Profile(customer-a)" and "@ConditionalOn…(name=x, havingValue=true)" of the class and of the method, joined with "; ". */
+    static String runCondition(TypeInfo type, MethodDeclaration md) {
+        java.util.stream.Stream<AnnotationExpr> own = md.getAnnotations().stream();
+        java.util.stream.Stream<AnnotationExpr> cls = type.getDeclaration() == null ? java.util.stream.Stream.empty()
+                : type.getDeclaration().getAnnotations().stream();
+        String s = java.util.stream.Stream.concat(cls, own)
+                .filter(a -> Annotations.simpleName(a).equals("Profile") || Annotations.simpleName(a).startsWith("ConditionalOn"))
+                .map(a -> "@" + Annotations.simpleName(a) + "(" + Annotations.attributes(a).entrySet().stream()
+                        .map(e -> ("value".equals(e.getKey()) ? "" : e.getKey() + "=") + String.join(",", e.getValue()))
+                        .collect(Collectors.joining(", ")) + ")")
+                .distinct().collect(Collectors.joining("; "));
+        return s.isEmpty() ? null : Texts.cut(s, 500);
     }
 
     private ParamFact param(MethodFact m, Parameter p, int seq, String typeFqn) {

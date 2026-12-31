@@ -162,8 +162,8 @@ final class FlowRisk {
         });
         // the steps the rule looks at: SQL, external calls, and the names of the first methods (permission checks)
         jdbc.query("SELECT x.FLOW_ID, x.STEP_SEQ, x.CALL_DEPTH, x.METHOD_ID, m.CLASS_FQN, m.METHOD_NAME, x.STEP_TYPE, x.CALL_KIND, x.SQL_STMT_ID, x.STEP_NAME FROM RAW_METHOD_MATRIX x"
-                + " LEFT JOIN TB_SRC_METHOD m ON m.METHOD_ID = x.METHOD_ID WHERE x.RUN_ID = :be AND (x.SQL_STMT_ID IS NOT NULL OR x.CALL_DEPTH <= 3 OR x.CALL_KIND IN ('HTTP', 'MQ_SEND')"
-                + " OR x.STEP_TYPE IN ('HTTP', 'MQ_SEND')) ORDER BY x.FLOW_ID, x.STEP_SEQ", p, rs -> {
+                + " LEFT JOIN TB_SRC_METHOD m ON m.METHOD_ID = x.METHOD_ID WHERE x.RUN_ID = :be AND (x.SQL_STMT_ID IS NOT NULL OR x.CALL_DEPTH <= 3 OR x.CALL_KIND IN ('HTTP', 'MQ_SEND', 'MAIL', 'EXT_IF')"
+                + " OR x.STEP_TYPE IN ('HTTP', 'MQ_SEND', 'MAIL', 'EXT_IF')) ORDER BY x.FLOW_ID, x.STEP_SEQ", p, rs -> {
             TestGenFacts.Sql s = rs.getObject(9) == null ? null : sqls.get(rs.getLong(9));
             TestGenFacts f = flows.get(rs.getLong(1));
             f.getSteps().add(new TestGenFacts.Step(rs.getInt(2), rs.getInt(2), null, null, rs.getInt(3), rs.getObject(4) == null ? null : rs.getLong(4), rs.getString(5), rs.getString(6), rs.getString(7),

@@ -45,10 +45,13 @@
     return r.suggest === 'REVIEW' || r.conflict === 'Y' || flags.includes('NEW') || flags.includes('MOD');
   }
 
+  /** Calls that leave the system. */
+  const EXT_KINDS = ['HTTP', 'MQ_SEND', 'MAIL', 'EXT_IF'];
+
   /** A step worth a verification point: a data change SQL, an external call, or one the rules marked. */
   const verifiable = (r) => (r.sqlKey != null && /^(INSERT|UPDATE|DELETE|MERGE)$/i.test(String(r.sqlType || '')))
-    || ['HTTP', 'MQ_SEND'].includes(r.callKind) || ['HTTP', 'MQ_SEND'].includes(r.stepType) || r.ruleVerify === 'Y';
-  const isDbOrExt = (r) => ['MAPPER', 'JPA_REPO', 'JDBC', 'HTTP', 'MQ_SEND'].includes(r.callKind);
+    || EXT_KINDS.includes(r.callKind) || EXT_KINDS.includes(r.stepType) || r.ruleVerify === 'Y';
+  const isDbOrExt = (r) => ['MAPPER', 'JPA_REPO', 'JDBC', ...EXT_KINDS].includes(r.callKind);
 
   function suggestOf(r) {
     if (r.verify === 'Y') return 'Y';

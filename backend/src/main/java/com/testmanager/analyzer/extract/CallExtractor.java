@@ -61,13 +61,13 @@ public class CallExtractor {
     private final LongSupplier ids;
     private final IssueCollector issues;
 
-    public CallExtractor(TypeIndex types, TypeNameResolver names, Map<String, MethodFact> byKey,
+    public CallExtractor(TypeIndex types, TypeNameResolver names, Map<String, MethodFact> byKey, Map<String, String> externalCalls,
                          LongSupplier ids, IssueCollector issues) {
         this.types = types;
         this.byKey = byKey;
         this.scopes = new ScopeResolver(types, names);
         this.impls = new ImplResolver(types);
-        this.kinds = new CallKindClassifier(types);
+        this.kinds = new CallKindClassifier(types, externalCalls);
         this.ids = ids;
         this.issues = issues;
     }
@@ -245,7 +245,7 @@ public class CallExtractor {
             }
         }
 
-        CallKind kind = forced != null ? forced : kinds.classify(callee, scope.projectType(), typeName);
+        CallKind kind = forced != null ? forced : kinds.classify(callee, scope.projectType(), typeName, name);
         c.setCallKind(kind);
         c.setResolveStatus(status);
         c.setScopeType(Texts.cut(typeName, 500));

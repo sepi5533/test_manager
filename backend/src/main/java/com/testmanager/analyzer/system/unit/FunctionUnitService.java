@@ -38,6 +38,8 @@ public class FunctionUnitService {
 
     private static final Logger log = LoggerFactory.getLogger(FunctionUnitService.class);
     static final int MAX_NAME = 500;
+    /** Entries that run without a caller: scheduled or triggered jobs and work done once at start-up. */
+    private static final Set<String> JOB_ENTRIES = Set.of("BATCH", "QUARTZ", "STARTUP");
 
     private final NamedParameterJdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -236,10 +238,10 @@ public class FunctionUnitService {
         return out;
     }
 
-    /** One job per batch entry (BATCH / QUARTZ): Tasklet, @Scheduled, Quartz Job. */
+    /** One job per batch entry (BATCH / QUARTZ / STARTUP): @Scheduled, Quartz Job, job interfaces, start-up runners. */
     static List<Draft> jobUnits(List<Entry> entries, List<Module> modules) {
         List<Draft> out = new ArrayList<>();
-        entries.stream().filter(e -> "BATCH".equals(e.entryType()) || "QUARTZ".equals(e.entryType()))
+        entries.stream().filter(e -> JOB_ENTRIES.contains(e.entryType()))
                 .sorted((a, b) -> (a.classFqn() + "#" + a.methodName()).compareTo(b.classFqn() + "#" + b.methodName()))
                 .forEach(e -> {
                     Module m = modules.stream().filter(x -> x.matches(e)).findFirst().orElse(null);

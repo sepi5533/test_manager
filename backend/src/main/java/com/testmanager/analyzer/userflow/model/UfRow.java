@@ -86,7 +86,7 @@ public class UfRow {
     @JsonIgnore
     public boolean isDbOrExt() {
         return "MAPPER".equals(callKind) || "JPA_REPO".equals(callKind) || "JDBC".equals(callKind)
-                || "HTTP".equals(callKind) || "MQ_SEND".equals(callKind);
+                || com.testmanager.analyzer.model.CallKind.isExternalInterface(callKind);
     }
 
     public UfRow copy() {

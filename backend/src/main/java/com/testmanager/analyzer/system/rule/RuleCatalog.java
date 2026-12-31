@@ -22,7 +22,7 @@ public final class RuleCatalog {
 
     /**
      * @param affects BACKEND (Java stages: backend and FULL RUNs), FRONTEND (screen stages: FRONTEND and FULL RUNs), BOTH, or NONE (screen helpers only, not analysis)
-     * @param choices allowed values of a TEXT key (empty = free text)
+     * @param choices allowed values of a TEXT key, or of the entries of a MAP key (empty = free text)
      */
     public record Rule(String key, String group, Type type, String merge, String label, String affects, List<String> choices,
                        boolean editable, String example) {
@@ -69,6 +69,17 @@ public final class RuleCatalog {
                 List.of("JAVA_8", "JAVA_11", "JAVA_17", "JAVA_21"), null);
         add("charset-fallback", "PARSE", Type.TEXT, REPLACE, "소스 문자셋 (자동 판별 실패 시)", "BOTH", List.of("UTF-8", "MS949", "EUC-KR"), null);
         add("entry.custom-annotations", "ENTRY", Type.LIST, APPEND, "사내 진입점 어노테이션", "BACKEND", null, "[\"BizController\"]");
+        add("entry.interfaces", "ENTRY", Type.MAP, APPEND, "진입점 인터페이스 (인터페이스#메서드 → 유형)", "BACKEND",
+                List.of("BATCH", "STARTUP", "EVENT", "MQ", "CUSTOM"), "{\"BatchJob#execute\": \"BATCH\"}");
+        add("entry.annotation-types", "ENTRY", Type.MAP, APPEND, "진입점 어노테이션 (어노테이션 → 유형)", "BACKEND",
+                List.of("BATCH", "STARTUP", "EVENT", "MQ", "CUSTOM"), "{\"NightlyJob\": \"BATCH\"}");
+        add("external.calls", "ENTRY", Type.MAP, APPEND, "대외 연계 호출 (클래스 또는 클래스#메서드 → 방식)", "BACKEND",
+                List.of("HTTP", "MQ_SEND", "MAIL", "EXT_IF"), "{\"EaiSender#send\": \"EXT_IF\"}");
+        add("target.common-min-callers", "TARGET", Type.NUMBER, REPLACE, "공통 기능 기준: 호출 클래스 수 (이상)", "NONE", null, "3");
+        add("target.active-profiles", "TARGET", Type.LIST, REPLACE, "테스트 환경의 Spring 프로필", "NONE", null, "[\"local\", \"customer-a\"]");
+        add("target.batch-name-method", "TARGET", Type.TEXT, REPLACE, "배치 등록 이름을 돌려주는 메서드", "NONE", null, "\"executableName\"");
+        add("target.batch-registry-sql", "TARGET", Type.TEXT, REPLACE, "배치 등록 목록 조회 SQL (업무 DB, 조회만)", "NONE", null,
+                "\"SELECT BATCH_ID, BATCH_NM, JOB_EXECUT, USE_AT FROM TB_COSY_BATCH\"");
         add("flow.exclude-patterns", "FLOW", Type.LIST, APPEND, "흐름 제외 패턴 (METHOD_KEY glob)", "BACKEND", null, null);
         add("flow.max-depth", "FLOW", Type.NUMBER, REPLACE, "흐름 최대 깊이", "BACKEND", null, null);
         add("flow.max-steps-per-flow", "FLOW", Type.NUMBER, REPLACE, "흐름당 최대 단계", "BACKEND", null, null);
@@ -187,6 +198,12 @@ public final class RuleCatalog {
                 for (Map.Entry<String, JsonNode> e : v.properties()) {
                     if (e.getKey().isBlank() || !e.getValue().isString()) {
                         return "값은 문자열이어야 합니다: " + e.getKey();
+                    }
+                    if (!r.choices().isEmpty() && !r.choices().contains(e.getValue().asString())) {
+                        return "'" + e.getKey() + "'의 값은 다음 중 하나여야 합니다: " + String.join(", ", r.choices());
+                    }
+                    if ("entry.interfaces".equals(r.key()) && !e.getKey().matches("[\\w.$]+#\\w+")) {
+                        return "키는 인터페이스#메서드 형식이어야 합니다: " + e.getKey();
                     }
                 }
             }

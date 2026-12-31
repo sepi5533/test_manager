@@ -33,6 +33,23 @@ class SystemSettingsUnitTest {
     }
 
     @Test
+    void targetRulesCheckTheirKeysAndValues() {
+        RuleCatalog.Rule jobs = RuleCatalog.editable("entry.interfaces");
+        assertThat(RuleCatalog.check(jobs, SettingsTree.parse("{\"BatchJob#execute\":\"BATCH\"}"))).isNull();
+        assertThat(RuleCatalog.check(jobs, SettingsTree.parse("{\"BatchJob#execute\":\"JOB\"}"))).isNotNull();
+        assertThat(RuleCatalog.check(jobs, SettingsTree.parse("{\"BatchJob\":\"BATCH\"}"))).isNotNull();
+        RuleCatalog.Rule calls = RuleCatalog.editable("external.calls");
+        assertThat(RuleCatalog.check(calls, SettingsTree.parse("{\"SmsClient\":\"EXT_IF\"}"))).isNull();
+        assertThat(RuleCatalog.check(calls, SettingsTree.parse("{\"SmsClient\":\"INTERNAL\"}"))).isNotNull();
+
+        // a rule added by a system keeps the defaults
+        ObjectNode tree = SettingsTree.toTree(new AnalyzerProperties());
+        SettingsTree.merge(tree, "entry.interfaces", SettingsTree.parse("{\"BatchJob#execute\":\"BATCH\"}"), "APPEND");
+        assertThat(SettingsTree.fromTree(tree).getEntry().getInterfaces()).containsEntry("BatchJob#execute", "BATCH")
+                .containsEntry("ApplicationRunner#run", "STARTUP");
+    }
+
+    @Test
     void appendMergesListsAndMapsReplaceOverwrites() {
         ObjectNode tree = SettingsTree.toTree(new AnalyzerProperties());
         SettingsTree.merge(tree, "frontend.common-paths", SettingsTree.parse("[\"a/**\"]"), "APPEND");

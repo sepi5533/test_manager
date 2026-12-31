@@ -43,8 +43,8 @@ public final class UserFlowValidator {
     static boolean verifiable(UfRow r) {
         String sql = r.getSqlType() == null ? "" : r.getSqlType().toUpperCase(java.util.Locale.ROOT);
         return r.getSqlKey() != null && sql.matches("INSERT|UPDATE|DELETE|MERGE")
-                || "HTTP".equals(r.getCallKind()) || "MQ_SEND".equals(r.getCallKind())
-                || "HTTP".equals(r.getStepType()) || "MQ_SEND".equals(r.getStepType())
+                || com.testmanager.analyzer.model.CallKind.isExternalInterface(r.getCallKind())
+                || com.testmanager.analyzer.model.CallKind.isExternalInterface(r.getStepType())
                 || "Y".equals(r.getRuleVerify());
     }
 

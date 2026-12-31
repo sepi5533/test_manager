@@ -166,7 +166,7 @@ final class ChangeMeaning {
                 + " UNION SELECT BASE_OBJ_ID FROM TB_CHG_ITEM WHERE RUN_ID = :be AND CHANGE_ORIGIN = 'SOURCE' AND OBJ_TYPE = 'SQL')");
         Map<String, List<Object[]>> was = rules(jdbc, p, "base", "be");
         Map<String, List<Object[]>> now = rules(jdbc, p, "be", "base");
-        Map<Long, Set<String>> external = names(jdbc, p, "SELECT CALLER_METHOD_ID, CALLEE_NAME FROM TB_METHOD_CALL WHERE RUN_ID IN (:be, :base) AND CALL_KIND IN ('HTTP', 'MQ_SEND')");
+        Map<Long, Set<String>> external = names(jdbc, p, "SELECT CALLER_METHOD_ID, CALLEE_NAME FROM TB_METHOD_CALL WHERE RUN_ID IN (:be, :base) AND CALL_KIND IN ('HTTP', 'MQ_SEND', 'MAIL', 'EXT_IF')");
         Map<Long, Set<String>> inputs = names(jdbc, p, "SELECT x.METHOD_ID, NVL(x.SOURCE_NAME, x.PARAM_NAME) || ' ' || x.PARAM_TYPE || CASE x.REQUIRED_YN WHEN 'Y' THEN ' 필수' END FROM TB_METHOD_PARAM x"
                 + " JOIN TB_SRC_METHOD m ON m.METHOD_ID = x.METHOD_ID AND m.ENTRY_TYPE IS NOT NULL WHERE x.RUN_ID IN (:be, :base) AND x.INPUT_SOURCE IN ('PATH', 'QUERY', 'BODY', 'MODEL')");
         Map<Long, Set<String>> inputTypes = inputTypes(jdbc, p); // entry method → the types it reads its input into

@@ -15,7 +15,7 @@ public record FlowStructure(String entryType, String httpMethod, String url, Lis
 
     /**
      * @param className simple class name (participant), {@code null} for boundary steps
-     * @param kind      CALL_KIND of the step (MAPPER, JPA_REPO, JDBC, HTTP, MQ_SEND, INTERNAL …)
+     * @param kind      CALL_KIND of the step (MAPPER, JPA_REPO, JDBC, HTTP, MQ_SEND, MAIL, EXT_IF, INTERNAL …)
      * @param sqlType   statement type of the linked SQL (SELECT / INSERT …) or null
      * @param tables    tables of the linked SQL
      * @param suggest   Y / N / REVIEW
@@ -28,7 +28,7 @@ public record FlowStructure(String entryType, String httpMethod, String url, Lis
         }
 
         public boolean ext() {
-            return "HTTP".equals(kind) || "MQ_SEND".equals(kind);
+            return com.testmanager.analyzer.model.CallKind.isExternalInterface(kind);
         }
 
         public boolean write() {

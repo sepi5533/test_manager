@@ -23,8 +23,8 @@ public final class StepPlanner {
     public static String channel(TestGenFacts f) {
         String t = f.getEntryType() == null ? "REST" : f.getEntryType();
         return switch (t) {
-            case "MQ" -> "MQ";
-            case "BATCH", "QUARTZ" -> "BATCH";
+            case "MQ", "EVENT" -> "MQ";
+            case "BATCH", "QUARTZ", "STARTUP" -> "BATCH";
             default -> !backendOnly(f) && (!f.getMenus().isEmpty() || !f.getUiCalls().isEmpty() || f.getScreenEvidence() != null)
                     ? "UI" : "API";
         };
@@ -142,7 +142,7 @@ public final class StepPlanner {
                         load ? (ok ? "조회 결과 목록 표시 (오류 메시지 없음)" : "오류 메시지가 표시되고 조회되지 않음")
                                 : ok ? "정상 처리 메시지 표시" : "오류 메시지가 표시되고 처리되지 않음");
             }
-            case "MQ" -> add(steps, "MQ_SEND", "메시지 전송: " + entryName(f), null, Map.of("entry", entryName(f)), input, schemaJson,
+            case "MQ" -> add(steps, "MQ_SEND", ("EVENT".equals(f.getEntryType()) ? "이벤트를 발생시키는 업무 처리: " : "메시지 전송: ") + entryName(f), null, Map.of("entry", entryName(f)), input, schemaJson,
                     null, ok ? "메시지 정상 처리" : "메시지 처리 오류");
             case "BATCH" -> add(steps, "BATCH_RUN", "배치 실행: " + entryName(f), null, Map.of("job", entryName(f)), input,
                     schemaJson, null, ok ? "배치 정상 종료" : "배치 오류 종료");

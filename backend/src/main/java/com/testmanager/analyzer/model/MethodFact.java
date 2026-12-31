@@ -29,6 +29,8 @@ public class MethodFact {
     private String urlPath;
     private String entryDetail;
     private String annotationsJson;
+    /** Conditions under which the bean or method exists (@Profile, @ConditionalOn…), null when always. */
+    private String runCondition;
     private String javadoc;
     private String bodyHash;
     private String codeSnippet;
