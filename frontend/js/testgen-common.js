@@ -356,6 +356,12 @@ const Tg = (() => {
   }
 
   /** Writes need a user id (X-User). */
+  /** What the mock server of an interface test does, in words. */
+  function outside(o) {
+    return { ACCEPT: '모두 받음', REJECT_TO: o.rejectTo ? '수신자 ' + o.rejectTo + '만 거부' : '모든 수신자를 거부', REJECT_DATA: '내용을 거부', ANSWER: 'HTTP ' + o.status + ' 응답',
+      SILENT: '15초 동안 응답하지 않음', DOWN: '연결할 수 없음' }[o.mode] || o.mode;
+  }
+
   function needUser() {
     const u = Api.ensureUser();
     if (!u) info('사용자 ID 필요', '변경 작업에는 사용자 ID가 필요합니다.');
@@ -542,7 +548,7 @@ const Tg = (() => {
 
   return {
     $, el, button, dt, badge, STATUS, TYPE, EXPECT, SOURCE, project, fillProjects, systemInfo, systemLabel, dialog, info, findings, showError,
-    needUser, download, field, input, select, describeAi, modules, fillModules, moduleChecklist, resizableTable,
+    needUser, outside, download, field, input, select, describeAi, modules, fillModules, moduleChecklist, resizableTable,
     SCREEN_LINK_BADGE, flowModule, flowViewNote, flowViewTabs, flowViewShown, analysisRuns, fillRuns, rememberRun, viewerLink,
   };
 })();

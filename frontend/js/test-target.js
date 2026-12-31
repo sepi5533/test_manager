@@ -115,8 +115,8 @@
     }
 
     if (d.items.some(canUnit)) {
-      const make = button('이 쪽의 앞 20개 공통 기능으로 테스트 케이스 만들기', 'btn-sec',
-        () => bulkCases('unit-cases', '공통 기능', d.items.filter(canUnit).slice(0, 20).map((x) => x.targetId), make), 'tt-unit-bulk');
+      const make = button('이 쪽의 앞 20개 공통 기능·대외 인터페이스로 테스트 케이스 만들기', 'btn-sec',
+        () => bulkCases('unit-cases', '공통 기능·대외 인터페이스', d.items.filter(canUnit).slice(0, 20).map((x) => x.targetId), make), 'tt-unit-bulk');
       box.appendChild(make);
     }
 
@@ -287,7 +287,7 @@
     if (x.source && x.source.code) part('소스 보기', el('pre', 'ex-pre', x.source.code));
 
     if (x.type === 'BATCH' && x.registryState === 'MATCHED' && x.runnable !== false && !x.excluded) box.appendChild(batchCases(id));
-    if (x.type === 'COMMON') box.appendChild(unitCases(id));
+    if (x.type === 'COMMON' || x.type === 'EXTERNAL') box.appendChild(unitCases(id, x.type === 'EXTERNAL'));
     if (canApi(x)) box.appendChild(apiCases(id));
     else if (x.type === 'API' && x.subKind === 'REST' && !x.readOnly) {
       box.append(el('h4', null, 'API 테스트'), el('p', 'ex-hint', '데이터를 바꾸는 API입니다. 위의 업무 흐름을 확정한 뒤 시나리오를 만들면 DB 반영까지 확인합니다.'));
@@ -328,7 +328,7 @@
     return a;
   };
 
-  const canUnit = (x) => x.type === 'COMMON' && x.subKind === 'METHOD' && x.runnable !== false && !x.excluded;
+  const canUnit = (x) => ((x.type === 'COMMON' && x.subKind === 'METHOD') || (x.type === 'EXTERNAL' && ['MAIL', 'HTTP'].includes(x.subKind))) && x.runnable !== false && !x.excluded;
 
   async function bulkCases(path, what, ids, make) {
     if (!Tg.needUser()) return;
@@ -355,14 +355,14 @@
   }
 
   /** JUnit test cases of a common function: what goes in, what is expected, and the confirmation of a person. */
-  function unitCases(id) {
+  function unitCases(id, outside) {
     const box = el('div');
     box.dataset.testid = 'tt-unit';
     const url = base() + '/' + id + '/unit-cases';
     const json = (v) => JSON.stringify(v, null, 1);
     const show = (v) => {
       box.textContent = '';
-      box.appendChild(el('h4', null, 'JUnit 테스트'));
+      box.appendChild(el('h4', null, outside ? '대외 인터페이스 테스트 (JUnit)' : 'JUnit 테스트'));
       const direct = v.existing.filter((e) => e.direct);
       if (v.existing.length) {
         const det = el('details');
@@ -392,7 +392,8 @@
           }
         }, 'tt-unit-make');
         box.append(el('p', 'ex-hint', (direct.length ? '이 메서드를 직접 호출하는 테스트가 이미 있습니다. 빠진 경우만 더 만드세요. ' : '')
-          + '입력값을 규칙으로 만들고, 지금 소스를 실행한 결과를 기대값 초안으로 넣습니다. DB에는 접속하지 않습니다.'), make, err);
+          + '입력값을 규칙으로 만들고, 지금 소스를 실행한 결과를 기대값 초안으로 넣습니다. DB에는 접속하지 않습니다.'
+          + (outside ? ' 상대 시스템은 모의 서버로 대신하므로 실제 메일이나 요청이 나가지 않습니다. 입력값을 찾느라 1분쯤 걸릴 수 있습니다.' : '')), make, err);
         return;
       }
       const open = v.cases.filter((c) => !c.confirmed).length;
@@ -417,10 +418,13 @@
           const exp = input('textarea', json(c.expect || {}), { rows: 8 });
           const stub = input('textarea', json(c.stubs || {}), { rows: 3 });
           const self = input('textarea', json(c.self || {}), { rows: 3 });
+          const srv = c.outside && input('textarea', json(c.outside), { rows: 3 });
           const e2 = el('p', 'tg-err');
           const f = el('div', 'ex-form');
-          [['입력값', inp], ['기대값: {"return": 값} 또는 {"throws": {"type": .., "message": ..}}, "calls"는 의존 서비스 호출', exp],
-            ['의존 서비스가 돌려줄 값: {"타입.메서드": 값}', stub], ['객체의 필드 값: {"필드": 값}', self]].forEach(([l, n]) => {
+          [['입력값', inp], ['기대값: {"return": 값} 또는 {"throws": {"type": .., "message": ..}}, "calls"는 의존 서비스 호출, "sent"는 외부로 나간 것', exp],
+            ['의존 서비스가 돌려줄 값: {"타입.메서드": 값}', stub], ['객체의 필드 값: {"필드": 값}', self],
+            ...(srv ? [[c.outside.kind === 'MAIL' ? '모의 메일 서버: mode는 ACCEPT 받음, REJECT_TO 수신자 거부(rejectTo에 주소), REJECT_DATA 내용 거부, DOWN 연결 불가'
+              : '모의 HTTP 서버: mode는 ANSWER 응답(status, body), SILENT 응답 안 함, DOWN 연결 불가', srv]] : [])].forEach(([l, n]) => {
             const x = Tg.field(l, n);
             x.classList.add('full');
             f.appendChild(x);
@@ -430,7 +434,8 @@
           Tg.dialog(c.name, b, [['저장', true], ['닫기', false]], async () => {
             if (!Tg.needUser()) return false;
             try {
-              show(await Api.put(url + '/' + enc(c.tcId), { input: JSON.parse(inp.value), expect: JSON.parse(exp.value), stubs: JSON.parse(stub.value), self: JSON.parse(self.value), confirmed: false }));
+              show(await Api.put(url + '/' + enc(c.tcId), { input: JSON.parse(inp.value), expect: JSON.parse(exp.value), stubs: JSON.parse(stub.value), self: JSON.parse(self.value),
+                ...(srv ? { outside: JSON.parse(srv.value) } : {}), confirmed: false }));
               return true;
             } catch (e) {
               e2.textContent = e instanceof SyntaxError ? 'JSON 형식이 잘못됨: ' + e.message : e.message;
@@ -445,7 +450,9 @@
         det.append(el('summary', null, '전체'), code(c.expect));
         want.appendChild(det);
         if ((c.ignore || []).length) want.appendChild(el('div', 'muted', '비교 제외: ' + c.ignore.join(', ')));
-        row(t, [el('div', 'tt-wrap', c.name.split(' - ').slice(1).join(' - ') || c.name), code(c.input || {}), want,
+        const label = el('div', 'tt-wrap', c.name.split(' - ').slice(1).join(' - ') || c.name);
+        if (c.outside) label.appendChild(el('div', 'muted', '모의 서버: ' + Tg.outside(c.outside)));
+        row(t, [label, code(c.input || {}), want,
           c.confirmed ? (c.confirmedBy || '') + ' ' + dt(c.confirmedAt) : '확인 전', acts]);
       }
       const wrap = el('div', 'ex-scroll');

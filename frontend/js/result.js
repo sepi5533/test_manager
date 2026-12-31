@@ -918,13 +918,16 @@
   function unitView(q, r) {
     const b = el('div');
     b.dataset.testid = 'ex-unit';
-    const name = (p) => p.replace(/^return/, '반환값').replace(/^throws/, '예외').replace(/^calls/, '의존 서비스 호출');
+    const SENT = { result: '결과', toEmail: '받는 주소', fromEmail: '보내는 주소', toUserName: '받는 사람 이름', fromUserName: '보내는 사람 이름', subject: '제목', body: '본문',
+      contentType: '형식', attachments: '첨부' };
+    const name = (p) => p.startsWith('sent') ? '외부 발송' + p.slice(4).replace(/\.(\w+)/g, (all, k) => SENT[k] ? ' ' + SENT[k] : all) : p.replace(/^return/, '반환값').replace(/^throws/, '예외').replace(/^calls/, '의존 서비스 호출');
     const val = (x, k) => (x[k] == null ? '' : x[k]) + (x[k + 'Type'] && x[k + 'Type'] !== '목록' ? ' (' + x[k + 'Type'] + ')' : '');
     const put = (title, t) => {
       const wrap = el('div', 'ex-scroll');
       wrap.appendChild(t);
       b.append(el('b', null, title), wrap);
     };
+    if (q.outside) b.appendChild(el('p', 'muted', '상대 시스템: 모의 ' + (q.outside.kind === 'MAIL' ? '메일' : 'HTTP') + ' 서버, ' + Tg.outside(q.outside) + '. 실제로 보내지 않음'));
     (q.notes || []).forEach((n) => b.appendChild(el('p', 'tg-err', n)));
     if ((q.inputs || []).length) {
       const t = table(['입력값', '타입', '값']);

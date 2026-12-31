@@ -1141,6 +1141,9 @@ public class TcRunner {
         Map<String, Object> r = run.get("cases") instanceof List<?> l && !l.isEmpty() ? map(l.get(0)) : Map.of();
         request.put("inputs", r.get("inputs"));
         request.put("emptyMocks", target.get("emptyMocks"));
+        if (target.get("outside") != null) {
+            request.put("outside", target.get("outside"));
+        }
         request.put("runtime", "Java " + run.get("java") + ", JUnit " + run.get("junit"));
         if (run.get("notes") instanceof List<?> n && !n.isEmpty()) {
             request.put("notes", n);

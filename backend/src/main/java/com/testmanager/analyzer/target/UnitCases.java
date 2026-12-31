@@ -125,7 +125,7 @@ final class UnitCases {
     private record Maker(String classFqn, String method, List<UnitCase.Param> params, List<String> keys) {
 
         Draft draft(String key, String type, String name, Map<String, Object> args, boolean empty) {
-            return new Draft(key, type, name, new UnitCase("t", name, classFqn, method, params, args, empty, Map.of(), Map.of(), keys, List.of(), null));
+            return new Draft(key, type, name, new UnitCase("t", name, classFqn, method, params, args, empty, Map.of(), Map.of(), keys, List.of(), Map.of(), null));
         }
 
         Draft with(Map<String, Object> base, String param, Object value, String key, String type, String name) {

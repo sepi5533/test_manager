@@ -30,6 +30,9 @@ final class PageEvidence {
     private static final Map<String, String> ACTION = Map.of("BATCH_RUN", "배치 실행", "API_CALL", "API 호출", "UNIT_CALL", "JUnit 실행", "VERIFY_DIFF", "전후 비교", "VERIFY_DB", "DB 확인");
     private static final Map<String, String> MODE = Map.of("ONCE", "한 번 실행", "TWICE", "이어서 두 번 실행", "PARALLEL", "동시에 두 번 요청");
 
+    private static final Map<String, String> SENT = Map.of("result", "결과", "toEmail", "받는 주소", "fromEmail", "보내는 주소", "toUserName", "받는 사람 이름", "fromUserName", "보내는 사람 이름",
+            "subject", "제목", "body", "본문", "contentType", "형식", "attachments", "첨부");
+
     private PageEvidence() {
     }
 
@@ -202,6 +205,7 @@ final class PageEvidence {
             kv(b, "반환 타입", r.get("returnType"));
             kv(b, "실행 환경", q.get("runtime"));
             kv(b, "의존 서비스", list(map(r.get("actual")).get("calls")).isEmpty() ? "호출 없음" : "모의 객체로 대신함" + (Boolean.TRUE.equals(q.get("emptyMocks")) ? " (빈 결과를 돌려줌)" : ""));
+            kv(b, "상대 시스템", outside(map(q.get("outside"))));
             kv(b, "DB 변경", "해당 없음 (DB에 접속하지 않음)");
             kv(b, "예외 발생 위치", String.join("\n", list(r.get("thrownAt")).stream().map(PageEvidence::s).toList()));
             kv(b, "참고", String.join(" / ", list(q.get("notes")).stream().map(PageEvidence::s).toList()));
@@ -251,7 +255,31 @@ final class PageEvidence {
         return cut(s(x.get(k)), 500) + (type.isEmpty() || "목록".equals(type) ? "" : " (" + type + ")");
     }
 
+    /** The mock server of the run and how it behaved. */
+    private static String outside(Map<String, Object> o) {
+        if (o.isEmpty()) {
+            return null;
+        }
+        String how = switch (s(o.get("mode"))) {
+            case "ACCEPT" -> "모두 받음";
+            case "REJECT_TO" -> o.get("rejectTo") == null ? "모든 수신자를 거부" : "수신자 " + o.get("rejectTo") + "만 거부";
+            case "REJECT_DATA" -> "내용을 거부";
+            case "ANSWER" -> "HTTP " + s(o.get("status")) + " 응답";
+            case "SILENT" -> "15초 동안 응답하지 않음";
+            case "DOWN" -> "연결할 수 없음";
+            default -> s(o.get("mode"));
+        };
+        return "모의 " + ("MAIL".equals(o.get("kind")) ? "메일" : "HTTP") + " 서버로 대신함: " + how + " (실제로 보내지 않음)";
+    }
+
     private static String unitPath(String p) {
+        if (p.startsWith("sent")) {
+            String t = "외부 발송" + p.substring(4);
+            for (Map.Entry<String, String> e : SENT.entrySet()) {
+                t = t.replaceFirst("\\." + e.getKey() + "\\b", " " + e.getValue());
+            }
+            return t;
+        }
         return p.startsWith("return") ? "반환값" + p.substring(6) : p.startsWith("throws") ? "예외" + p.substring(6) : p.startsWith("calls") ? "의존 서비스 호출" + p.substring(5) : p;
     }
 

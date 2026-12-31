@@ -50,7 +50,7 @@ import org.mockito.stubbing.Answer;
  *
  * <p>Services the object needs are replaced by mock objects; their calls are part of the result. Values are written as plain
  * Map / List / text / number and turned into the types the method declares. Markers: {"$sample": true} any valid value,
- * {"$exception": "message"} an exception (a stub throws it, a Supplier returns it).
+ * {"$exception": "message", "type": "class"} an exception (a stub throws it, a Supplier returns it).
  */
 public final class Unit {
 
@@ -71,7 +71,9 @@ public final class Unit {
     private Map<String, Object> expected;
     private List<String> ignore = List.of();
     private List<String> keys = List.of();
-    private final List<String> calls = new ArrayList<>();
+    private final List<Object> calls = new ArrayList<>();
+    private Map<String, Object> how;
+    private Outside outside;
     private boolean recording;
 
     private Unit(String id, String className, String methodName) {
@@ -117,6 +119,12 @@ public final class Unit {
         return this;
     }
 
+    /** The object talks to a mail or HTTP server that stands in for the real one; what arrives there is part of the result. */
+    public Unit outside(Map<String, Object> m) {
+        this.how = m;
+        return this;
+    }
+
     /** Paths left out of the comparison; [*] is any position. */
     public Unit ignore(String... paths) {
         this.ignore = List.of(paths);
@@ -148,12 +156,25 @@ public final class Unit {
     // ------------------------------------------------------------ running
 
     public void run() throws Throwable {
+        try {
+            call();
+        } finally {
+            if (outside != null) {
+                outside.close();
+            }
+        }
+    }
+
+    private void call() throws Throwable {
         Map<String, Object> rec = new LinkedHashMap<>();
         DONE.put(id, rec);
         Method method;
         Object[] args;
         Object target = null;
         try {
+            if (how != null) {
+                outside = new Outside(how);
+            }
             Class<?> type = load(className);
             method = method(type);
             method.setAccessible(true);
@@ -184,6 +205,11 @@ public final class Unit {
         fi.forEach((k, v) -> inputs.add(map("path", k, "type", v.type, "value", v.text)));
         rec.put("inputs", inputs);
 
+        if (expected == null) { // for the one who writes the test: the values in full, and the switches of the object
+            rec.put("args", in);
+            rec.put("flags", target == null ? List.of() : Arrays.stream(target.getClass().getDeclaredFields())
+                    .filter(f -> f.getType() == boolean.class && !Modifier.isStatic(f.getModifiers())).map(Field::getName).toList());
+        }
         Map<String, Object> got = new LinkedHashMap<>();
         recording = true;
         try {
@@ -202,6 +228,10 @@ public final class Unit {
             recording = false;
         }
         got.put("calls", new ArrayList<>(calls));
+        if (outside != null) {
+            got.put("sent", outside.arrived());
+            got.replaceAll((k, v) -> outside.steady(v));
+        }
         rec.put("actual", got);
         if (expected == null) {
             return;
@@ -210,8 +240,10 @@ public final class Unit {
         Map<String, Node> fg = new LinkedHashMap<>();
         flat("", expected, fw);
         flat("", got, fg);
-        if (!expected.containsKey("calls")) {
-            fg.keySet().removeIf(k -> k.startsWith("calls"));
+        for (String part : List.of("calls", "sent")) {
+            if (!expected.containsKey(part)) {
+                fg.keySet().removeIf(k -> k.startsWith(part));
+            }
         }
         Set<String> keys = new LinkedHashSet<>(fw.keySet());
         keys.addAll(fg.keySet());
@@ -290,7 +322,8 @@ public final class Unit {
             Type[] ts = c.getGenericParameterTypes();
             Object[] a = new Object[ts.length];
             for (int i = 0; i < ts.length; i++) {
-                a[i] = sample(ts[i], 1);
+                String at = outside == null || cls(ts[i]) != String.class ? null : outside.address(setting(c.getParameters()[i]) + " " + c.getParameters()[i].getName());
+                a[i] = at != null ? at : sample(ts[i], 1);
             }
             try {
                 o = c.newInstance(a);
@@ -309,7 +342,8 @@ public final class Unit {
                     if (self.containsKey(f.getName())) {
                         f.set(o, to(f.getGenericType(), self.get(f.getName())));
                     } else if (f.get(o) == null) {
-                        f.set(o, sample(f.getGenericType(), 1));
+                        String at = outside == null || f.getType() != String.class ? null : outside.address(setting(f) + " " + f.getName());
+                        f.set(o, at != null ? at : sample(f.getGenericType(), 1));
                     }
                 }
             }
@@ -317,7 +351,55 @@ public final class Unit {
         return o;
     }
 
+    /** Text of @Value on a parameter or field. */
+    private static String setting(java.lang.reflect.AnnotatedElement e) {
+        for (java.lang.annotation.Annotation a : e.getAnnotations()) {
+            if (a.annotationType().getSimpleName().equals("Value")) {
+                try {
+                    return String.valueOf(a.annotationType().getMethod("value").invoke(a));
+                } catch (ReflectiveOperationException x) {
+                    return "";
+                }
+            }
+        }
+        return "";
+    }
+
+    /** {"$exception": message, "type": class name} */
+    private static Exception exception(Map<?, ?> m) {
+        String text = String.valueOf(m.get("$exception"));
+        if (m.get("type") == null) {
+            return new IllegalStateException(text);
+        }
+        try {
+            return (Exception) load(String.valueOf(m.get("type"))).getConstructor(String.class).newInstance(text);
+        } catch (ReflectiveOperationException | ClassCastException e) {
+            throw new IllegalArgumentException("예외를 만들 수 없음: " + m.get("type"));
+        }
+    }
+
+    /** ObjectProvider and the like hand out one object of their type. */
+    private Object provider(Type type) {
+        Object[] one = new Object[1];
+        return Mockito.mock(cls(type), (Answer<Object>) inv -> {
+            if (!(inv.getMethod().getGenericReturnType() instanceof java.lang.reflect.TypeVariable<?>)) {
+                return Mockito.RETURNS_DEFAULTS.answer(inv);
+            }
+            return one[0] != null ? one[0] : (one[0] = sample(arg(type, 0), 1));
+        });
+    }
+
     private Object mock(Class<?> c) {
+        if (outside != null) {
+            try {
+                Object real = outside.client(c);
+                if (real != null) {
+                    return real;
+                }
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalArgumentException("외부 연계 클라이언트를 만들지 못함: " + c.getSimpleName() + " " + e);
+            }
+        }
         Answer<Object> answer = this::answer;
         try {
             return Mockito.mock(c, answer);
@@ -334,15 +416,17 @@ public final class Unit {
         }
         if (recording) {
             recording = false; // rendering the arguments must not record
-            String a = Arrays.stream(inv.getRawArguments()).map(x -> text(plain(x, 0, new IdentityHashMap<>()))).collect(Collectors.joining(", "));
-            calls.add(cut(owner + "." + m.getName() + "(" + a + ")", 1000));
+            List<Object> a = new ArrayList<>();
+            Arrays.stream(inv.getRawArguments()).forEach(x -> a.add(plain(x, 0, new IdentityHashMap<>())));
+            calls.add(outside != null ? map("method", owner + "." + m.getName(), "args", a) // item by item: a delivery record has many
+                    : cut(owner + "." + m.getName() + "(" + a.stream().map(Unit::text).collect(Collectors.joining(", ")) + ")", 1000));
             recording = true;
         }
         for (String k : List.of(owner + "." + m.getName(), m.getName())) {
             if (stubs.containsKey(k)) {
                 Object v = stubs.get(k);
                 if (v instanceof Map<?, ?> x && x.containsKey("$exception")) {
-                    throw new IllegalStateException(String.valueOf(x.get("$exception")));
+                    throw exception(x);
                 }
                 return m.getReturnType() == void.class ? null : to(m.getGenericReturnType(), v);
             }
@@ -438,7 +522,7 @@ public final class Unit {
         if (c.isRecord()) {
             return record(c, Map.of(), depth);
         }
-        return mock(c);
+        return Set.of("ObjectProvider", "ObjectFactory", "Provider").contains(c.getSimpleName()) ? provider(type) : mock(c);
     }
 
     private Object record(Class<?> c, Map<?, ?> v, int depth) {
@@ -479,7 +563,7 @@ public final class Unit {
         }
         if (c == Supplier.class) {
             return (Supplier<Object>) () -> v instanceof Map<?, ?> m && m.containsKey("$exception")
-                    ? new IllegalStateException(String.valueOf(m.get("$exception"))) : to(arg(type, 0), v);
+                    ? exception(m) : to(arg(type, 0), v);
         }
         if (c == Object.class) {
             return v instanceof BigDecimal d && d.scale() <= 0 && d.precision() < 10 ? (Object) d.intValue() : v;

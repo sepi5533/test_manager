@@ -218,20 +218,23 @@ public class UnitRunner {
 
     /** The class that runs the tests, compiled once per class path. */
     private Path harness(List<String> cp) throws IOException {
-        byte[] src;
-        try (InputStream in = UnitRunner.class.getResourceAsStream("/unit/Unit.java")) {
-            src = in.readAllBytes();
+        Map<String, String> src = new LinkedHashMap<>();
+        for (String f : List.of("Unit.java", "Outside.java")) {
+            try (InputStream in = UnitRunner.class.getResourceAsStream("/unit/" + f)) {
+                src.put(f, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
         }
-        Path dir = work().resolve("h-" + HashUtil.sha256Hex(new String(src, StandardCharsets.UTF_8) + String.join("\n", cp) + javaHome()).substring(0, 16));
+        Path dir = work().resolve("h-" + HashUtil.sha256Hex(String.join("\n", src.values()) + String.join("\n", cp) + javaHome()).substring(0, 16));
         if (Files.isRegularFile(dir.resolve("tmunit/Unit.class"))) {
             return dir;
         }
         Path tmp = Files.createTempDirectory(Files.createDirectories(work()), "h-tmp-");
         try {
-            Path java = tmp.resolve("Unit.java");
-            Files.write(java, src);
+            for (Map.Entry<String, String> f : src.entrySet()) {
+                Files.writeString(tmp.resolve(f.getKey()), f.getValue(), StandardCharsets.UTF_8);
+            }
             Path console = tmp.resolve("javac.log");
-            int rc = process(tmp, console, 120, java("javac"), "@" + argFile(tmp, cp), "-encoding", "UTF-8", "-proc:none", "-d", dir.toString(), java.toString());
+            int rc = process(tmp, console, 120, java("javac"), "@" + argFile(tmp, cp), "-encoding", "UTF-8", "-proc:none", "-d", dir.toString(), tmp.resolve("Unit.java").toString(), tmp.resolve("Outside.java").toString());
             if (rc != 0) {
                 delete(dir);
                 throw new Unavailable("테스트 실행기를 컴파일하지 못함: " + Texts.cut(Files.readString(console), 600));
@@ -333,7 +336,7 @@ public class UnitRunner {
                         Map<String, Object> row = (Map<String, Object>) r;
                         if (hidden(String.valueOf(row.get("path")), masked)) {
                             for (String k : List.of("value", "want", "got")) {
-                                row.computeIfPresent(k, (x, v) -> "null".equals(v) || "(없음)".equals(v) ? v : "****");
+                                row.computeIfPresent(k, (x, v) -> "null".equals(v) || "(없음)".equals(v) || made(v) ? v : "****");
                             }
                         }
                     }
@@ -356,10 +359,18 @@ public class UnitRunner {
             l.forEach(x -> out.add(tree(key, x, masked)));
             return out;
         }
-        return v != null && key != null && hidden(key, masked) ? "****" : v;
+        return v != null && key != null && !made(v) && hidden(key, masked) ? "****" : v;
+    }
+
+    /** A value TestManager made up (TM_..., an address at a domain nobody can own) is nobody's data. */
+    static boolean made(Object v) {
+        return v instanceof String s && s.matches("\"?(?:TM[ _][^\\r\\n]*|[\\w.+-]+@example\\.(?:com|org|net))?\"?");
     }
 
     private static boolean hidden(String path, Predicate<String> masked) {
+        if (path.endsWith(" 건수")) {
+            return false; // how many, not who
+        }
         String key = path.replaceAll("(\\[\\d+])+$", "").replaceAll("^.*[.\\]]", "");
         return masked.test(key) || masked.test(key.replaceAll("([a-z0-9])([A-Z])", "$1_$2"));
     }

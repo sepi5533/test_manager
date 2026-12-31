@@ -27,6 +27,7 @@ final class UnitCode {
             }
             call(b, "stubs", c.stubs());
             call(b, "self", c.self());
+            call(b, "outside", c.outside());
             if (!c.sampleKeys().isEmpty()) {
                 b.append("\n                .keys(").append(texts(c.sampleKeys())).append(")");
             }

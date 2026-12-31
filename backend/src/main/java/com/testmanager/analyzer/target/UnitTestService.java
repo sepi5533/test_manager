@@ -31,7 +31,7 @@ import com.testmanager.analyzer.testgen.persist.SpecRepository;
 import com.testmanager.analyzer.testgen.service.TestSpecService;
 
 /**
- * JUnit test cases of common functions. The expected result of a new case is what the function answers now; it counts only
+ * JUnit test cases of common functions, and of methods that hand something to another system (mail, HTTP: a mock server takes it). The expected result of a new case is what the function answers now; it counts only
  * after a person has confirmed it (테스트기능고도화설계서 5.3: a value taken from the source proves nothing by itself).
  */
 @Service
@@ -77,7 +77,7 @@ public class UnitTestService {
                     throw SysValues.bad(no);
                 }
                 Drafted d = draft(code, t);
-                Map<String, Object> r = tx.execute(s -> scenarios.save(code, t, "공통 " + t.get("name"), "UNIT", d.cases(), u));
+                Map<String, Object> r = tx.execute(s -> scenarios.save(code, t, (outside(t) ? "대외 " : "공통 ") + t.get("name"), outside(t) ? "INTEGRATION" : "UNIT", d.cases(), u));
                 item.putAll(r);
                 item.put("dropped", d.dropped());
                 made++;
@@ -97,9 +97,14 @@ public class UnitTestService {
     }
 
     private static String unfit(Map<String, Object> t) {
-        return !"COMMON".equals(t.get("type")) ? "공통 기능이 아님" : Boolean.TRUE.equals(t.get("excluded")) ? "테스트에서 제외한 대상: " + t.get("reason")
-                : !"METHOD".equals(t.get("subKind")) ? "이벤트 처리: 이벤트를 발생시키는 업무를 실행해 확인"
+        return !"COMMON".equals(t.get("type")) && !outside(t) ? "공통 기능이나 대외 인터페이스가 아님" : Boolean.TRUE.equals(t.get("excluded")) ? "테스트에서 제외한 대상: " + t.get("reason")
+                : outside(t) && !OutsideCases.KINDS.contains(String.valueOf(t.get("subKind"))) ? "이 연계 방식은 상대 시스템의 연계 규격이 있어야 테스트를 만들 수 있음"
+                : !outside(t) && !"METHOD".equals(t.get("subKind")) ? "이벤트 처리: 이벤트를 발생시키는 업무를 실행해 확인"
                 : Boolean.FALSE.equals(t.get("runnable")) ? "이 테스트 환경에서는 실행 조건이 맞지 않음: " + t.get("runCondition") : null;
+    }
+
+    private static boolean outside(Map<String, Object> t) {
+        return "EXTERNAL".equals(t.get("type"));
     }
 
     private record Drafted(List<Spec.Case> cases, List<String> dropped) {
@@ -112,18 +117,22 @@ public class UnitTestService {
                 new MapSqlParameterSource("m", method), (rs, i) -> new UnitCase.Param(rs.getString(1), rs.getString(2)));
         String src = t.get("source") instanceof Map<?, ?> s ? (String) s.get("code") : null;
         boolean isStatic = src != null && Pattern.compile("(?s)^[^{(]*\\bstatic\\b").matcher(src).find();
-        List<UnitCases.Draft> drafts = UnitCases.of((String) t.get("classFqn"), (String) t.get("methodName"), params, src, !isStatic);
+        OutsideCases.Trial trial = cases -> {
+            Map<String, Map<String, Object>> by = new LinkedHashMap<>();
+            for (Object o : (List<?>) project.run(code, cases, project.workDir("draft"), false).get("cases")) {
+                Map<String, Object> c = map(o);
+                by.put(String.valueOf(c.get("id")), c);
+            }
+            return by;
+        };
+        List<UnitCases.Draft> drafts = outside(t) ? OutsideCases.of((String) t.get("subKind"), (String) t.get("classFqn"), (String) t.get("methodName"), params, src, wholeClass(code, t), trial)
+                : UnitCases.of((String) t.get("classFqn"), (String) t.get("methodName"), params, src, !isStatic);
         List<UnitCase> twice = new ArrayList<>();
         for (int i = 0; i < drafts.size(); i++) {
             twice.add(drafts.get(i).call().as("c" + i + "_a", null));
             twice.add(drafts.get(i).call().as("c" + i + "_b", null));
         }
-        Path tmp = project.workDir("draft");
-        Map<String, Map<String, Object>> got = new LinkedHashMap<>();
-        for (Object o : (List<?>) project.run(code, twice, tmp, false).get("cases")) {
-            Map<String, Object> c = map(o);
-            got.put(String.valueOf(c.get("id")), c);
-        }
+        Map<String, Map<String, Object>> got = trial.run(twice);
         List<Spec.Case> out = new ArrayList<>();
         List<String> dropped = new ArrayList<>();
         for (int i = 0; i < drafts.size(); i++) {
@@ -143,11 +152,20 @@ public class UnitTestService {
             }
             List<String> ignore = new ArrayList<>();
             unstable("", a.get("actual"), b.get("actual"), ignore);
-            UnitCase c = d.call();
-            out.add(make(t, d, new UnitCase(c.id(), c.name(), c.classFqn(), c.method(), c.params(), c.args(), c.emptyMocks(), c.stubs(), c.self(), c.sampleKeys(),
-                    ignore, map(a.get("actual")))));
+            out.add(make(t, d, d.call().ignoring(ignore).as("t", map(a.get("actual")))));
         }
         return new Drafted(out, dropped);
+    }
+
+    /** Source file of the target's class; null when it is not here. */
+    private String wholeClass(String code, Map<String, Object> t) {
+        Path dir = project.dirOrNull(code);
+        Path f = dir == null || t.get("filePath") == null ? null : dir.resolve((String) t.get("filePath"));
+        try {
+            return f != null && Files.isRegularFile(f) ? Files.readString(f, StandardCharsets.UTF_8) : null;
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     static void unstable(String path, Object a, Object b, List<String> out) {
@@ -169,8 +187,9 @@ public class UnitTestService {
         c.setTcType(d.type());
         c.setPriority("NORMAL".equals(d.type()) ? "H" : "M");
         c.setTcName(t.get("name") + " - " + d.name());
-        c.setPurpose("공통 메서드를 직접 호출해 반환값, 예외, 의존 서비스 호출이 기대와 같은지 확인");
-        c.setPrecondition("기대값은 지금 소스를 실행한 결과로 만든 초안이다. 담당자가 확인하기 전에는 합격으로 판정하지 않는다. DB와 다른 서비스는 모의 객체로 대신한다.");
+        c.setPurpose(outside(t) ? "외부로 보내는 내용, 상대 시스템이 실패했을 때의 처리, 결과 기록이 기대와 같은지 확인" : "공통 메서드를 직접 호출해 반환값, 예외, 의존 서비스 호출이 기대와 같은지 확인");
+        c.setPrecondition("기대값은 지금 소스를 실행한 결과로 만든 초안이다. 담당자가 확인하기 전에는 합격으로 판정하지 않는다. DB와 다른 서비스는 모의 객체로 대신한다."
+                + (outside(t) ? " 상대 시스템은 모의 서버로 대신하며 실제로 보내지 않는다." : ""));
         c.setExpectedKind(thrown ? "NOT_REFLECTED" : "REFLECTED");
         c.setVerifyMethod("JUnit 항목별 비교");
         c.setExecChannel("UNIT");
@@ -190,6 +209,10 @@ public class UnitTestService {
         List<?> calls = e.get("calls") instanceof List<?> l ? l : List.of();
         String s = e.get("throws") instanceof Map<?, ?> t ? "예외 " + t.get("type") + (t.get("message") == null ? "" : ": " + t.get("message"))
                 : "(반환값 없음)".equals(e.get("return")) ? "예외 없이 끝남" : "반환값 " + (e.get("return") instanceof String x ? x.isEmpty() ? "빈 문자" : x : JsonUtil.toJson(e.get("return")));
+        if (e.get("sent") instanceof List<?> l) {
+            long ok = l.stream().filter(x -> !String.valueOf(map(x).get("result")).endsWith("거부")).count();
+            s += " · 외부 발송 " + ok + "건" + (ok == l.size() ? "" : ", 거부 " + (l.size() - ok) + "건");
+        }
         return Texts.cut(s + (calls.isEmpty() ? "" : " · 의존 서비스 호출 " + calls.size() + "건"), 900);
     }
 
@@ -213,7 +236,7 @@ public class UnitTestService {
                     m.put("name", c.getTcName());
                     m.put("type", c.getTcType());
                     m.put("input", st.getInput());
-                    for (String k : List.of("emptyMocks", "stubs", "self", "ignore", "expect", "confirmed", "confirmedBy", "confirmedAt")) {
+                    for (String k : List.of("emptyMocks", "stubs", "self", "outside", "ignore", "expect", "confirmed", "confirmedBy", "confirmedAt")) {
                         m.put(k, st.getTarget().get(k));
                     }
                     m.put("expected", describe(map(st.getTarget().get("expect"))));
@@ -242,8 +265,8 @@ public class UnitTestService {
             throw SysValues.bad("이 대상의 테스트 케이스가 아님: " + tcId);
         }
         Map<String, Object> target = new LinkedHashMap<>(st.getTarget());
-        for (String k : List.of("stubs", "self", "expect")) {
-            if (body.containsKey(k)) {
+        for (String k : List.of("stubs", "self", "outside", "expect")) {
+            if (body.containsKey(k) && (!"outside".equals(k) || target.containsKey(k))) {
                 if (!(body.get(k) instanceof Map<?, ?> m) || "expect".equals(k) && m.containsKey("return") == m.containsKey("throws")) {
                     throw SysValues.bad("expect".equals(k) ? "기대값은 {\"return\": 값} 또는 {\"throws\": {\"type\": .., \"message\": ..}} 중 하나여야 합니다" : k + "는 {이름: 값} 형식이어야 합니다");
                 }
