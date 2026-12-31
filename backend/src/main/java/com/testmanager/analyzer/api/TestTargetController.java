@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.testmanager.analyzer.target.ApiTestService;
 import com.testmanager.analyzer.target.BatchTestService;
 import com.testmanager.analyzer.target.TestTargetService;
 
@@ -22,18 +23,21 @@ public class TestTargetController {
 
     private final TestTargetService targets;
     private final BatchTestService batches;
+    private final ApiTestService apis;
 
-    public TestTargetController(TestTargetService targets, BatchTestService batches) {
+    public TestTargetController(TestTargetService targets, BatchTestService batches, ApiTestService apis) {
         this.targets = targets;
         this.batches = batches;
+        this.apis = apis;
     }
 
     @GetMapping
     public Map<String, Object> list(@PathVariable String code, @RequestParam(required = false) Long runId, @RequestParam(required = false) String type,
-                                    @RequestParam(required = false) String state, @RequestParam(required = false) String module,
+                                    @RequestParam(required = false) String state, @RequestParam(required = false) String cause,
+                                    @RequestParam(required = false) String module,
                                     @RequestParam(required = false) String q, @RequestParam(defaultValue = "0") int page,
                                     @RequestParam(defaultValue = "50") int size) {
-        return targets.list(code, runId, type, state, module, q, page, size);
+        return targets.list(code, runId, type, state, cause, module, q, page, size);
     }
 
     @GetMapping("/{targetId}")
@@ -52,6 +56,13 @@ public class TestTargetController {
     public Map<String, Object> batchCases(@PathVariable String code, @PathVariable long targetId, @RequestBody(required = false) Map<String, Object> body,
                                           @RequestHeader(value = "X-User", required = false) String user) {
         return batches.create(code, targetId, body, user);
+    }
+
+    /** Draft scenarios and test cases of reading APIs: body {targetIds: [..]}. */
+    @PostMapping("/api-cases")
+    public Map<String, Object> apiCases(@PathVariable String code, @RequestBody Map<String, Object> body,
+                                        @RequestHeader(value = "X-User", required = false) String user) {
+        return apis.create(code, body, user);
     }
 
     /** Builds the list again with the rules as they are now; the analysis itself is not repeated. */

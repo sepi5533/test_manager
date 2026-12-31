@@ -17,30 +17,34 @@ import org.springframework.web.util.HtmlUtils;
 import com.testmanager.analyzer.common.JsonUtil;
 
 /**
- * Evidence of a finished batch TC: the recorded result as JSON (원본), the same as a page a person can read, whose capture
+ * Evidence of a finished batch or API TC: the recorded result as JSON (원본), the same as a page a person can read, whose capture
  * is taken by the browser runner. Both are made from the stored rows, where personal data is already masked. The page shows
  * the SHA-256 of the JSON, so page and original can be matched.
  */
-final class BatchEvidence {
+final class PageEvidence {
 
-    static final String JSON = "batch_result.json";
-    static final String HTML = "batch_result.html";
-    static final String PNG = "batch_result.png";
     private static final int ROWS_SHOWN = 10;
+    private static final int BODY_SHOWN = 3000;
     private static final Map<String, String> ROLE = Map.of("WRITE", "처리 대상", "READ", "읽기만", "SIDE", "실행 기록");
-    private static final Map<String, String> ACTION = Map.of("BATCH_RUN", "배치 실행", "VERIFY_DIFF", "전후 비교", "VERIFY_DB", "DB 확인");
+    private static final Map<String, String> ACTION = Map.of("BATCH_RUN", "배치 실행", "API_CALL", "API 호출", "VERIFY_DIFF", "전후 비교", "VERIFY_DB", "DB 확인");
     private static final Map<String, String> MODE = Map.of("ONCE", "한 번 실행", "TWICE", "이어서 두 번 실행", "PARALLEL", "동시에 두 번 요청");
 
-    private BatchEvidence() {
+    private PageEvidence() {
     }
 
-    /** Writes the JSON and the page into {@code dir}. */
-    static void write(Path dir, Map<String, Object> result, List<Map<String, Object>> steps, List<Map<String, Object>> diffs) throws IOException {
+    /** Writes the JSON and the page into {@code dir}; returns the file name without its ending. */
+    static String write(Path dir, Map<String, Object> result, List<Map<String, Object>> steps, List<Map<String, Object>> diffs) throws IOException {
         Files.createDirectories(dir);
         Map<String, Object> data = data(result, steps, diffs);
         byte[] json = JsonUtil.toJson(data).getBytes(StandardCharsets.UTF_8);
-        Files.write(dir.resolve(JSON), json);
-        Files.writeString(dir.resolve(HTML), page(data, sha256(json)), StandardCharsets.UTF_8);
+        String name = api(data) ? "api_result" : "batch_result";
+        Files.write(dir.resolve(name + ".json"), json);
+        Files.writeString(dir.resolve(name + ".html"), page(data, sha256(json), name + ".json"), StandardCharsets.UTF_8);
+        return name;
+    }
+
+    private static boolean api(Map<String, Object> d) {
+        return !"BATCH".equals(d.get("channel")) && list(d.get("steps")).stream().noneMatch(s -> "BATCH_RUN".equals(map(s).get("action")));
     }
 
     static String sha256(byte[] b) {
@@ -80,6 +84,7 @@ final class BatchEvidence {
             ss.add(m);
         }
         d.put("steps", ss);
+        d.put("channel", parse(r.get("specJson")) instanceof Map<?, ?> s ? s.get("channel") : null);
         List<Map<String, Object>> ds = new ArrayList<>();
         for (Map<String, Object> x : diffs) {
             Map<String, Object> m = new LinkedHashMap<>(x);
@@ -92,7 +97,7 @@ final class BatchEvidence {
         return d;
     }
 
-    static String page(Map<String, Object> d, String sha) {
+    static String page(Map<String, Object> d, String sha, String original) {
         StringBuilder b = new StringBuilder(8192);
         String status = s(d.get("execStatus"));
         b.append("<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"UTF-8\"><title>").append(h(d.get("tcId"))).append("</title><style>")
@@ -100,7 +105,8 @@ final class BatchEvidence {
                 .append("h2{font-size:16px;margin:22px 0 6px}table{border-collapse:collapse;width:100%;margin:4px 0}th,td{border:1px solid #ccc;padding:4px 7px;")
                 .append("text-align:left;vertical-align:top;word-break:break-all}th{background:#f3f5f8;white-space:nowrap}.n{text-align:right}")
                 .append(".k{color:#555}.PASS{color:#0a7a2f}.FAIL{color:#c0271c}.BLOCK{color:#9a6700}b.v{font-size:18px}.f{color:#666;font-size:12px}</style></head><body>");
-        b.append("<h1>배치 실행 결과</h1><p class=\"k\">Test Manager가 배치를 실행하고 기록한 화면입니다. 대상 시스템의 화면이 아닙니다.</p>");
+        String what = api(d) ? "API" : "배치";
+        b.append("<h1>").append(what).append(" 실행 결과</h1><p class=\"k\">Test Manager가 ").append(what).append("를 실행하고 기록한 화면입니다. 대상 시스템의 화면이 아닙니다.</p>");
         b.append("<p><b class=\"v ").append(h(status)).append("\">").append(h(status)).append("</b> ").append(h(d.get("resultSummary"))).append("</p><table>");
         kv(b, "테스트 케이스", s(d.get("tcId")) + " " + s(d.get("tcName")));
         kv(b, "결과 번호", d.get("resultId"));
@@ -136,8 +142,8 @@ final class BatchEvidence {
                 rows(b, map(o));
             }
         }
-        return b.append("<p class=\"f\">원본 ").append(JSON).append(" SHA-256 ").append(h(sha))
-                .append("<br>개인정보로 지정된 값은 ****로 가렸습니다. 비교는 가리기 전 값으로 했습니다.</p></body></html>").toString();
+        return b.append("<p class=\"f\">원본 ").append(original).append(" SHA-256 ").append(h(sha))
+                .append("<br>개인정보로 지정된 값은 ****로 가렸습니다. 판정은 가리기 전 값으로 했습니다.</p></body></html>").toString();
     }
 
     private static boolean unchanged(Map<String, Object> x) {
@@ -167,6 +173,20 @@ final class BatchEvidence {
             Object mails = map(s.get("response")).get("mails");
             if (mails instanceof List<?> m) {
                 kv(b, "모의 메일", m.size() + "건" + (m.isEmpty() ? "" : " " + JsonUtil.toJson(m)));
+            }
+        }
+        if ("API_CALL".equals(s.get("action"))) {
+            Map<String, Object> q = map(s.get("request"));
+            Map<String, Object> r = map(s.get("response"));
+            kv(b, "요청", q.get("url") == null ? null : s(q.get("method")) + " " + cut(s(q.get("url")), 500));
+            map(q.get("params")).forEach((k, v) -> kv(b, "입력값 " + k, v));
+            kv(b, "로그인", q.get("login") instanceof String ? q.get("login") : q.get("url") == null ? null : "테스트 계정");
+            kv(b, "응답", r.isEmpty() ? null : "HTTP " + s(r.get("status")) + (r.get("rowCount") == null ? "" : " · " + s(r.get("rowCount")) + "건")
+                    + " · " + s(r.get("elapsedMs")) + "ms · " + s(r.get("contentType")));
+            String body = s(r.get("bodyHead"));
+            if (!body.isBlank()) {
+                b.append("<tr><th>응답 내용</th><td><code>").append(h(cut(body, BODY_SHOWN))).append("</code>")
+                        .append(body.length() > BODY_SHOWN ? "<p class=\"f\">앞의 " + BODY_SHOWN + "자만 표시. 나머지는 원본에 있음</p>" : "").append("</td></tr>");
             }
         }
         if (s.get("userId") != null) {
@@ -210,6 +230,10 @@ final class BatchEvidence {
         if (v != null && !s(v).isBlank()) {
             b.append("<tr><th style=\"width:150px\">").append(h(k)).append("</th><td>").append(h(v)).append("</td></tr>");
         }
+    }
+
+    private static String cut(String s, int max) {
+        return s.length() > max ? s.substring(0, max) + "…" : s;
     }
 
     private static Object parse(Object json) {

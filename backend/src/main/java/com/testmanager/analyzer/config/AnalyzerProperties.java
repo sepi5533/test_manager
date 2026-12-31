@@ -156,6 +156,10 @@ public class AnalyzerProperties {
         private String batchSuccess = "";
         /** Path of the batch's own message in the response. */
         private String batchMessage = "";
+        /** URL patterns (Ant style) of endpoints other systems call. */
+        private List<String> externalApiPaths = new ArrayList<>();
+        /** "path=value" of a JSON response when an API did its work; empty = the HTTP status decides. */
+        private String apiSuccess = "";
         /** Tables every batch writes besides its own ones (run history, send log). */
         private List<String> batchSideTables = new ArrayList<>();
         /** "METHOD url => text": the text must be in the response, or the server under test is not the intended one. */
@@ -165,7 +169,7 @@ public class AnalyzerProperties {
         /** Mail of the environment under test: OFF, MOCK (goes to the mock mail server) or UNKNOWN. */
         private String mailMode = "UNKNOWN";
         /** Column name globs whose values are hidden in comparisons and evidence. */
-        private List<String> maskColumns = new ArrayList<>(List.of("*EMAIL*", "*PHONE*", "*TELNO*", "*USER_NM*", "*EMP_NM*", "*EMP_NO*", "*USER_CD*"));
+        private List<String> maskColumns = new ArrayList<>(List.of("*EMAIL*", "*PHONE*", "*TELNO*", "*USER_NM*", "*USER_NAME*", "*EMP_NM*", "*EMP_NO*", "*USER_CD*"));
         /** A table with more rows is compared by its row count only. */
         private int diffMaxRows = 20000;
     }

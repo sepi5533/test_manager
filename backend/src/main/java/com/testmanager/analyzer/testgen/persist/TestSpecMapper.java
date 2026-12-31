@@ -82,6 +82,11 @@ public interface TestSpecMapper {
 
     int deleteCase(@Param("tcId") String tcId);
 
+    /** Execution results of a TC: a TC that has some is retired, never deleted. */
+    int countResults(@Param("tcId") String tcId);
+
+    int retireCase(@Param("tcId") String tcId);
+
     void insertStep(@Param("s") Spec.Step s);
 
     int deleteSteps(@Param("tcId") String tcId);

@@ -35,6 +35,9 @@ final class RuleHelp {
         // TARGET
         put("target.common-min-callers", "이 수 이상의 다른 클래스가 호출하는 메서드를 공통 기능으로 봅니다 (기본 3). 재분석 없이 테스트 대상 화면의 '대상 다시 만들기'로 반영합니다.");
         put("target.active-profiles", "테스트 환경에서 켜진 Spring 프로필입니다. @Profile 조건이 맞지 않는 대상을 '실행 조건 안 맞음'으로 표시합니다. 비우면 조건만 보여주고 판단하지 않습니다.");
+        put("target.external-api-paths", "외부 시스템이 호출하는 API의 주소입니다(** 사용). 화면에서 부르지 않는 것이 정상이므로 화면 미연결 API가 아니라 대외 인터페이스로 분류합니다. "
+                + "'목록 다시 만들기'로 반영합니다.");
+        put("target.api-success", "JSON 응답에서 API가 성공했는지 보는 위치와 값입니다. 예: success=true. HTTP 200이어도 값이 다르면 거부로 봅니다. 비우면 HTTP 상태만 봅니다.");
         put("target.batch-name-method", "배치 클래스에서 등록 이름을 돌려주는 메서드 이름입니다. 문자열을 바로 return하는 메서드만 읽습니다. 배치 등록 목록과 소스를 맞춰 볼 때 씁니다.");
         put("target.batch-registry-sql", "업무 DB에 등록된 배치 목록을 읽는 SELECT입니다. 열 순서: 배치 ID, 이름, 실행 이름, 사용 여부(Y/N, 생략 가능). 읽기 전용으로만 실행합니다. "
                 + "소스에만 있는 배치와 등록만 있는 배치를 찾는 데 씁니다.");
@@ -47,7 +50,7 @@ final class RuleHelp {
                 + "문구가 없으면 다른 서버나 다른 DB로 보고 실행하지 않습니다. 테스트할 DB에만 있는 데이터를 지정하세요.");
         put("target.blocked-schemas", "이 스키마를 기본 스키마로 쓰는 테스트 환경에서는 배치를 실행하지 않습니다. 보존만 할 스키마를 지정하세요.");
         put("target.mail-mode", "대상 서버의 메일 발송 상태입니다. OFF 발송 안 함, MOCK 모의 메일 서버로 보냄, UNKNOWN 모름(기본). UNKNOWN이면 메일을 보내는 배치를 실행하지 않습니다.");
-        put("target.mask-columns", "실행 전후 비교와 증적에서 값을 가릴 열 이름 패턴입니다(* 사용). 기본: *EMAIL*, *PHONE*, *TELNO*, *USER_NM*, *EMP_NM*, *EMP_NO*, *USER_CD*");
+        put("target.mask-columns", "실행 전후 비교와 증적에서 값을 가릴 열 이름 패턴입니다(* 사용). 기본: *EMAIL*, *PHONE*, *TELNO*, *USER_NM*, *USER_NAME*, *EMP_NM*, *EMP_NO*, *USER_CD*");
         put("target.diff-max-rows", "실행 전후 비교에서 행의 값까지 비교할 최대 행 수입니다 (기본 20000). 넘는 테이블은 건수만 비교합니다.");
         // FLOW
         put("flow.exclude-patterns", "흐름 단계에서 뺄 호출 대상입니다. 형식은 METHOD_KEY(패키지.클래스#메서드) glob입니다. 기본: org.slf4j.*, java.*, javax.*, jakarta.*, "

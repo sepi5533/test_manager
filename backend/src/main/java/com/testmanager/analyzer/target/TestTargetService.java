@@ -29,6 +29,7 @@ import com.testmanager.analyzer.common.HashUtil;
 import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.common.Texts;
 import com.testmanager.analyzer.config.AnalyzerProperties;
+import com.testmanager.analyzer.frontend.link.EndpointUsage;
 import com.testmanager.analyzer.run.RunFinishedEvent;
 import com.testmanager.analyzer.system.SysValues;
 import com.testmanager.analyzer.system.rule.EffectiveSettingsResolver;
@@ -112,7 +113,7 @@ public class TestTargetService {
         List<TargetClassifier.Registered> registry = registry(code, rules.getBatchRegistrySql(), notes);
 
         List<TargetClassifier.Target> targets = TargetClassifier.classify(new TargetClassifier.Input(methods, calls, links, noScreens,
-                Math.max(1, rules.getCommonMinCallers()), execNames, registry));
+                Math.max(1, rules.getCommonMinCallers()), execNames, registry, rules.getExternalApiPaths()));
 
         Map<Long, List<Long>> callees = new HashMap<>();
         calls.stream().filter(c -> c.calleeId() != null).forEach(c -> callees.computeIfAbsent(c.callerId(), k -> new ArrayList<>()).add(c.calleeId()));
@@ -135,6 +136,8 @@ public class TestTargetService {
                     .addValue("cond", m == null ? null : m.runCondition()).addValue("n", t.callers())
                     .addValue("rd", json(m, callees, reads)).addValue("wr", json(m, callees, writes))
                     .addValue("ls", t.link() == null ? null : t.link().status()).addValue("uh", t.link() == null ? null : t.link().unusedHint())
+                    .addValue("cause", unlinked(t) ? EndpointUsage.cause(t.link().usageNote(), t.link().unusedHint()) : null, Types.VARCHAR)
+                    .addValue("cnote", unlinked(t) ? t.link().usageNote() : null, Types.VARCHAR)
                     .addValue("ex", Texts.cut(t.execName(), 300)).addValue("rid", t.registered() == null ? null : Texts.cut(t.registered().id(), 100))
                     .addValue("rn", t.registered() == null ? null : Texts.cut(t.registered().name(), 500))
                     .addValue("ry", t.registered() == null ? null : t.registered().useYn()).addValue("rs", t.registryState()));
@@ -147,9 +150,9 @@ public class TestTargetService {
             if (!rows.isEmpty()) {
                 jdbc.batchUpdate("""
                         INSERT INTO TB_TEST_TARGET (RUN_ID, SYSTEM_CODE, TARGET_KEY, TARGET_KEY_HASH, METHOD_ID, FLOW_ID, TARGET_TYPE, SUB_KIND, TRAITS,
-                               TARGET_NAME, MODULE_CODE, RUN_CONDITION, CALLER_COUNT, READ_TABLES, WRITE_TABLES, LINK_STATUS, UNUSED_HINT, EXEC_NAME,
+                               TARGET_NAME, MODULE_CODE, RUN_CONDITION, CALLER_COUNT, READ_TABLES, WRITE_TABLES, LINK_STATUS, UNUSED_HINT, LINK_CAUSE, LINK_NOTE, EXEC_NAME,
                                REGISTRY_ID, REGISTRY_NAME, REGISTRY_USE_YN, REGISTRY_STATE)
-                        VALUES (:r, :c, :key, :hash, :m, :f, :type, :sub, :traits, :name, :mod, :cond, :n, :rd, :wr, :ls, :uh, :ex, :rid, :rn, :ry, :rs)""",
+                        VALUES (:r, :c, :key, :hash, :m, :f, :type, :sub, :traits, :name, :mod, :cond, :n, :rd, :wr, :ls, :uh, :cause, :cnote, :ex, :rid, :rn, :ry, :rs)""",
                         rows.toArray(MapSqlParameterSource[]::new));
             }
         });
@@ -165,9 +168,9 @@ public class TestTargetService {
 
     private Map<Long, TargetClassifier.Link> links(long fe, long be) {
         Map<Long, TargetClassifier.Link> out = new HashMap<>();
-        jdbc.query("SELECT METHOD_ID, LINK_STATUS, UNUSED_HINT FROM TB_FE_ENDPOINT_LINK WHERE FE_RUN_ID = :fe AND BE_RUN_ID = :be",
+        jdbc.query("SELECT METHOD_ID, LINK_STATUS, UNUSED_HINT, USAGE_NOTE FROM TB_FE_ENDPOINT_LINK WHERE FE_RUN_ID = :fe AND BE_RUN_ID = :be",
                 p("fe", fe).addValue("be", be), rs -> {
-                    out.put(rs.getLong(1), new TargetClassifier.Link(rs.getString(2), rs.getString(3)));
+                    out.put(rs.getLong(1), new TargetClassifier.Link(rs.getString(2), rs.getString(3), rs.getString(4)));
                 });
         return out;
     }
@@ -228,10 +231,10 @@ public class TestTargetService {
 
     private static final String ROWS = """
             SELECT t.TARGET_ID, t.RUN_ID, t.TARGET_KEY, t.METHOD_ID, t.FLOW_ID, t.TARGET_TYPE, t.SUB_KIND, t.TRAITS, t.TARGET_NAME, t.MODULE_CODE,
-                   md.MODULE_NAME, t.RUN_CONDITION, t.CALLER_COUNT, t.READ_TABLES, t.WRITE_TABLES, t.LINK_STATUS, t.UNUSED_HINT, t.EXEC_NAME,
+                   md.MODULE_NAME, t.RUN_CONDITION, t.CALLER_COUNT, t.READ_TABLES, t.WRITE_TABLES, t.LINK_STATUS, t.UNUSED_HINT, t.LINK_CAUSE, t.LINK_NOTE, t.EXEC_NAME,
                    t.REGISTRY_ID, t.REGISTRY_NAME, t.REGISTRY_USE_YN, t.REGISTRY_STATE,
                    d.TARGET_TYPE AS DEC_TYPE, d.EXCLUDED_YN, d.REASON, d.DECIDED_BY, d.DECIDED_AT,
-                   m.CLASS_FQN, m.METHOD_NAME, m.FILE_PATH, m.BEGIN_LINE, m.ENTRY_DETAIL, r.FINAL_RISK,
+                   m.CLASS_FQN, m.METHOD_NAME, m.FILE_PATH, m.BEGIN_LINE, m.ENTRY_DETAIL, m.HTTP_METHOD, m.URL_PATH, r.FINAL_RISK,
                    (SELECT COUNT(*) FROM TEST_SCENARIO_MASTER s JOIN TEST_CASE_SPEC c ON c.SCENARIO_ID = s.SCENARIO_ID AND c.STATUS <> 'RETIRED'
                      WHERE s.PROJECT_CODE = t.SYSTEM_CODE AND s.FLOW_KEY_HASH = t.TARGET_KEY_HASH) AS TC_COUNT,
                    (SELECT MAX(x.EXEC_STATUS) KEEP (DENSE_RANK LAST ORDER BY x.EXEC_DATE) FROM TEST_SCENARIO_MASTER s
@@ -246,19 +249,25 @@ public class TestTargetService {
 
     /** Values of the state filter. */
     static final List<String> STATES = List.of("ACTIVE", "EXCLUDED", "NOT_RUNNABLE", "CONDITIONAL", "SOURCE_ONLY", "REGISTRY_ONLY", "UNUSED_GUESS", "WRITES",
-            "NO_TC", "FAILED");
+            "NO_TC", "FAILED", "READ_ONLY");
+
+    /** Why an API is not linked to a screen; CUSTOMER (its run condition does not hold here) comes before what the sources say. */
+    static final List<String> CAUSES = List.of("CUSTOMER", "URL_TEXT", "AMBIGUOUS", "PARTIAL", "UNUSED", "UNKNOWN");
 
     /**
      * Targets of a backend RUN (the latest completed one by default) with counts per type. The counts cover every target of
      * the RUN; the rows are those the filters leave.
      */
-    public Map<String, Object> list(String code, Long runId, String type, String state, String module, String q, int page, int size) {
+    public Map<String, Object> list(String code, Long runId, String type, String state, String cause, String module, String q, int page, int size) {
         SysValues.requireCode(code);
         if (type != null && !type.isBlank() && !TargetClassifier.TYPES.contains(type)) {
             throw SysValues.bad("type은 다음 중 하나여야 합니다: " + String.join(", ", TargetClassifier.TYPES));
         }
         if (state != null && !state.isBlank() && !STATES.contains(state)) {
             throw SysValues.bad("state는 다음 중 하나여야 합니다: " + String.join(", ", STATES));
+        }
+        if (cause != null && !cause.isBlank() && !CAUSES.contains(cause)) {
+            throw SysValues.bad("cause는 다음 중 하나여야 합니다: " + String.join(", ", CAUSES));
         }
         long run = run(code, runId);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -277,10 +286,12 @@ public class TestTargetService {
         out.put("activeProfiles", profiles);
         List<Map<String, Object>> all = jdbc.queryForList(ROWS + " WHERE t.RUN_ID = :r", p("r", run)).stream().map(r -> view(r, profiles)).toList();
         out.put("summary", summary(all));
+        out.put("causes", causes(all));
         String needle = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
         List<Map<String, Object>> rows = all.stream()
                 .filter(t -> type == null || type.isBlank() || type.equals(t.get("type")))
                 .filter(t -> state == null || state.isBlank() || inState(t, state))
+                .filter(t -> cause == null || cause.isBlank() || cause.equals(t.get("cause")))
                 .filter(t -> module == null || module.isBlank() || module.equals(t.get("moduleCode")))
                 .filter(t -> needle.isEmpty() || contains(t, needle))
                 .sorted(java.util.Comparator.<Map<String, Object>>comparingInt(t -> TargetClassifier.TYPES.indexOf(t.get("type")))
@@ -458,9 +469,17 @@ public class TestTargetService {
         m.put("runCondition", r.get("RUN_CONDITION"));
         m.put("runnable", "REGISTRY_ONLY".equals(r.get("REGISTRY_STATE")) ? Boolean.FALSE
                 : TargetClassifier.runnable((String) r.get("RUN_CONDITION"), profiles));
+        m.put("cause", !"API".equals(m.get("type")) || !"REST".equals(r.get("SUB_KIND")) ? null
+                : Boolean.FALSE.equals(m.get("runnable")) ? "CUSTOMER" : r.get("LINK_CAUSE"));
+        m.put("causeNote", r.get("LINK_NOTE"));
+        m.put("httpMethod", r.get("HTTP_METHOD"));
+        m.put("urlPath", r.get("URL_PATH"));
+        m.put("methodId", r.get("METHOD_ID"));
+        m.put("runId", r.get("RUN_ID"));
         m.put("callerCount", r.get("CALLER_COUNT"));
         m.put("readTables", names(r.get("READ_TABLES")));
         m.put("writeTables", names(r.get("WRITE_TABLES")));
+        m.put("readOnly", "GET".equals(r.get("HTTP_METHOD")) && ((List<?>) m.get("writeTables")).isEmpty());
         m.put("linkStatus", r.get("LINK_STATUS"));
         m.put("unusedHint", r.get("UNUSED_HINT"));
         m.put("execName", r.get("EXEC_NAME"));
@@ -504,6 +523,26 @@ public class TestTargetService {
         return out;
     }
 
+    /** Unlinked APIs per cause: {cause, total, readOnly, withTc, excluded}. */
+    private static List<Map<String, Object>> causes(List<Map<String, Object>> all) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (String cause : CAUSES) {
+            List<Map<String, Object>> of = all.stream().filter(t -> cause.equals(t.get("cause"))).toList();
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("cause", cause);
+            m.put("total", of.size());
+            m.put("readOnly", of.stream().filter(t -> inState(t, "READ_ONLY")).count());
+            m.put("withTc", of.stream().filter(t -> !inState(t, "NO_TC")).count());
+            m.put("excluded", of.stream().filter(t -> inState(t, "EXCLUDED")).count());
+            out.add(m);
+        }
+        return out;
+    }
+
+    private static boolean unlinked(TargetClassifier.Target t) {
+        return TargetClassifier.API.equals(t.type()) && t.link() != null;
+    }
+
     private static boolean inState(Map<String, Object> t, String state) {
         return switch (state) {
             case "ACTIVE" -> !Boolean.TRUE.equals(t.get("excluded"));
@@ -514,6 +553,7 @@ public class TestTargetService {
             case "UNUSED_GUESS" -> t.get("unusedHint") != null;
             case "WRITES" -> !((List<?>) t.get("writeTables")).isEmpty();
             case "NO_TC" -> t.get("tcCount") == null || ((Number) t.get("tcCount")).intValue() == 0;
+            case "READ_ONLY" -> Boolean.TRUE.equals(t.get("readOnly"));
             case "FAILED" -> "FAIL".equals(t.get("lastResult"));
             default -> true;
         };

@@ -47,6 +47,15 @@ class TargetClassifierTest {
     }
 
     @Test
+    void endpointsOtherSystemsCallAreExternal() {
+        List<Method> ms = List.of(m(1, "Api", "REST", "/ext/orders/{id},/b"), m(2, "Api", "REST", "/b"));
+        List<Target> out = TargetClassifier.classify(new Input(ms, List.of(), Map.of(), false, 3, Map.of(), null, List.of("/ext/**")));
+        assertThat(one(out, "k1").type()).isEqualTo("EXTERNAL");
+        assertThat(one(out, "k1").subKind()).isEqualTo("HTTP_IN");
+        assertThat(one(out, "k2").type()).isEqualTo("API");
+    }
+
+    @Test
     void commonFunctionsCountCallingClassesNotCalls() {
         List<Method> ms = List.of(m(1, "Util", null, null), m(2, "A", null, null), m(3, "A", null, null), m(4, "B", null, null), m(5, "C", null, null));
         List<Call> two = List.of(new Call(2, 1L, "INTERNAL"), new Call(3, 1L, "INTERNAL"), new Call(4, 1L, "INTERNAL"), new Call(1, 1L, "INTERNAL"));

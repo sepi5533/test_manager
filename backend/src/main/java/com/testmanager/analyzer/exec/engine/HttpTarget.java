@@ -35,6 +35,7 @@ public class HttpTarget {
     private final EnvRuntime env;
     private final ExecContext ctx;
     private final HttpClient http;
+    private boolean noAuth;
 
     public HttpTarget(EnvRuntime env, ExecContext ctx) {
         this.env = env;
@@ -42,6 +43,13 @@ public class HttpTarget {
         // HTTP/1.1: the default h2c upgrade request hangs on dev servers (Vite answers Upgrade only for its HMR socket)
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(Math.min(10, env.timeoutSec())))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    /** Requests with no session and no authentication header, as a visitor who has not logged in sends them. */
+    HttpTarget anonymous() {
+        HttpTarget t = new HttpTarget(env, new ExecContext());
+        t.noAuth = true;
+        return t;
     }
 
     public String absolute(String url) {
@@ -185,7 +193,7 @@ public class HttpTarget {
             ctx.cookies.forEach((k, v) -> j.add(k + "=" + v));
             b.header("Cookie", j.toString());
         }
-        if ("HEADER".equals(env.authKind()) && env.authValue() != null) {
+        if (!noAuth && "HEADER".equals(env.authKind()) && env.authValue() != null) {
             b.header(env.str("headerName", "Authorization"), env.authValue());
         }
         if (contentType != null) {

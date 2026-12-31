@@ -390,7 +390,7 @@ public class TestSpecService {
     public boolean delete(String scenarioId, String user) {
         requireUser(user);
         Spec.Scenario s = lockAndCheck(scenarioId, null);
-        if (s.getSpecVersion() == 0) {
+        if (s.getSpecVersion() == 0 && s.getCases().stream().allMatch(c -> mapper.countResults(c.getTcId()) == 0)) {
             for (Spec.Case c : s.getCases()) {
                 mapper.deleteCase(c.getTcId());
             }
@@ -599,7 +599,7 @@ public class TestSpecService {
         Spec.Case c = requireCase(tcId);
         Spec.Scenario s = editable(c.getScenarioId(), lockVersion);
         boolean deleted;
-        if ("Y".equals(c.getEverReadyYn())) {
+        if ("Y".equals(c.getEverReadyYn()) || mapper.countResults(tcId) > 0) {
             c.setStatus("RETIRED");
             c.setModId(user);
             mapper.updateCase(c);

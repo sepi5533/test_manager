@@ -77,6 +77,8 @@ public final class RuleCatalog {
                 List.of("HTTP", "MQ_SEND", "MAIL", "EXT_IF"), "{\"EaiSender#send\": \"EXT_IF\"}");
         add("target.common-min-callers", "TARGET", Type.NUMBER, REPLACE, "공통 기능 기준: 호출 클래스 수 (이상)", "NONE", null, "3");
         add("target.active-profiles", "TARGET", Type.LIST, REPLACE, "테스트 환경의 Spring 프로필", "NONE", null, "[\"local\", \"customer-a\"]");
+        add("target.external-api-paths", "TARGET", Type.LIST, REPLACE, "외부 시스템이 호출하는 API 주소 (패턴)", "NONE", null, "[\"/api/external/**\"]");
+        add("target.api-success", "TARGET", Type.TEXT, REPLACE, "API 성공 판단 (응답 경로=값)", "NONE", null, "\"success=true\"");
         add("target.batch-name-method", "TARGET", Type.TEXT, REPLACE, "배치 등록 이름을 돌려주는 메서드", "NONE", null, "\"executableName\"");
         add("target.batch-registry-sql", "TARGET", Type.TEXT, REPLACE, "배치 등록 목록 조회 SQL (업무 DB, 조회만)", "NONE", null,
                 "\"SELECT BATCH_ID, BATCH_NM, JOB_EXECUT, USE_AT FROM TB_COSY_BATCH\"");

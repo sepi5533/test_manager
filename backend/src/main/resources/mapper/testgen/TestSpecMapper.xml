@@ -294,6 +294,14 @@
          WHERE SCENARIO_ID = #{scenarioId} AND STATUS = 'DRAFT'
     </update>
 
+    <select id="countResults" resultType="int">
+        SELECT COUNT(*) FROM TEST_EXEC_RESULT WHERE TC_ID = #{tcId}
+    </select>
+
+    <update id="retireCase">
+        UPDATE TEST_CASE_SPEC SET STATUS = 'RETIRED' WHERE TC_ID = #{tcId}
+    </update>
+
     <delete id="deleteCase">
         DELETE FROM TEST_CASE_SPEC WHERE TC_ID = #{tcId} AND EVER_READY_YN = 'N'
     </delete>

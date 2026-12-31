@@ -31,11 +31,21 @@ public final class EndpointUsage {
     }
 
     private static final String ANY = UrlNormalizer.ANY;
+    private static final String AMBIGUOUS_NOTE = "모호한 화면 호출의 후보: ";
+    private static final String PARTIAL_NOTE = "주소 일부를 알 수 없는 화면 호출과 맞음: ";
+    private static final String TEXT_NOTE = "화면 소스에 주소 문자열 있음: ";
     private static final Pattern METHOD_ID = Pattern.compile("\"methodId\"\\s*:\\s*(\\d+)");
     /** A call URL needs this many fixed characters (slashes not counted) to vouch for an endpoint. */
     private static final int MIN_FIXED = 6;
 
     private EndpointUsage() {
+    }
+
+    /** Why an endpoint is unlinked, from its stored notes: URL_TEXT, AMBIGUOUS, PARTIAL, UNUSED or UNKNOWN. */
+    public static String cause(String usageNote, String unusedHint) {
+        String n = usageNote == null ? "" : usageNote;
+        return unusedHint != null ? "UNUSED" : n.startsWith(TEXT_NOTE) ? "URL_TEXT" : n.startsWith(AMBIGUOUS_NOTE) ? "AMBIGUOUS"
+                : n.startsWith(PARTIAL_NOTE) ? "PARTIAL" : "UNKNOWN";
     }
 
     public static Map<Long, Verdict> judge(List<ScreenLinkAnalyzer.Link> links, List<CallRef> calls, List<UrlRef> refs,
@@ -76,7 +86,7 @@ public final class EndpointUsage {
             }
             String note = null;
             if (ambiguous.containsKey(l.methodId())) {
-                note = "모호한 화면 호출의 후보: " + ambiguous.get(l.methodId()) + " (후보가 여러 개라 하나로 연결하지 못함)";
+                note = AMBIGUOUS_NOTE + ambiguous.get(l.methodId()) + " (후보가 여러 개라 하나로 연결하지 못함)";
             }
             for (String u : l.urlPath().split(",")) {
                 if (note != null) {
@@ -86,7 +96,7 @@ public final class EndpointUsage {
                 List<String> samples = samples(url);
                 for (Object[] cp : callPatterns) {
                     if (samples.stream().anyMatch(x -> ((Pattern) cp[0]).matcher(x).matches())) {
-                        note = "주소 일부를 알 수 없는 화면 호출과 맞음: " + cp[1];
+                        note = PARTIAL_NOTE + cp[1];
                         break;
                     }
                 }
@@ -99,7 +109,7 @@ public final class EndpointUsage {
                     boolean hit = rp[0] == null ? r.url().equals(url) || ant.matcher(r.url()).matches()
                             : samples.stream().anyMatch(x -> ((Pattern) rp[0]).matcher(x).matches());
                     if (hit) {
-                        note = "화면 소스에 주소 문자열 있음: " + r.url() + " (" + r.file() + (r.line() == null ? "" : ":" + r.line())
+                        note = TEXT_NOTE + r.url() + " (" + r.file() + (r.line() == null ? "" : ":" + r.line())
                                 + ") · 링크·내려받기 등 화면 이벤트와 연결되지 않은 사용";
                         break;
                     }

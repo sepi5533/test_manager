@@ -449,8 +449,8 @@ public class ExecRunService {
             @Override
             public void finish(String status, String summary, Integer failStep, Map<String, Object> context, Map<String, Object> detail,
                                Map<String, Object> aiAnalysis) {
-                if ("BATCH".equals(spec.get("channel"))) {
-                    batchEvidence(this, resultId, status, summary); // before the result is finished: whoever sees it finished sees its evidence
+                if ("BATCH".equals(spec.get("channel")) || TcRunner.expectsApi(spec)) {
+                    pageEvidence(this, resultId, status, summary); // before the result is finished: whoever sees it finished sees its evidence
                 }
                 store.finishResult(resultId, status, summary, failStep, context, detail, before + System.currentTimeMillis() - t0);
                 if (aiAnalysis != null) {
@@ -513,6 +513,10 @@ public class ExecRunService {
                 }
                 runner.withBatch(com.testmanager.analyzer.exec.engine.BatchRules.of(rules), mail);
             }
+            if (TcRunner.expectsApi(spec)) {
+                runner.withApi(com.testmanager.analyzer.exec.engine.ApiExpect.Rules.of(
+                        settings.resolve(String.valueOf(res.get("projectCode")), null, null).settings().getTarget()));
+            }
             return runner.run(state, seq);
         } catch (RuntimeException e) {
             log.warn("TC {} ({}) failed in the runner", res.get("tcId"), resultId, e);
@@ -522,26 +526,26 @@ public class ExecRunService {
         }
     }
 
-    /** Page, capture and original of a finished batch TC. A failure here never changes the verdict. */
-    private void batchEvidence(TcRunner.Sink sink, String resultId, String status, String summary) {
+    /** Page, capture and original of a finished batch or API TC. A failure here never changes the verdict. */
+    private void pageEvidence(TcRunner.Sink sink, String resultId, String status, String summary) {
         try {
             java.nio.file.Path dir = sink.evidenceDir();
             Map<String, Object> result = new LinkedHashMap<>(store.findResult(resultId));
             result.put("execStatus", status);
             result.put("resultSummary", summary);
             result.put("endDate", java.time.LocalDateTime.now().toString());
-            BatchEvidence.write(dir, result, store.steps(resultId), store.diffs(resultId));
-            String failed = com.testmanager.analyzer.exec.engine.PlaywrightBridge.capture(cfg().getPlaywright(), dir.resolve(BatchEvidence.HTML),
-                    dir.resolve(BatchEvidence.PNG));
+            String name = PageEvidence.write(dir, result, store.steps(resultId), store.diffs(resultId));
+            String failed = com.testmanager.analyzer.exec.engine.PlaywrightBridge.capture(cfg().getPlaywright(), dir.resolve(name + ".html"),
+                    dir.resolve(name + ".png"));
             if (failed == null) {
-                sink.evidence(1, "SCREENSHOT", dir.resolve(BatchEvidence.PNG).toString());
+                sink.evidence(1, "SCREENSHOT", dir.resolve(name + ".png").toString());
             } else {
-                log.warn("batch evidence of {}: {}", resultId, failed);
+                log.warn("evidence page of {}: {}", resultId, failed);
             }
-            sink.evidence(1, "FILE", dir.resolve(BatchEvidence.HTML).toString());
-            sink.evidence(1, "FILE", dir.resolve(BatchEvidence.JSON).toString());
+            sink.evidence(1, "FILE", dir.resolve(name + ".html").toString());
+            sink.evidence(1, "FILE", dir.resolve(name + ".json").toString());
         } catch (java.io.IOException | RuntimeException e) {
-            log.warn("batch evidence of {} not stored: {}", resultId, e.toString());
+            log.warn("evidence page of {} not stored: {}", resultId, e.toString());
         }
     }
 

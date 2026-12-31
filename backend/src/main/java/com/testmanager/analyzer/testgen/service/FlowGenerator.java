@@ -221,7 +221,11 @@ public class FlowGenerator {
             throw new IllegalStateException("시나리오 갱신 충돌");
         }
         for (String id : m.deletedTcIds()) {
-            mapper.deleteCase(id);
+            if (mapper.countResults(id) > 0) {
+                mapper.retireCase(id);
+            } else {
+                mapper.deleteCase(id);
+            }
         }
         for (Spec.Case c : s.getCases()) {
             c.setModId(job.user());

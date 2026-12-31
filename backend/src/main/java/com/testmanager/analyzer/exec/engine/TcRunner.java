@@ -84,6 +84,7 @@ public class TcRunner {
     private Map<String, Object> ui = Map.of();
     private UiDriver browser;
     private BatchRules batchRules;
+    private ApiExpect.Rules apiRules = new ApiExpect.Rules(null, null, c -> false);
     private com.testmanager.analyzer.exec.mail.MockMailServer mail;
     /** Result of the BATCH_RUN step, judged by the VERIFY_DIFF step after it. */
     private BatchExecutor.Result batch;
@@ -93,6 +94,22 @@ public class TcRunner {
         this.batchRules = rules;
         this.mail = mailServer;
         return this;
+    }
+
+    /** How API steps with an expected outcome are judged. */
+    public TcRunner withApi(ApiExpect.Rules rules) {
+        this.apiRules = rules;
+        return this;
+    }
+
+    /** The TC has an API step that says what it expects (made from the target list). */
+    @SuppressWarnings("unchecked")
+    public static boolean expectsApi(Map<String, Object> spec) {
+        return spec.get("steps") instanceof List<?> l && l.stream().anyMatch(s -> expected((Map<String, Object>) s) != null);
+    }
+
+    private static String expected(Map<String, Object> step) {
+        return "API_CALL".equals(step.get("action")) ? str(map(map(step.get("target")).get("expect")).get("outcome")) : null;
     }
 
     /** Phase 4: UI steps of an AUTO run of a UI-channel TC go to a browser instead of HTTP calls. */
@@ -212,6 +229,9 @@ public class TcRunner {
             case "API_CALL" -> {
                 if (manual) {
                     return waitUser(st, guide(st, "API를 직접 호출(또는 해당 화면에서 처리)한 뒤 결과를 판정하세요"), null);
+                }
+                if (expected(st) != null) {
+                    return expectedCall(st);
                 }
                 return apiStep(st, str(map(st.get("target")).get("url")), str(map(st.get("target")).get("method")), inputOf(st));
             }
@@ -1004,6 +1024,90 @@ public class TcRunner {
         return false;
     }
 
+    /** An API step with an expected outcome: exactly the request of the spec (no AI), judged by {@link ApiExpect}. */
+    private boolean expectedCall(Map<String, Object> st) {
+        Map<String, Object> in = inputOf(st);
+        if (in == null) {
+            return false; // BLOCK recorded inside
+        }
+        long t0 = System.currentTimeMillis();
+        Map<String, Object> target = map(st.get("target"));
+        String method = nz(target.get("method"), "GET");
+        boolean anonymous = Boolean.TRUE.equals(target.get("anonymous"));
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("method", method);
+        Map<String, Object> response = null;
+        ApiExpect.Verdict v;
+        try {
+            List<String> empty = target.get("required") instanceof List<?> l
+                    ? l.stream().map(String::valueOf).filter(k -> in.get(k) == null || String.valueOf(in.get(k)).isBlank()).toList() : List.of();
+            if (!empty.isEmpty()) {
+                throw new IllegalArgumentException("입력값이 없음: " + String.join(", ", empty) + ". 있는 자료의 값을 TC에 넣으세요");
+            }
+            if (anonymous && "NONE".equals(nz(env.authKind(), "NONE"))) {
+                throw new IllegalArgumentException("로그인을 쓰지 않는 테스트 환경이라 미로그인 차단을 확인할 수 없음");
+            }
+            Map<String, Object> params = new LinkedHashMap<>(in);
+            params.values().removeIf(java.util.Objects::isNull);
+            request.put("params", Masker.maskMap(cutLong(params)));
+            String url = http.absolute(ApiExpect.fill(nz(target.get("url"), ""), params));
+            request.put("url", url);
+            HttpTarget h = anonymous ? http.anonymous() : http;
+            if (anonymous) {
+                request.put("login", "로그인하지 않음");
+            } else {
+                Map<String, Object> login = h.ensureLogin();
+                if (login != null) {
+                    request.put("login", login);
+                }
+            }
+            HttpTarget.Response r = h.send(method, url, "query", params, !anonymous);
+            if (!anonymous && (h.loginPage(r) || r.status() == 401) && "FORM".equals(env.authKind())) {
+                ctx.loggedIn = false; // session expired: log in once more
+                h.ensureLogin();
+                r = h.send(method, url, "query", params, true);
+                request.put("relogin", true);
+            }
+            v = ApiExpect.judge(expected(st), r, h.loginPage(r), apiRules, env.errorPatterns());
+            if ("FAIL".equals(v.status()) && r.status() == 404 && "PICK_EXISTING".equals(map(spec.get("dataPrep")).get("mode"))) {
+                v = new ApiExpect.Verdict("WAIT", v.message() + ". DB에서 고른 자료가 이 계정에 보이지 않는 자료이거나 연결된 자료가 없을 수 있습니다. "
+                        + "이 계정이 볼 수 있는 자료의 값으로 바꾸거나 직접 판정하세요");
+            }
+            response = new LinkedHashMap<>();
+            response.put("status", r.status());
+            if (r.location() != null) {
+                response.put("location", r.location());
+            }
+            response.put("contentType", String.join(",", r.headers().getOrDefault("content-type", List.of())));
+            int rows = ApiExpect.rows(r);
+            if (r.status() < 300 && rows >= 0) {
+                response.put("rowCount", rows);
+            }
+            response.put("bodyHead", ApiExpect.body(r, apiRules, Math.max(4, cfg.getResponseBodyMaxKb()) * 1024));
+            response.put("elapsedMs", r.elapsedMs());
+        } catch (HttpTarget.Blocked | IllegalArgumentException e) {
+            v = new ApiExpect.Verdict("BLOCK", e.getMessage());
+        }
+        ctx.input.putAll(in);
+        if ("WAIT".equals(v.status())) {
+            Map<String, Object> g = guide(st, v.message());
+            g.putAll(request);
+            record(st, "WAITING_USER", "USER", v.message(), g, response, null, null, System.currentTimeMillis() - t0);
+            return true;
+        }
+        if (!"PASS".equals(v.status())) {
+            ctx.actionOutcome = v.status();
+        }
+        record(st, v.status(), "AUTO", v.message(), request, response, null, null, System.currentTimeMillis() - t0);
+        return false;
+    }
+
+    private static Map<String, Object> cutLong(Map<String, Object> params) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        params.forEach((k, x) -> out.put(k, x instanceof String s && s.length() > 300 ? s.substring(0, 60) + "… (" + s.length() + "자)" : x));
+        return out;
+    }
+
     private String method(String raw, String url, Map<String, Object> decision) {
         String m = raw == null ? "" : raw.strip().toUpperCase(Locale.ROOT);
         if (Set.of("GET", "POST", "PUT", "DELETE", "PATCH").contains(m)) {
@@ -1710,6 +1814,7 @@ public class TcRunner {
         Integer failStep = null;
         String summary = null;
         int verifyJudged = 0;
+        boolean judged = expectsApi(spec); // the step already compares the answer with what it expects
         boolean actionPass = false;
         boolean verifyBlock = false;
         for (Map<String, Object> s : rec) {
@@ -1738,7 +1843,7 @@ public class TcRunner {
                 }
                 // automatic HTTP outcomes are inverted for exception TCs; a person judges against the step's expected result
                 // (a batch step already compares the outcome with what it expects)
-                if (exception && !"BATCH_RUN".equals(action) && ("AUTO".equals(s.get("executedBy")) || "RUNNER".equals(s.get("executedBy")))) {
+                if (exception && !judged && !"BATCH_RUN".equals(action) && ("AUTO".equals(s.get("executedBy")) || "RUNNER".equals(s.get("executedBy")))) {
                     if ("PASS".equals(status)) {
                         verdict = "FAIL";
                         failStep = seq;
