@@ -16,6 +16,10 @@ import com.testmanager.analyzer.common.AnalyzerException;
 import com.testmanager.analyzer.common.ErrorCode;
 import com.testmanager.analyzer.common.JsonUtil;
 import com.testmanager.analyzer.testgen.persist.TestGenFactMapper;
+import com.testmanager.analyzer.config.AnalyzerProperties;
+import com.testmanager.analyzer.userflow.SnapshotStore;
+import com.testmanager.analyzer.userflow.UserFlowService;
+import com.testmanager.analyzer.userflow.UserFlowStructureMapper;
 import com.testmanager.analyzer.userflow.model.UfHeader;
 import com.testmanager.analyzer.userflow.persist.UserFlowMapper;
 
@@ -32,19 +36,21 @@ public class FactCollector {
     private final ColumnMetaLoader columnMeta;
     private final MessageLabels labels;
     private final com.testmanager.analyzer.userflow.MenuTitles menuTitles;
+    private final AnalyzerProperties.Hitl hitl;
 
     public FactCollector(UserFlowMapper uf, TestGenFactMapper facts) {
-        this(uf, facts, null, null, null);
+        this(uf, facts, null, null, null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public FactCollector(UserFlowMapper uf, TestGenFactMapper facts, ColumnMetaLoader columnMeta, MessageLabels labels,
-                         com.testmanager.analyzer.userflow.MenuTitles menuTitles) {
+                         com.testmanager.analyzer.userflow.MenuTitles menuTitles, AnalyzerProperties props) {
         this.uf = uf;
         this.facts = facts;
         this.columnMeta = columnMeta;
         this.labels = labels;
         this.menuTitles = menuTitles;
+        this.hitl = props == null ? null : props.getHitl();
     }
 
     /**
@@ -68,6 +74,29 @@ public class FactCollector {
         }
         if (missing > 0) {
             f.getWarnings().add("W6:확정 단계 " + missing + "개의 메서드가 최신 분석에 없어 그 소스의 조건은 반영하지 못함 — 흐름 재확정 권장");
+        }
+    }
+
+    /** Every step method is judged, also those past the snippet limit; their source is not kept in the facts. */
+    private void loadValueReaders(TestGenFacts f) {
+        Set<Long> rest = new LinkedHashSet<>();
+        for (TestGenFacts.Step s : f.getSteps()) {
+            if (s.methodId() != null && s.sqlKey() == null && !s.external()) {
+                rest.add(s.methodId());
+            }
+        }
+        f.getSnippets().forEach((id, code) -> {
+            if (rest.remove(id) && ValueReaders.is(code)) {
+                f.getValueReaders().add(id);
+            }
+        });
+        List<Long> ids = new ArrayList<>(rest);
+        for (int i = 0; i < ids.size(); i += 500) {
+            for (Map<String, Object> m : facts.selectMethodSnippets(ids.subList(i, Math.min(ids.size(), i + 500)))) {
+                if (ValueReaders.is((String) m.get("codeSnippet"))) {
+                    f.getValueReaders().add(l(m.get("methodId")));
+                }
+            }
         }
     }
 
@@ -101,6 +130,15 @@ public class FactCollector {
         for (Map<String, Object> p : uf.selectPhases(uflowId)) {
             f.getPhases().add(new TestGenFacts.Phase(i(p.get("phaseNo")), (String) p.get("phaseName"), (String) p.get("phaseDesc"),
                     i(p.get("fromSeq")), i(p.get("toSeq"))));
+        }
+
+        if (h.getMermaidText() != null) {
+            SnapshotStore.State st = new SnapshotStore(uf).read(h);
+            f.setStructure(UserFlowStructureMapper.toStructure(UserFlowService.meta(h), st.rows(), st.phases()));
+            if (hitl != null) {
+                f.setMermaidMaxDepth(hitl.getMermaidMaxDepth());
+                f.setMermaidMaxSteps(hitl.getMermaidMaxSteps());
+            }
         }
 
         Map<String, Object> flow = facts.findAnalysisFlow(h.getBaseFlowId());
@@ -172,6 +210,7 @@ public class FactCollector {
                 }
             }
         }
+        loadValueReaders(f);
         if (entry != null) {
             loadUi(f, runId, entry, h.getProjectCode());
         }

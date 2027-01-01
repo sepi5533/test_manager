@@ -1,6 +1,5 @@
 package com.testmanager.analyzer.testgen.gen;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,7 +27,7 @@ public final class ScenarioBuilder {
         s.setScenarioName(Texts.cut(name(f), 255));
         s.setBizDesc(Texts.cut(bizDesc(f, plan), 4000));
         s.setProcProcedure(Texts.cut(procedure(f), 4000));
-        s.setCallFlowText(h.getMermaidText());
+        s.setCallFlowText(FlowDigest.diagram(f));
         s.setOwnerId(owner);
         s.setSource("RULE");
         Map<String, Object> origin = new LinkedHashMap<>();
@@ -112,26 +111,27 @@ public final class ScenarioBuilder {
     }
 
     static String procedure(TestGenFacts f) {
-        List<String> lines = new ArrayList<>();
+        Set<Integer> noise = FlowDigest.noise(f);
+        FlowDigest.Lines lines = new FlowDigest.Lines();
         if (!f.getPhases().isEmpty()) {
             for (TestGenFacts.Phase ph : f.getPhases()) {
-                lines.add(ph.phaseNo() + ". " + (ph.name() == null ? "구간 " + ph.phaseNo() : ph.name()));
+                lines.add(ph.phaseNo() + ". " + (ph.name() == null ? "구간 " + ph.phaseNo() : ph.name()), false);
                 for (TestGenFacts.Step s : f.getSteps()) {
                     boolean in = s.phaseNo() != null ? s.phaseNo() == ph.phaseNo() : s.stepSeq() >= ph.fromSeq() && s.stepSeq() <= ph.toSeq();
-                    if (in && relevant(s)) {
-                        lines.add("  - " + (s.verifyPoint() ? "[검증] " : "") + s.label());
+                    if (in && relevant(s) && !noise.contains(s.stepSeq())) {
+                        lines.add("  - " + (s.verifyPoint() ? "[검증] " : "") + s.label(), !s.verifyPoint());
                     }
                 }
             }
         } else {
-            int n = 1;
             for (TestGenFacts.Step s : f.getSteps()) {
-                if (relevant(s)) {
-                    lines.add(n++ + ". " + (s.verifyPoint() ? "[검증] " : "") + s.label());
+                if (relevant(s) && !noise.contains(s.stepSeq())) {
+                    lines.add((s.verifyPoint() ? "[검증] " : "") + s.label(), !s.verifyPoint());
                 }
             }
+            return lines.numbered();
         }
-        return String.join("\n", lines);
+        return lines.text();
     }
 
     /** Steps worth naming in the procedure: user-described, verify points, SQL, external, shallow calls. */

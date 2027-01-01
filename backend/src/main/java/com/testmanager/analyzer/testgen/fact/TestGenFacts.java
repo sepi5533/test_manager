@@ -23,6 +23,12 @@ public class TestGenFacts {
     /** USER_PROCESS_FLOW rows in STEP_SEQ order (selectSteps view, tables parsed). */
     private List<Step> steps = new ArrayList<>();
     private List<Phase> phases = new ArrayList<>();
+    /** The confirmed flow as its diagram is drawn from (Node.seq = STEP_SEQ), and the limits it is drawn with. */
+    private com.testmanager.analyzer.ai.structure.FlowStructure structure;
+    private int mermaidMaxDepth = 4;
+    private int mermaidMaxSteps = 150;
+    /** METHOD_ID of step methods that only read a value out of a row ({@link ValueReaders}). */
+    private java.util.Set<Long> valueReaders = new java.util.HashSet<>();
 
     /** Analysis RUN / flow the facts were read from: the confirmed flow's own, else the latest one with its flow key. */
     private Long factRunId;

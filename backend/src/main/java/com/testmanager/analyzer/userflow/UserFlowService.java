@@ -539,7 +539,7 @@ public class UserFlowService {
         return out;
     }
 
-    static UserFlowStructureMapper.Meta meta(UfHeader h) {
+    public static UserFlowStructureMapper.Meta meta(UfHeader h) {
         return new UserFlowStructureMapper.Meta(h.getEntryType(), h.getHttpMethod(), h.getUrlPath(), RawFlowLoader.ui(h.getUiContextJson()));
     }
 
