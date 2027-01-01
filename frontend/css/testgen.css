@@ -116,9 +116,9 @@ table.tg-modgrid th { background: #F8F8F8; color: var(--muted); font-weight: 600
 
 /* column resize handle (Tg.resizableTable) */
 table.tg-resizable th { position: relative; }
-table.wb-table.tg-resizable th { position: sticky; }
+table.wb-table.tg-resizable th, table.ex-table.tg-resizable th { position: sticky; }
 table.tg-resizable td { overflow: hidden; text-overflow: ellipsis; }
-.tg-col-handle { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
+.tg-col-handle { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: col-resize; z-index: 2; }
 .tg-col-handle:hover, .tg-resizing .tg-col-handle:hover { background: rgba(0, 88, 171, 0.35); }
 body.tg-resizing { cursor: col-resize; user-select: none; }
 .tg-check { display: flex; gap: 0.4rem; align-items: flex-start; margin: 0.5rem 0 0; font-size: 0.85rem; color: #9a3412; }

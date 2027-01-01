@@ -115,6 +115,7 @@ const Ont = (() => {
       t.appendChild(tr);
     });
     wrap.appendChild(t);
+    Tg.resizableTable(t, 'on.' + (testid || '') + '.' + headers.join('|')); // one width setting per kind of table
     return wrap;
   }
 

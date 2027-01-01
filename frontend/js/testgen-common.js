@@ -426,6 +426,7 @@ const Tg = (() => {
   /**
    * Column widths of a plain table adjustable by dragging the right edge of a header cell; widths are
    * kept in localStorage under key (per browser). Double-click a handle to reset to automatic widths.
+   * Only the dragged column changes: the last one fills what is left and the table scrolls when it gets wider than its box.
    */
   function resizableTable(table, key) {
     const ths = Array.from(table.querySelectorAll('tr:first-child > th'));
@@ -441,8 +442,9 @@ const Tg = (() => {
     const apply = (widths) => {
       table.style.tableLayout = widths ? 'fixed' : '';
       ths.forEach((th, i) => {
-        th.style.width = widths && widths[i] ? widths[i] + 'px' : '';
+        th.style.width = widths && widths[i] && i < ths.length - 1 ? widths[i] + 'px' : '';
       });
+      table.style.minWidth = widths ? widths.reduce((a, w) => a + (w || 0), 0) + 'px' : '';
     };
     if (Array.isArray(saved) && saved.length === ths.length) apply(saved);
     const save = () => {
@@ -468,7 +470,8 @@ const Tg = (() => {
         const w0 = widths[i];
         document.body.classList.add('tg-resizing');
         const move = (ev) => {
-          th.style.width = Math.max(40, w0 + ev.clientX - x0) + 'px';
+          widths[i] = Math.max(40, w0 + ev.clientX - x0);
+          apply(widths);
         };
         const up = () => {
           document.removeEventListener('mousemove', move);
