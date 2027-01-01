@@ -1,7 +1,8 @@
 /**
  * Test-generation dialog and progress (step4_gen_agent_design_plan 15.3): scope (selected flows /
  * project / confirmed since a date), mode, AI use, max cases; 2-second polling with per-flow states,
- * cancel, and the end summary. TgRun.open({ projectCode, uflowIds?, onDone? }).
+ * cancel, and the end summary. TgRun.open({ projectCode, uflowIds?, scenarios?, onDone? }).
+ * scenarios: rows checked in the scenario list ({ scenarioId, scenarioName, status, uflowId }); only these are regenerated.
  */
 const TgRun = (() => {
   const { el, field, input, select } = Tg;
@@ -12,7 +13,8 @@ const TgRun = (() => {
     const projectCode = opts.projectCode;
     if (!projectCode) return Tg.info('프로젝트 필요', '프로젝트를 먼저 선택하세요.');
     if (!Tg.needUser()) return;
-    const ids = opts.uflowIds || [];
+    const picks = opts.scenarios || [];
+    const ids = picks.length ? [...new Set(picks.map((s) => s.uflowId))] : opts.uflowIds || [];
     const body = el('div', 'tg-form');
     // business modules: generate one module at a time so the AI load of a job stays small
     let modRows = [];
@@ -42,7 +44,7 @@ const TgRun = (() => {
     runSel.dataset.testid = 'tg-run-run';
     const runRow = field('분석 RUN', runSel);
     const scope = select(
-      [...(ids.length ? [['FLOWS', '선택 흐름 ' + ids.length + '건']] : []),
+      [...(ids.length ? [['FLOWS', picks.length ? '선택한 시나리오 ' + picks.length + '건' : '선택 흐름 ' + ids.length + '건']] : []),
         ...(runs.length ? [['MENU', '메뉴 화면 단위 — 화면 연결 흐름 (권장)'], ['BACKEND', '화면 미적용 흐름 — 모듈별']] : []),
         ...(modRows.length ? [['MODULE', '업무 모듈 단위']] : []),
         ['PROJECT', '프로젝트 전체 확정 흐름'], ['CHANGED_SINCE', '날짜 이후 확정된 흐름']],
@@ -51,7 +53,7 @@ const TgRun = (() => {
     const since = input('datetime-local', '', { step: 1 });
     since.dataset.testid = 'tg-run-since';
     const sinceRow = field('확정 시각 이후', since);
-    const mode = select([['NEW', '신규만 (기존 시나리오 유지)'], ['REGENERATE', '재생성 포함 (병합)']], opts.mode || 'NEW');
+    const mode = select([['NEW', '신규만 (기존 시나리오 유지)'], ['REGENERATE', '재생성 포함 (병합)']], opts.mode || (picks.length ? 'REGENERATE' : 'NEW'));
     mode.dataset.testid = 'tg-run-mode';
     const ai = select([['', '설정값 사용'], ['ON', 'AI 사용'], ['OFF', '규칙만']], '');
     ai.dataset.testid = 'tg-run-ai';
@@ -102,6 +104,19 @@ const TgRun = (() => {
         + '백엔드 API 테스트(권한·응답·DB 반영)로 생성합니다.'), backList.box);
       sync();
     };
+    // the checked scenarios by name, so that what will be regenerated is visible before the start
+    const pickRow = el('div');
+    if (picks.length) {
+      pickRow.dataset.testid = 'tg-run-picks';
+      pickRow.appendChild(el('p', 'muted', '목록에서 선택한 시나리오만 다시 생성합니다.'));
+      const ul = el('ul', 'list');
+      ul.style.cssText = 'max-height:9rem;overflow:auto';
+      for (const s of picks) {
+        ul.appendChild(el('li', null, s.scenarioId + ' · ' + (s.scenarioName || '') + (s.status === 'READY' ? ' (확정 → 편집 중으로 바뀜)'
+          : s.status === 'RETIRED' ? ' (폐기됨 — 아래 복원을 체크해야 재생성)' : '')));
+      }
+      pickRow.appendChild(ul);
+    }
     const modRow = el('div');
     if (modList) {
       modRow.append(el('p', 'muted', '생성할 업무 모듈을 고르세요. 한 번에 한두 모듈씩 생성하면 AI 부하와 대기 시간이 작아집니다. '
@@ -114,11 +129,12 @@ const TgRun = (() => {
     const syncRevive = () => { reviveRow.hidden = mode.value !== 'REGENERATE'; if (reviveRow.hidden) revive.checked = false; };
     mode.addEventListener('change', syncRevive);
     syncRevive();
-    body.append(field('범위', scope), runRow, menuRow, backRow, modRow, sinceRow, field('모드', mode), reviveRow, field('AI', ai), field('시나리오당 최대 TC 수', max));
+    body.append(field('범위', scope), pickRow, runRow, menuRow, backRow, modRow, sinceRow, field('모드', mode), reviveRow, field('AI', ai), field('시나리오당 최대 TC 수', max));
     body.appendChild(el('p', 'muted', '재생성은 담당자가 수정한 값을 보존하며 병합합니다. 확정(READY) 시나리오는 DRAFT로 바뀝니다.'));
     const sync = () => {
       const byRun = scope.value === 'MENU' || scope.value === 'BACKEND';
       runRow.classList.toggle('hidden', !byRun);
+      pickRow.classList.toggle('hidden', scope.value !== 'FLOWS');
       sinceRow.classList.toggle('hidden', scope.value !== 'CHANGED_SINCE');
       modRow.classList.toggle('hidden', scope.value !== 'MODULE');
       menuRow.classList.toggle('hidden', scope.value !== 'MENU');

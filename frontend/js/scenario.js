@@ -230,6 +230,23 @@
       : '체크박스로 여러 건 선택 (Shift+클릭: 범위) — 선택이 없으면 현재 페이지 ' + listTable.getData().length + '건 전체가 대상';
   }
 
+  /** [TC 생성]: the checked scenarios when there are any, else the dialog's own scopes (menu, module, project …). */
+  async function generate() {
+    const sel = listTable.getSelectedData();
+    const scenarios = sel.filter((r) => r.latestUflowId)
+      .map((r) => ({ scenarioId: r.scenarioId, scenarioName: r.scenarioName, status: r.status, uflowId: r.latestUflowId }));
+    if (scenarios.length < sel.length) {
+      // made from [화면 없는 기능] (API, batch, JUnit): no confirmed flow to generate from
+      const none = sel.filter((r) => !r.latestUflowId).map((r) => r.scenarioId);
+      const text = '확정 흐름이 없어 여기서 재생성할 수 없는 시나리오 ' + none.length + '건: ' + none.slice(0, 10).join(', ') + (none.length > 10 ? ' …' : '')
+        + '. 화면 없는 기능의 시나리오는 [테스트 설계 > 화면 없는 기능]에서 만듭니다.';
+      if (!scenarios.length) return Tg.info('재생성 대상 없음', text);
+      await Tg.info('일부 제외', text + ' 나머지 ' + scenarios.length + '건만 진행합니다.');
+    }
+    return TgRun.open({ projectCode: $('f-project').value, scenarios, runId: Number($('f-run').value) || undefined,
+      onDone: () => listTable.setData() });
+  }
+
   /** The rows a bulk action works on: the selection, or the whole page. */
   function bulkRows() {
     const sel = listTable.getSelectedData();
@@ -1647,8 +1664,7 @@
     buildList();
     ['f-status', 'f-stale', 'f-module', 'f-other'].forEach((id) => $(id).addEventListener('change', reloadList));
     ['f-q', 'f-biz'].forEach((id) => $(id).addEventListener('input', reloadList));
-    $('sc-gen').addEventListener('click', () => TgRun.open({ projectCode: $('f-project').value, runId: Number($('f-run').value) || undefined,
-      onDone: () => listTable.setData() }));
+    $('sc-gen').addEventListener('click', generate);
     $('sc-runs').addEventListener('click', runsDialog);
     $('sc-bulk-validate').addEventListener('click', bulkValidate);
     $('sc-bulk-confirm').addEventListener('click', bulkConfirm);
