@@ -17,6 +17,8 @@ button.on-link:hover { background: none; color: var(--primary); }
 .on-group { margin: 0 0 0.8rem; }
 .on-group > summary { cursor: pointer; font-weight: 600; padding: 0.3rem 0; }
 .on-group .ex-scroll { max-height: 40vh; }
+.on-group .on-group { margin: 0 0 0.3rem 1.1rem; }
+.on-group .on-group > summary { font-weight: 400; }
 /* long keys and paths wrap inside their cell, so the columns after them stay in view */
 #on-main td, .on-panel td, #on-main p { overflow-wrap: anywhere; }
 #on-main .badge, .on-panel .badge { white-space: nowrap; }

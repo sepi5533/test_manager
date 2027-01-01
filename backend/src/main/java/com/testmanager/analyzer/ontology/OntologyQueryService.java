@@ -148,6 +148,7 @@ public class OntologyQueryService {
         }
         RulePolicy.Active rules = policy.active();
         List<Item> items = ImpactPropagator.propagate(g.impact, changes, rules.settings().options()).items();
+        ImpactRoutes routes = new ImpactRoutes(g, starts);
         List<Map<String, Object>> apis = new ArrayList<>();
         List<Map<String, Object>> screens = new ArrayList<>();
         Map<Long, Map<String, Object>> menus = new LinkedHashMap<>();
@@ -167,7 +168,10 @@ public class OntologyQueryService {
                     boolean candidate = "LOW".equals(i.conf());
                     sure |= !candidate;
                     Entity flow = g.byKey.get("flow:" + scope(g, i.objId()) + ":" + i.key());
-                    apis.add(row("name", i.name(), "level", i.level(), "confidence", i.conf(), "candidate", candidate, "rule", i.rule(), "ruleId", rules.rule(i.rule()), "ruleVersion", rules.version(i.rule()), "distance", i.distance(), "path", i.path(),
+                    ImpactRoutes.Route route = routes.to(i.objId());
+                    apis.add(row("name", i.name(), "level", i.level(), "confidence", i.conf(), "candidate", candidate, "rule", i.rule(), "ruleId", rules.rule(i.rule()), "ruleVersion", rules.version(i.rule()), "distance", i.distance(), "path", route == null ? i.path() : route.path(),
+                            "pathComplete", route != null, "pathCandidate", route != null && route.candidate(), "calls", route == null ? null : route.calls(),
+                            "via", route == null ? null : route.via().name(), "viaKey", route == null ? null : route.via().natural(), "viaDirect", route != null && route.direct(),
                             "reason", i.reason(), "file", i.file(), "line", i.line(), "flow", flow == null ? null : flow.name(),
                             "flowTruncated", flow != null && flow.flag("truncated")));
                     for (Entity e : entries(g, i.objId())) {

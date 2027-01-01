@@ -123,12 +123,52 @@
       return d;
     };
     group(b, 'SQL', r.sqls, ['SQL', '사용', '위치'], (x) => [named(x.name, x.key), x.uses.join(', '), Ont.place(x.file, x.line)]);
-    group(b, 'API', r.apis, ['등급', 'API', '흐름', '신뢰도', '경로'], (x) => [badge(LEVEL, x.level), named(x.name, Ont.place(x.file, x.line)), (x.flow || '-') + (x.flowTruncated ? ' (단계 제한에서 잘림)' : ''), mark(x),
-      named(x.path || '-', x.reason)], true);
+    apiGroups(b, r.apis, (x) => [badge(LEVEL, x.level), named(x.name, Ont.place(x.file, x.line)), (x.flow || '-') + (x.flowTruncated ? ' (단계 제한에서 잘림)' : ''), mark(x), route(x)]);
     group(b, '화면', r.screens, ['등급', '화면', '호출하는 API', '신뢰도'], (x) => [badge(LEVEL, x.level), named(x.name, x.key), x.api, mark(x)]);
     group(b, '메뉴', r.menus, ['등급', '메뉴', '화면'], (x) => [badge(LEVEL, x.level), named(x.name, x.path), x.screen]);
     group(b, '시나리오·TC', r.tests, ['등급', '종류', '이름'], (x) => [badge(LEVEL, x.level), x.type === 'TC' ? 'TC' : '시나리오', named(x.name, x.key)]);
     group(b, '분석 공백', r.gaps, ['종류', '대상', '이유'], (x) => [GAP[x.type] || x.type, x.on || '-', x.reason + (x.line ? ' (' + x.line + '행)' : '')]);
+  }
+
+  /** The chain from the change to the API, one call a line; the reason alone when the snapshot does not show every step. */
+  function route(x) {
+    const d = named(null, x.reason);
+    d.firstChild.textContent = '';
+    (x.path || '-').split(/ (?=[←⇐] )/).forEach((step) => d.firstChild.appendChild(el('div', null, step)));
+    if (!x.pathComplete) d.appendChild(el('small', null, '중간 경로를 모두 확인하지는 못함'));
+    if (x.pathCandidate) d.appendChild(el('small', null, '후보 호출이 포함된 경로'));
+    return d;
+  }
+
+  /** APIs by the method through which the change leaves its class: largest group first. */
+  function apiGroups(host, apis, cells) {
+    const headers = ['등급', 'API', '흐름', '신뢰도', '경로'];
+    const by = new Map();
+    apis.forEach((x) => {
+      const k = (x.viaKey || '').split('(')[0] + (x.viaDirect ? '!' : ''); // overloads together
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(x);
+    });
+    if (by.size < 2) {
+      group(host, 'API', apis, headers, cells, true);
+      return;
+    }
+    const oneClass = new Set(apis.filter((x) => x.viaKey).map((x) => x.viaKey.split('#')[0])).size < 2;
+    const d = el('details', 'on-group');
+    d.dataset.testid = 'on-api-groups';
+    d.open = true;
+    d.appendChild(el('summary', null, 'API ' + apis.length + '건 · 경유지 ' + by.size + '곳'));
+    d.appendChild(el('p', 'ex-hint', '바뀐 클래스에서 밖으로 나가는 메서드별로 묶었습니다. 한 API에 경로가 여럿이면 가장 짧은 경로 하나로 셉니다.'));
+    [...by.values()].sort((a, c) => c.length - a.length).forEach((l) => {
+      const x = l[0];
+      const own = oneClass ? (x.via || '').split('.').pop() : x.via;
+      const g = el('details', 'on-group');
+      const head = el('summary', null, (!x.via ? '경유지를 확인하지 못함' : x.viaDirect ? own + ' 바로 호출' : own + ' 경유') + ' ' + l.length + '건');
+      if (x.viaKey) head.title = x.viaKey.split('(')[0];
+      g.append(head, table(headers, l.map(cells)));
+      d.appendChild(g);
+    });
+    host.appendChild(d);
   }
 
   function group(host, title, rows, headers, cells, open) {
